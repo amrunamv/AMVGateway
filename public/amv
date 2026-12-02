@@ -3,6 +3,7 @@ import argparse
 import difflib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -83,6 +84,88 @@ def record_recent_dir(path: str) -> None:
     recent.insert(0, path)
     _cfg["recent_dirs"] = recent[:8]
     save_config(_cfg)
+
+
+def memory_dir_for(root: str) -> str:
+    return os.path.join(os.path.abspath(root), ".amv")
+
+
+def artifacts_dir_for(root: str) -> str:
+    return os.path.join(memory_dir_for(root), "artifacts")
+
+
+def index_path_for(root: str) -> str:
+    return os.path.join(memory_dir_for(root), "codebase_index.json")
+
+
+def build_codebase_index(root: str) -> dict:
+    symbol_re = re.compile(
+        r"^\s*(?:pub\s+(?:async\s+)?)?(?:async\s+)?(?:fn|struct|enum|trait|impl|class|def|function|interface|type|export\s+(?:default\s+)?(?:async\s+)?function|export\s+(?:interface|type|class))\s+([A-Za-z_][A-Za-z0-9_]*)"
+    )
+    code_exts = {".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".dart", ".php", ".java", ".sql"}
+    symbols = []
+    file_count = 0
+
+    for cur, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and d != ".amv")
+        for f in sorted(files):
+            ext = os.path.splitext(f)[1].lower()
+            if ext not in code_exts:
+                continue
+            file_count += 1
+            fp = os.path.join(cur, f)
+            rel = os.path.relpath(fp, root)
+            try:
+                with open(fp, "r", encoding="utf-8", errors="ignore") as fh:
+                    for lineno, line in enumerate(fh, 1):
+                        m = symbol_re.match(line)
+                        if m:
+                            symbols.append({
+                                "name": m.group(1),
+                                "file": rel,
+                                "line": lineno,
+                                "sig": line.strip()[:120],
+                            })
+                        if len(symbols) >= 2000:
+                            break
+            except Exception:
+                pass
+            if len(symbols) >= 2000:
+                break
+        if len(symbols) >= 2000:
+            break
+
+    os.makedirs(memory_dir_for(root), exist_ok=True)
+    index_data = {
+        "workspace": root,
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "file_count": file_count,
+        "symbol_count": len(symbols),
+        "symbols": symbols,
+    }
+    with open(index_path_for(root), "w", encoding="utf-8") as fh:
+        json.dump(index_data, fh, indent=2)
+    return index_data
+
+
+def load_codebase_index(root: str) -> dict:
+    try:
+        with open(index_path_for(root), "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+def list_workspace_artifacts(root: str) -> list:
+    adir = artifacts_dir_for(root)
+    if not os.path.isdir(adir):
+        return []
+    out = []
+    for fname in sorted(os.listdir(adir)):
+        fp = os.path.join(adir, fname)
+        if os.path.isfile(fp):
+            out.append({"name": fname, "size": os.path.getsize(fp)})
+    return out
 
 
 def detect_workspace_context(root: str) -> dict:
@@ -263,6 +346,57 @@ READ_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "query_memory",
+            "description": "Query the codebase memory graph/index for functions, structs, classes, or files matching a pattern.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Symbol or file pattern to look up"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_artifact",
+            "description": "Save a persistent Markdown/JSON artifact (plan, architecture note, audit, decision) into .amv/artifacts/.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Artifact filename (e.g. implementation_plan.md)"},
+                    "content": {"type": "string", "description": "Full Markdown/text content"},
+                },
+                "required": ["name", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_artifact",
+            "description": "Read a saved artifact from .amv/artifacts/.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Artifact filename"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_artifacts",
+            "description": "List all persistent artifacts stored in .amv/artifacts/.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
 ]
 
 WRITE_TOOLS = [
@@ -437,6 +571,47 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             print(f"  {DIM}🔀 git_status_diff(){RESET}")
             return (st.stdout + st.stderr).strip() or "Bukan repositori git.", auto_approve
 
+        if name == "query_memory":
+            q = str(args.get("query", "")).strip().lower()
+            idx_data = load_codebase_index(ACTIVE_DIR)
+            if not idx_data:
+                idx_data = build_codebase_index(ACTIVE_DIR)
+            syms = idx_data.get("symbols", [])
+            hits = [
+                f"{s['file']}:{s['line']} [{s['name']}] {s['sig']}"
+                for s in syms
+                if q in s["name"].lower() or q in s["file"].lower()
+            ]
+            print(f"  {DIM}🧠 query_memory({q}) -> {len(hits)} simbol{RESET}")
+            return "\n".join(hits[:60]) if hits else "Tidak ada simbol yang cocok di codebase memory.", auto_approve
+
+        if name == "save_artifact":
+            raw_name = os.path.basename(str(args.get("name", "note.md")).strip()) or "note.md"
+            adir = artifacts_dir_for(ACTIVE_DIR)
+            os.makedirs(adir, exist_ok=True)
+            ap = os.path.join(adir, raw_name)
+            with open(ap, "w", encoding="utf-8") as fh:
+                fh.write(str(args.get("content", "")))
+            print(f"  {GREEN}💾 save_artifact(.amv/artifacts/{raw_name}){RESET}")
+            return f"Artifak tersimpan di .amv/artifacts/{raw_name}", auto_approve
+
+        if name == "read_artifact":
+            raw_name = os.path.basename(str(args.get("name", "")).strip())
+            ap = os.path.join(artifacts_dir_for(ACTIVE_DIR), raw_name)
+            if not os.path.isfile(ap):
+                return f"Artifak tidak ditemukan: {raw_name}", auto_approve
+            with open(ap, "r", encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            print(f"  {DIM}📄 read_artifact(.amv/artifacts/{raw_name}){RESET}")
+            return text[:6000], auto_approve
+
+        if name == "list_artifacts":
+            arts = list_workspace_artifacts(ACTIVE_DIR)
+            print(f"  {DIM}📚 list_artifacts -> {len(arts)} artifak{RESET}")
+            if not arts:
+                return "(belum ada artifak tersimpan di .amv/artifacts/)", auto_approve
+            return "\n".join(f"- {a['name']} ({a['size']} bytes)" for a in arts), auto_approve
+
         if name == "fetch_url":
             url = str(args["url"]).strip()
             if not url.startswith(("http://", "https://")):
@@ -528,6 +703,9 @@ SLASH_COMMANDS = [
     "/projects",
     "/tree",
     "/pwd",
+    "/index",
+    "/memory",
+    "/artifacts",
     "/git",
     "/diff",
     "/undo",
@@ -848,10 +1026,14 @@ def run_with_spinner(fn, label="AMVGateway sedang berpikir..."):
 
 def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: str, auto_approve: bool):
     ctx = detect_workspace_context(ACTIVE_DIR)
+    idx_data = load_codebase_index(ACTIVE_DIR)
+    arts = list_workspace_artifacts(ACTIVE_DIR)
     ctx_summary = (
         f"Active Workspace: {ACTIVE_DIR}\n"
         f"Detected Stack: {', '.join(ctx['stacks'])}\n"
-        f"Git Branch: {ctx['git_branch'] or 'none'} (uncommitted changes: {ctx['git_dirty']})"
+        f"Git Branch: {ctx['git_branch'] or 'none'} (uncommitted changes: {ctx['git_dirty']})\n"
+        f"Codebase Memory Index: {idx_data.get('symbol_count', 0)} symbols across {idx_data.get('file_count', 0)} files\n"
+        f"Saved Artifacts (.amv/artifacts): {', '.join(a['name'] for a in arts) if arts else 'none'}"
     )
     if ctx["rules_excerpt"]:
         ctx_summary += f"\nWorkspace Rules (AGENTS.md/CLAUDE.md):\n{ctx['rules_excerpt']}"
@@ -1079,6 +1261,50 @@ def main() -> int:
                 else:
                     print_recommendations("/auto", "on" if auto_approve else "off")
                 continue
+            if cmd == "/index":
+                idx_data = run_with_spinner(
+                    lambda: build_codebase_index(ACTIVE_DIR),
+                    label=f"Mengindeks codebase {os.path.basename(ACTIVE_DIR)}...",
+                )
+                print(
+                    f"  {GREEN}✓ Codebase Memory terindeks:{RESET} "
+                    f"{BOLD}{idx_data['symbol_count']}{RESET} simbol di {BOLD}{idx_data['file_count']}{RESET} file "
+                    f"{DIM}(disimpan di .amv/codebase_index.json){RESET}\n"
+                )
+                continue
+            if cmd == "/memory":
+                idx_data = load_codebase_index(ACTIVE_DIR)
+                arts = list_workspace_artifacts(ACTIVE_DIR)
+                print(f"  {BOLD}Codebase Memory & Artifak ({ACTIVE_DIR}):{RESET}")
+                if idx_data:
+                    print(
+                        f"    • Indeks Simbol : {CYAN}{idx_data.get('symbol_count', 0)} simbol{RESET} "
+                        f"({idx_data.get('file_count', 0)} file, update: {idx_data.get('updated_at')})"
+                    )
+                else:
+                    print(f"    • Indeks Simbol : {YELLOW}belum diindeks (ketik /index){RESET}")
+                print(f"    • Artifak (.amv/artifacts): {len(arts)} file")
+                for a in arts:
+                    print(f"      - {CYAN}{a['name']}{RESET} ({a['size']} bytes)")
+                print()
+                continue
+            if cmd == "/artifacts":
+                arts = list_workspace_artifacts(ACTIVE_DIR)
+                if arg:
+                    ap = os.path.join(artifacts_dir_for(ACTIVE_DIR), os.path.basename(arg))
+                    if os.path.isfile(ap):
+                        with open(ap, "r", encoding="utf-8", errors="replace") as fh:
+                            print(f"\n{fh.read()}\n")
+                    else:
+                        print(f"  {RED}Artifak tidak ditemukan: {arg}{RESET}\n")
+                else:
+                    if not arts:
+                        print(f"  {YELLOW}Belum ada artifak tersimpan di .amv/artifacts/{RESET}\n")
+                    else:
+                        for a in arts:
+                            print(f"    • {CYAN}{a['name']}{RESET} ({a['size']} bytes)")
+                        print(f"  {DIM}Ketik /artifacts <nama> untuk membaca isi artifak.{RESET}\n")
+                continue
             if cmd == "/git":
                 st = subprocess.run(
                     "git status -sb && git diff --stat",
@@ -1161,6 +1387,9 @@ def main() -> int:
                     f"  /provider <slug|auto>    Ganti provider (sekarang: {provider or 'auto'})\n"
                     f"  /skill <slug|none>       Pasang skill (sekarang: {skill or 'none'})\n"
                     f"  /key <amv_...>           Simpan/ganti API key\n"
+                    f"  /index                   Indeks simbol codebase ke .amv/codebase_index.json\n"
+                    f"  /memory                  Lihat status Codebase Memory & daftar artifak\n"
+                    f"  /artifacts [nama]        Lihat atau baca isi artifak di .amv/artifacts/\n"
                     f"  /git                     Cek git status & diff workspace\n"
                     f"  /diff                    Lihat daftar perubahan file di sesi ini\n"
                     f"  /test [cmd]              Jalankan build/test otomatis sesuai stack\n"
