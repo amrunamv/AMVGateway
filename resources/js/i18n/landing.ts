@@ -17,6 +17,7 @@ export const TRANSLATIONS: Record<
             ctaConsole: string;
             ctaDocs: string;
             ctaGetStarted: string;
+            ctaGithub: string;
         };
         cliPreview: {
             title: string;
@@ -45,6 +46,7 @@ export const TRANSLATIONS: Record<
             subtitlePost: string;
         };
         features: {
+            title: string;
             items: { title: string; desc: string }[];
             mascotTitle: string;
             mascotDesc: string;
@@ -82,16 +84,17 @@ export const TRANSLATIONS: Record<
             titleStart: 'Satu AI Gateway untuk ',
             titleAccent: 'Semua Model',
             subtitlePre:
-                'Router AI self-hosted yang kompatibel penuh dengan OpenAI, dilengkapi auto-fallback berbasis prioritas, SSE streaming, response caching, dan kuota token per API key. Dikembangkan oleh ',
+                'Arahkan seluruh permintaan LLM—dari OpenAI, Gemini, Claude, hingga Ollama—melalui satu endpoint /api/v1/chat/completions. Dibangun dengan Rust untuk latensi minimal, priority auto-fallback 429/5xx, SSE streaming, dan response caching',
             subtitlePost: '.',
             cliCardTitle: 'Install AMV CLI (Untuk Terminal Anda)',
             copy: 'Salin',
             copied: 'Tersalin!',
             osUnix: 'Linux / macOS',
             osWin: 'Windows (PowerShell)',
-            ctaConsole: 'Buka Console Gateway',
-            ctaDocs: 'Baca Dokumentasi',
-            ctaGetStarted: 'Mulai Install Server',
+            ctaConsole: 'Buka Console',
+            ctaDocs: 'Dokumentasi',
+            ctaGetStarted: 'Mulai Sekarang',
+            ctaGithub: 'Lihat di GitHub',
         },
         cliPreview: {
             title: 'AMV CLI',
@@ -116,27 +119,28 @@ export const TRANSLATIONS: Record<
             subtitle: 'Rutekan permintaan ke berbagai model cloud maupun lokal dari satu endpoint terpadu.',
         },
         quickstart: {
-            title: 'Kompatibel Langsung dengan OpenAI SDK',
+            title: 'Quick Start — OpenAI SDK Compatible',
             subtitlePre: 'Arahkan klien OpenAI Anda ke ',
             subtitlePost: ' dan ganti model kapan saja tanpa mengubah kode aplikasi.',
         },
         features: {
+            title: 'Fitur Utama',
             items: [
                 {
-                    title: 'Auto-Fallback Prioritas',
-                    desc: 'Jika provider utama mengembalikan error 429 atau 5xx, AMVGateway otomatis berpindah ke provider aktif berikutnya.',
+                    title: 'Priority Auto-Fallback',
+                    desc: 'Otomatis beralih ke provider cadangan sesuai urutan prioritas saat terjadi error 429 atau 5xx.',
                 },
                 {
-                    title: 'Response Caching',
-                    desc: 'Prompt non-streaming yang identik dijawab dari cache dalam hitungan milidetik dengan header x-amv-cache: HIT.',
+                    title: 'OpenAI-Compatible API',
+                    desc: 'Cukup ubah base URL ke /api/v1/chat/completions tanpa merombak kode SDK yang sudah ada.',
                 },
                 {
-                    title: 'Kontrol Kuota Token',
-                    desc: 'Terbitkan API key amv_... ber-hash SHA-256 dengan batas kuota token harian per aplikasi dan pencatatan asinkron.',
+                    title: 'SSE Streaming & Response Caching',
+                    desc: 'Mendukung respons real-time sekaligus menghemat biaya token melalui caching respons berulang.',
                 },
                 {
-                    title: 'Streaming SSE Rust Native',
-                    desc: 'Dibangun di atas Tokio dan Axum EventStream untuk konkurensi tinggi dengan konsumsi RAM minimal.',
+                    title: 'Kontrol Kuota & Ekstensibilitas',
+                    desc: 'Batasi penggunaan token harian per API key dan perluas kapabilitas gateway melalui plugin serta SKILL.md.',
                 },
             ],
             mascotTitle: 'Siap Jalankan Gateway AI Anda?',
@@ -240,16 +244,17 @@ export const TRANSLATIONS: Record<
             titleStart: 'One AI Gateway for ',
             titleAccent: 'Every Model',
             subtitlePre:
-                'Self-hosted OpenAI-compatible AI router with priority auto-fallback, native SSE streaming, response caching, and per-key token quotas. Built for speed and low memory by ',
+                'Route every LLM request—from OpenAI, Gemini, Claude, to Ollama—through a single /api/v1/chat/completions endpoint. Built in Rust for minimal latency, 429/5xx priority auto-fallback, SSE streaming, and response caching',
             subtitlePost: '.',
             cliCardTitle: 'Install AMV CLI (For Your Terminal)',
             copy: 'Copy',
             copied: 'Copied!',
             osUnix: 'Linux / macOS',
             osWin: 'Windows (PowerShell)',
-            ctaConsole: 'Open Gateway Console',
-            ctaDocs: 'Read Documentation',
+            ctaConsole: 'Open Console',
+            ctaDocs: 'Documentation',
             ctaGetStarted: 'Get Started',
+            ctaGithub: 'View on GitHub',
         },
         cliPreview: {
             title: 'AMV CLI',
@@ -274,27 +279,28 @@ export const TRANSLATIONS: Record<
             subtitle: 'Route seamlessly across cloud and local AI models from one unified endpoint.',
         },
         quickstart: {
-            title: 'Drop-in OpenAI SDK Compatible',
+            title: 'Quick Start — OpenAI SDK Compatible',
             subtitlePre: 'Point any OpenAI client to ',
             subtitlePost: ' and switch models anytime without changing your application code.',
         },
         features: {
+            title: 'Core Features',
             items: [
                 {
                     title: 'Priority Auto-Fallback',
-                    desc: 'If your primary provider returns 429 or 5xx, AMVGateway automatically fails over to the next active provider.',
+                    desc: 'Automatically switches to backup providers in priority order whenever 429 or 5xx errors occur.',
                 },
                 {
-                    title: 'Response Caching',
-                    desc: 'Identical non-streaming prompts return cached responses in milliseconds with header x-amv-cache: HIT.',
+                    title: 'OpenAI-Compatible API',
+                    desc: 'Simply point your base URL to /api/v1/chat/completions without rewriting existing SDK code.',
                 },
                 {
-                    title: 'Token Quota Control',
-                    desc: 'Issue SHA-256 hashed amv_... keys with per-key daily token limits and async usage tracking.',
+                    title: 'SSE Streaming & Response Caching',
+                    desc: 'Supports real-time streaming while cutting token costs through repeat response caching.',
                 },
                 {
-                    title: 'Native Rust SSE Streaming',
-                    desc: 'Built on Tokio and Axum EventStream for high-concurrency streaming with minimal RAM footprint.',
+                    title: 'Quota Control & Extensibility',
+                    desc: 'Enforce daily token limits per API key and extend gateway capabilities with plugins and SKILL.md.',
                 },
             ],
             mascotTitle: 'Ready to Run Your AI Gateway?',
@@ -398,16 +404,17 @@ export const TRANSLATIONS: Record<
             titleStart: '统一 AI 网关，连接',
             titleAccent: '所有大模型',
             subtitlePre:
-                '自托管且完全兼容 OpenAI 的高性能 Rust AI 路由器，支持优先级自动故障转移、原生 SSE 流式输出、响应缓存以及按 Key 分配的每日 Token 配额。由 ',
-            subtitlePost: ' 开发。',
+                '通过统一的 /api/v1/chat/completions 接口路由 OpenAI、Gemini、Claude 与 Ollama。基于 Rust 打造极低延迟，内置 429/5xx 优先级自动故障转移、SSE 流式输出与响应缓存',
+            subtitlePost: '。',
             cliCardTitle: '安装 AMV CLI（终端工具）',
             copy: '复制',
             copied: '已复制!',
             osUnix: 'Linux / macOS',
             osWin: 'Windows (PowerShell)',
-            ctaConsole: '打开网关控制台',
+            ctaConsole: '打开控制台',
             ctaDocs: '阅读文档',
-            ctaGetStarted: '立即安装服务端',
+            ctaGetStarted: '立即开始',
+            ctaGithub: '查看 GitHub',
         },
         cliPreview: {
             title: 'AMV CLI',
@@ -432,27 +439,28 @@ export const TRANSLATIONS: Record<
             subtitle: '通过单一统一接口无缝路由云端与本地大模型。',
         },
         quickstart: {
-            title: '无缝兼容 OpenAI SDK',
+            title: '快速开始 — 兼容 OpenAI SDK',
             subtitlePre: '只需将任何 OpenAI 客户端的 Base URL 指向 ',
             subtitlePost: '，即可随时切换模型而无需修改业务代码。',
         },
         features: {
+            title: '核心特性',
             items: [
                 {
                     title: '优先级自动故障转移',
-                    desc: '当主提供商返回 429 或 5xx 错误时，AMVGateway 自动切换至下一个可用提供商。',
+                    desc: '当主提供商返回 429 或 5xx 错误时，按优先级自动切换至备用提供商。',
                 },
                 {
-                    title: '响应缓存',
-                    desc: '相同的非流式请求在毫秒内从缓存返回，并附带 x-amv-cache: HIT 响应头。',
+                    title: '兼容 OpenAI 接口',
+                    desc: '只需将 Base URL 指向 /api/v1/chat/completions，无需重写现有 SDK 代码。',
                 },
                 {
-                    title: 'Token 配额管理',
-                    desc: '签发 SHA-256 哈希保护的 amv_... 密钥，支持按应用限制每日 Token 配额。',
+                    title: 'SSE 流式输出与响应缓存',
+                    desc: '支持实时流式响应，并通过重复请求缓存大幅节省 Token 成本。',
                 },
                 {
-                    title: '原生 Rust SSE 流式输出',
-                    desc: '基于 Tokio 与 Axum EventStream 构建，极低内存占用且支持高并发。',
+                    title: '配额控制与可扩展性',
+                    desc: '支持按密钥限制每日 Token 配额，并通过插件系统与 SKILL.md 扩展网关能力。',
                 },
             ],
             mascotTitle: '准备好启动您的 AI 网关了吗？',

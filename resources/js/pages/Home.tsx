@@ -104,7 +104,7 @@ export default function Home() {
 
     return (
         <div className="min-h-screen bg-gradient-to-b from-indigo-50/50 via-slate-50 to-white text-slate-900">
-            <Head title="AMVGateway — Unified Open-Source AI Gateway (ai.amvsd.id)" />
+            <Head title="AMVGateway — Open-Source Rust AI Gateway & Model Router" />
 
             <header className="sticky top-0 z-20 border-b border-indigo-100 bg-white/90 backdrop-blur">
                 <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-3.5">
@@ -185,14 +185,6 @@ export default function Home() {
                         </h1>
                         <p className="mt-4 text-base leading-relaxed text-slate-600">
                             {t.hero.subtitlePre}
-                            <a
-                                href="https://amvsd.id"
-                                target="_blank"
-                                rel="noreferrer"
-                                className="font-semibold text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900"
-                            >
-                                Amrun Khakim
-                            </a>
                             {t.hero.subtitlePost}
                         </p>
 
@@ -240,10 +232,18 @@ export default function Home() {
 
                         <div className="mt-6 flex flex-wrap items-center gap-3">
                             <a
-                                href="#install-server"
+                                href="#quickstart"
                                 className="rounded-lg bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
                             >
                                 {t.hero.ctaGetStarted}
+                            </a>
+                            <a
+                                href="https://github.com/amrunamv/AMVGateway"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 hover:bg-slate-100"
+                            >
+                                {t.hero.ctaGithub}
                             </a>
                             <Link
                                 href="/console"
@@ -428,10 +428,13 @@ export default function Home() {
                     </div>
 
                     <div className="grid min-w-0 items-center gap-6 lg:grid-cols-12">
-                        <div className="grid gap-4 sm:grid-cols-2 lg:col-span-8">
-                            {t.features.items.map((item) => (
-                                <FeatureCard key={item.title} title={item.title} desc={item.desc} />
-                            ))}
+                        <div className="space-y-4 lg:col-span-8">
+                            <h2 className="text-lg font-bold text-slate-950">{t.features.title}</h2>
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                {t.features.items.map((item) => (
+                                    <FeatureCard key={item.title} title={item.title} desc={item.desc} />
+                                ))}
+                            </div>
                         </div>
                         <div className="flex flex-col items-center p-4 text-center lg:col-span-4">
                             <InteractiveMascot
@@ -492,8 +495,8 @@ export default function Home() {
                                 className="h-7 w-auto object-contain"
                             />
                             <p className="text-xs leading-relaxed text-slate-600">
-                                AMVGateway ({t.footer.developedBy}{' '}
-                                <strong className="text-slate-900">Amrun Khakim</strong> · PT AMV Studio Development).
+                                {t.footer.developedBy}{' '}
+                                <strong className="text-slate-900">Amrun Khakim</strong> — PT AMV Studio Development, Pekalongan, Indonesia.
                             </p>
                         </div>
 

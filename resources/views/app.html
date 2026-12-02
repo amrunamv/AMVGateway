@@ -3,8 +3,8 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>AMVGateway — Unified Open-Source AI Gateway &amp; Model Router (ai.amvsd.id)</title>
-        <meta name="description" content="AMVGateway adalah Unified AI Gateway &amp; OpenAI-compatible Model Router berbasis Rust dengan auto-fallback prioritas, response caching, kuota token, plugin, dan SKILL.md. Dikembangkan oleh Amrun Khakim (PT AMV Studio Development, Pekalongan, Indonesia).">
+        <title>AMVGateway — Open-Source Rust AI Gateway &amp; Model Router</title>
+        <meta name="description" content="Satu endpoint OpenAI-compatible berbasis Rust untuk OpenAI, Gemini, Claude, DeepSeek, dan Ollama. Dilengkapi auto-fallback 429/5xx, caching, dan kuota token.">
         <meta name="keywords" content="AMVGateway, AI Gateway Indonesia, OpenAI Compatible Router, Unified AI Gateway Rust, LLM Auto Fallback, Self Hosted AI Router, AI Proxy Cache, PT AMV Studio Development, Amrun Khakim, ai.amvsd.id">
         <meta name="author" content="Amrun Khakim — PT AMV Studio Development">
         <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
@@ -21,13 +21,13 @@
         <meta property="og:locale" content="id_ID">
         <meta property="og:locale:alternate" content="en_US">
         <meta property="og:url" content="https://ai.amvsd.id/">
-        <meta property="og:title" content="AMVGateway — One AI Gateway for Every Model">
-        <meta property="og:description" content="Self-hosted OpenAI-compatible AI router dengan priority auto-fallback, SSE streaming, response caching, kuota token, plugin, dan SKILL.md.">
+        <meta property="og:title" content="AMVGateway — Open-Source Rust AI Gateway &amp; Model Router">
+        <meta property="og:description" content="Rutekan OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, dan Ollama dalam satu endpoint /api/v1/chat/completions dengan auto-fallback otomatis.">
         <meta property="og:image" content="https://ai.amvsd.id/images/karakter-2.webp">
 
         <meta name="twitter:card" content="summary_large_image">
-        <meta name="twitter:title" content="AMVGateway — Unified Open-Source AI Gateway">
-        <meta name="twitter:description" content="Satu endpoint OpenAI-compatible untuk OpenAI, Gemini, Claude, DeepSeek, Groq, Ollama, dan model kustom dengan auto-fallback &amp; caching.">
+        <meta name="twitter:title" content="AMVGateway — Open-Source Rust AI Gateway &amp; Model Router">
+        <meta name="twitter:description" content="Unified AI Gateway berbasis Rust dengan priority auto-fallback (429/5xx), SSE streaming, response caching, dan kuota token harian.">
         <meta name="twitter:image" content="https://ai.amvsd.id/images/karakter-2.webp">
 
         <script type="application/ld+json">
@@ -39,7 +39,7 @@
               "@id": "https://amvsd.id/#organization",
               "name": "PT AMV Studio Development",
               "alternateName": "AMV Studio",
-              "url": "https://amvsd.id",
+              "url": "https://amvsd.id/",
               "logo": "https://ai.amvsd.id/images/amv-logo.webp",
               "founder": {
                 "@type": "Person",
@@ -54,7 +54,7 @@
               },
               "sameAs": [
                 "https://github.com/amrunamv/AMVGateway",
-                "https://amvsd.id"
+                "https://amvsd.id/"
               ]
             },
             {
@@ -71,9 +71,10 @@
               "name": "AMVGateway",
               "applicationCategory": "DeveloperApplication",
               "operatingSystem": "Linux, macOS, Windows",
+              "programmingLanguage": "Rust",
               "url": "https://ai.amvsd.id/",
               "image": "https://ai.amvsd.id/images/karakter-2.webp",
-              "description": "Self-hosted OpenAI-compatible Unified AI Gateway & Model Router in Rust with priority auto-fallback, native SSE streaming, response caching, per-key daily token quotas, plugins, and SKILL.md support.",
+              "description": "Unified OpenAI-compatible AI Gateway & Model Router berbasis Rust dengan priority auto-fallback, SSE streaming, response caching, dan kuota token harian.",
               "license": "https://opensource.org/licenses/MIT",
               "author": { "@id": "https://amvsd.id/#organization" },
               "offers": {
@@ -90,7 +91,7 @@
                   "name": "Apa itu AMVGateway?",
                   "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "AMVGateway adalah Unified AI Gateway dan Model Router open-source berbasis Rust yang kompatibel penuh dengan standar OpenAI (/api/v1/chat/completions) untuk menghubungkan OpenAI, Google Gemini, Anthropic Claude, DeepSeek, Groq, OpenRouter, Ollama, dan model kustom melalui satu endpoint."
+                    "text": "AMVGateway adalah Unified AI Gateway open-source berbasis Rust untuk merutekan OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, dan Ollama dalam satu endpoint /api/v1/chat/completions."
                   }
                 },
                 {
@@ -98,7 +99,7 @@
                   "name": "Bagaimana cara kerja Auto-Fallback pada AMVGateway?",
                   "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "Setiap upstream provider memiliki angka prioritas. Jika provider utama mengembalikan error 429 (rate limit) atau 5xx, AMVGateway otomatis mengalihkan request ke provider aktif berikutnya tanpa memutus aplikasi klien."
+                    "text": "Jika provider utama mengembalikan status 429 atau 5xx, AMVGateway otomatis berpindah ke provider aktif berikutnya berdasarkan prioritas tanpa memutus alur aplikasi."
                   }
                 },
                 {
@@ -114,7 +115,7 @@
                   "name": "Bagaimana cara memasang Skill dan Plugin di AMVGateway?",
                   "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "Melalui Console AMVGateway, Anda dapat menginstall plugin guardrail/cache/webhook dalam satu klik dan mengimpor instruksi SKILL.md dari URL atau secara manual untuk dipakai di request API."
+                    "text": "Melalui Console AMVGateway maupun AMV CLI (/skill install), Anda dapat memasang plugin guardrail/cache/webhook dan mengimpor instruksi SKILL.md dari URL, GitHub, atau path lokal."
                   }
                 }
               ]
@@ -134,15 +135,60 @@
         {{ inertia }}
         <noscript>
             <main>
-                <h1>AMVGateway — One AI Gateway for Every Model</h1>
-                <p>Unified OpenAI-compatible AI Gateway &amp; Model Router berbasis Rust dengan priority auto-fallback, SSE streaming, response caching, kuota token harian, plugin, dan SKILL.md oleh Amrun Khakim (PT AMV Studio Development, Pekalongan, Indonesia).</p>
+                <header>
+                    <nav aria-label="Navigasi Utama">
+                        <a href="https://ai.amvsd.id/">Beranda</a> |
+                        <a href="https://ai.amvsd.id/docs">Dokumentasi API</a> |
+                        <a href="https://ai.amvsd.id/console">Console Gateway</a> |
+                        <a href="https://ai.amvsd.id/sitemap">Sitemap</a> |
+                        <a href="https://github.com/amrunamv/AMVGateway" rel="noopener noreferrer">GitHub Repository</a> |
+                        <a href="https://amvsd.id/" rel="noopener noreferrer">PT AMV Studio Development</a>
+                    </nav>
+                </header>
+
+                <h1>AMVGateway — Satu AI Gateway untuk Semua Model</h1>
+                <p>Arahkan seluruh permintaan LLM—dari OpenAI, Gemini, Claude, hingga Ollama—melalui satu endpoint /api/v1/chat/completions. Dibangun dengan Rust untuk latensi minimal, dilengkapi priority auto-fallback otomatis saat error 429/5xx, SSE streaming, dan response caching.</p>
+                <p>
+                    <a href="https://ai.amvsd.id/docs">Mulai Sekarang</a> |
+                    <a href="https://github.com/amrunamv/AMVGateway" rel="noopener noreferrer">Lihat di GitHub</a>
+                </p>
+
+                <section>
+                    <h2>Fitur Utama</h2>
+                    <ul>
+                        <li><strong>Priority Auto-Fallback:</strong> Otomatis beralih ke provider cadangan sesuai urutan prioritas saat terjadi error 429 atau 5xx.</li>
+                        <li><strong>OpenAI-Compatible API:</strong> Cukup ubah base URL ke /api/v1/chat/completions tanpa merombak kode SDK yang sudah ada.</li>
+                        <li><strong>SSE Streaming &amp; Response Caching:</strong> Mendukung respons real-time sekaligus menghemat biaya token melalui caching respons berulang.</li>
+                        <li><strong>Kontrol Kuota &amp; Ekstensibilitas:</strong> Batasi penggunaan token harian dan perluas kapabilitas gateway melalui sistem plugin serta SKILL.md.</li>
+                    </ul>
+                </section>
+
+                <section>
+                    <h2>AMV Coding Agent CLI</h2>
+                    <p>Terminal coding agent lengkap dengan mode AGENT/PLAN/CHAT, Codebase Memory (/index, /memory, /artifacts), pencarian web (/web, search_web), /skill install, lifecycle hooks (/hook), dan session branching (/fork, /resume).</p>
+                </section>
+
+                <section>
+                    <h2>Provider yang Didukung</h2>
+                    <p>OpenAI / ChatGPT, Google Gemini, Anthropic Claude, DeepSeek, Groq, Ollama, Mistral AI, xAI Grok, Qwen, Muse AI, OpenRouter, Perplexity, Cohere, dan HuggingFace.</p>
+                </section>
+
+                <section>
+                    <h2>Quick Start</h2>
+                    <pre><code>curl https://ai.amvsd.id/api/v1/chat/completions -H "Authorization: Bearer YOUR_API_KEY" -H "Content-Type: application/json" -d '{"model":"auto","messages":[{"role":"user","content":"Halo AMVGateway!"}]}'</code></pre>
+                </section>
+
                 <section>
                     <h2>Pertanyaan Umum (FAQ)</h2>
                     <h3>Apa itu AMVGateway?</h3>
                     <p>AMVGateway adalah Unified AI Gateway open-source berbasis Rust untuk merutekan OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, dan Ollama dalam satu endpoint /api/v1/chat/completions.</p>
                     <h3>Bagaimana cara kerja Auto-Fallback pada AMVGateway?</h3>
-                    <p>Jika provider utama mengembalikan 429 atau 5xx, AMVGateway otomatis berpindah ke provider aktif berikutnya berdasarkan prioritas.</p>
+                    <p>Jika provider utama mengembalikan status 429 atau 5xx, AMVGateway otomatis berpindah ke provider aktif berikutnya berdasarkan prioritas tanpa memutus alur aplikasi.</p>
                 </section>
+
+                <footer>
+                    <p>Dikembangkan oleh Amrun Khakim — <a href="https://amvsd.id/" rel="noopener noreferrer">PT AMV Studio Development</a>, Pekalongan, Indonesia.</p>
+                </footer>
             </main>
         </noscript>
     </body>
