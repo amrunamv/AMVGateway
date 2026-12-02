@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import argparse
+import difflib
 import json
 import os
 import subprocess
@@ -18,6 +20,7 @@ if os.name == "nt":
     os.system("")
 
 CONFIG_PATH = os.path.expanduser("~/.config/amv/config.json")
+SKIP_DIRS = {".git", "node_modules", "target", "__pycache__", ".venv", "dist", "build"}
 
 RESET = "\033[0m"
 BOLD = "\033[1m"
@@ -70,12 +73,133 @@ API_KEY = (
     or ""
 )
 
+ACTIVE_DIR = os.path.abspath(os.getcwd())
+UNDO_STACK = []
+
+
+def record_recent_dir(path: str) -> None:
+    recent = [d for d in _cfg.get("recent_dirs", []) if d != path and os.path.isdir(d)]
+    recent.insert(0, path)
+    _cfg["recent_dirs"] = recent[:8]
+    save_config(_cfg)
+
+
+def detect_workspace_context(root: str) -> dict:
+    stacks = []
+    markers = [
+        ("Cargo.toml", "Rust"),
+        ("package.json", "Node.js"),
+        ("pubspec.yaml", "Flutter/Dart"),
+        ("pyproject.toml", "Python"),
+        ("requirements.txt", "Python"),
+        ("go.mod", "Go"),
+        ("composer.json", "PHP/Laravel"),
+        ("Dockerfile", "Docker"),
+    ]
+    for fname, label in markers:
+        if os.path.exists(os.path.join(root, fname)) and label not in stacks:
+            stacks.append(label)
+
+    git_branch = None
+    git_dirty = 0
+    if os.path.isdir(os.path.join(root, ".git")):
+        try:
+            b = subprocess.run(
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if b.returncode == 0:
+                git_branch = b.stdout.strip()
+            st = subprocess.run(
+                ["git", "status", "--porcelain"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if st.returncode == 0:
+                git_dirty = len([ln for ln in st.stdout.splitlines() if ln.strip()])
+        except Exception:
+            pass
+
+    rules_excerpt = ""
+    for rule_file in ("AGENTS.md", "CLAUDE.md"):
+        rp = os.path.join(root, rule_file)
+        if os.path.isfile(rp):
+            try:
+                with open(rp, "r", encoding="utf-8", errors="ignore") as f:
+                    rules_excerpt = f.read(1500)
+                break
+            except Exception:
+                pass
+
+    return {
+        "stacks": stacks or ["General"],
+        "git_branch": git_branch,
+        "git_dirty": git_dirty,
+        "rules_excerpt": rules_excerpt,
+    }
+
+
+def print_directory_tree(root: str, max_depth: int = 2) -> None:
+    print(f"  {CYAN}{BOLD}{root}{RESET}")
+
+    def walk(cur: str, prefix: str, depth: int):
+        if depth > max_depth:
+            return
+        try:
+            entries = sorted(os.listdir(cur))
+        except Exception:
+            return
+        entries = [e for e in entries if e not in SKIP_DIRS]
+        for idx, name in enumerate(entries[:60]):
+            full = os.path.join(cur, name)
+            is_last = idx == len(entries[:60]) - 1
+            conn = "└── " if is_last else "├── "
+            if os.path.isdir(full):
+                print(f"  {DIM}{prefix}{conn}{RESET}{INDIGO}{BOLD}{name}/{RESET}")
+                ext = "    " if is_last else "│   "
+                walk(full, prefix + ext, depth + 1)
+            else:
+                print(f"  {DIM}{prefix}{conn}{RESET}{name}")
+
+    walk(root, "", 1)
+    print()
+
+
+def print_diff_preview(rel_path: str, old_text: str, new_text: str) -> None:
+    diff_lines = list(
+        difflib.unified_diff(
+            old_text.splitlines(),
+            new_text.splitlines(),
+            fromfile=f"a/{rel_path}",
+            tofile=f"b/{rel_path}",
+            lineterm="",
+            n=2,
+        )
+    )
+    if not diff_lines:
+        return
+    for ln in diff_lines[:24]:
+        if ln.startswith("+") and not ln.startswith("+++"):
+            print(f"    {GREEN}{ln}{RESET}")
+        elif ln.startswith("-") and not ln.startswith("---"):
+            print(f"    {RED}{ln}{RESET}")
+        elif ln.startswith("@@"):
+            print(f"    {CYAN}{ln}{RESET}")
+    if len(diff_lines) > 24:
+        print(f"    {DIM}... ({len(diff_lines) - 24} baris diff lainnya){RESET}")
+
+
 READ_TOOLS = [
     {
         "type": "function",
         "function": {
             "name": "list_files",
-            "description": "List files and directories inside the current workspace.",
+            "description": "List files and directories inside the active workspace directory.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -89,11 +213,11 @@ READ_TOOLS = [
         "type": "function",
         "function": {
             "name": "search_text",
-            "description": "Search for a text pattern in workspace files.",
+            "description": "Search for a text pattern across files in the active workspace.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "pattern": {"type": "string", "description": "Substring or regex to search"},
+                    "pattern": {"type": "string", "description": "Text or identifier to search"},
                     "path": {"type": "string", "description": "Relative directory path (default '.')"},
                 },
                 "required": ["pattern"],
@@ -104,11 +228,11 @@ READ_TOOLS = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Read a file from the workspace with optional line range.",
+            "description": "Read a file inside the active workspace with optional line range.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "File path to read"},
+                    "path": {"type": "string", "description": "Relative file path"},
                     "start_line": {"type": "integer", "description": "1-based start line"},
                     "end_line": {"type": "integer", "description": "1-based end line"},
                 },
@@ -123,11 +247,11 @@ WRITE_TOOLS = [
         "type": "function",
         "function": {
             "name": "write_file",
-            "description": "Create or overwrite a file in the workspace.",
+            "description": "Create or overwrite a file inside the active workspace.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "File path to write"},
+                    "path": {"type": "string", "description": "Relative file path"},
                     "content": {"type": "string", "description": "Full file content"},
                 },
                 "required": ["path", "content"],
@@ -138,11 +262,11 @@ WRITE_TOOLS = [
         "type": "function",
         "function": {
             "name": "edit_file",
-            "description": "Replace an exact target snippet in an existing file.",
+            "description": "Replace an exact target snippet in an existing file inside the active workspace.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "File path to edit"},
+                    "path": {"type": "string", "description": "Relative file path"},
                     "target": {"type": "string", "description": "Exact existing text to replace"},
                     "replacement": {"type": "string", "description": "Replacement text"},
                 },
@@ -153,14 +277,42 @@ WRITE_TOOLS = [
     {
         "type": "function",
         "function": {
-            "name": "run_command",
-            "description": "Execute a shell command in the current workspace.",
+            "name": "delete_file",
+            "description": "Delete a file inside the active workspace.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string", "description": "Shell command to execute"},
+                    "path": {"type": "string", "description": "Relative file path"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_command",
+            "description": "Execute a shell command inside the active workspace directory.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "Shell command to run"},
                 },
                 "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "change_directory",
+            "description": "Switch the active workspace focus to another directory.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Target directory path (relative, ~, or absolute)"},
+                },
+                "required": ["path"],
             },
         },
     },
@@ -168,21 +320,22 @@ WRITE_TOOLS = [
 
 
 def safe_workspace_path(rel_path: str) -> str:
-    root = os.path.abspath(os.getcwd())
+    root = os.path.abspath(ACTIVE_DIR)
     target = os.path.abspath(os.path.join(root, rel_path or "."))
     if not (target == root or target.startswith(root + os.sep)):
-        raise ValueError(f"Akses ditolak di luar workspace: {rel_path}")
+        raise ValueError(f"Akses ditolak di luar workspace ({ACTIVE_DIR}): {rel_path}")
     return target
 
 
 def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
-    mutating = name in ("write_file", "edit_file", "run_command")
+    global ACTIVE_DIR
+    mutating = name in ("write_file", "edit_file", "delete_file", "run_command")
     if mode == "plan" and mutating:
         return f"Ditolak: mode saat ini adalah PLAN (read-only). Tidak boleh menjalankan {name}.", auto_approve
 
     if mutating and not auto_approve:
         preview = args.get("path") or args.get("command") or ""
-        print(f"\n  {YELLOW}{BOLD}Konfirmasi {name}{RESET}: {CYAN}{preview}{RESET}")
+        print(f"\n  {YELLOW}{BOLD}Konfirmasi {name}{RESET} {DIM}di {ACTIVE_DIR}{RESET}: {CYAN}{preview}{RESET}")
         if name == "write_file":
             lines = str(args.get("content", "")).splitlines()
             print(f"  {DIM}({len(lines)} baris akan ditulis){RESET}")
@@ -194,21 +347,32 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             return f"Dibatalkan oleh pengguna ({name}).", auto_approve
 
     try:
+        if name == "change_directory":
+            raw_target = os.path.expanduser(str(args.get("path", "")))
+            cand = os.path.abspath(raw_target if os.path.isabs(raw_target) else os.path.join(ACTIVE_DIR, raw_target))
+            if not os.path.isdir(cand):
+                return f"Direktori tidak ditemukan: {cand}", auto_approve
+            ACTIVE_DIR = cand
+            os.chdir(ACTIVE_DIR)
+            record_recent_dir(ACTIVE_DIR)
+            ctx = detect_workspace_context(ACTIVE_DIR)
+            print(f"  {CYAN}📁 Fokus pindah ke: {BOLD}{ACTIVE_DIR}{RESET} {DIM}({', '.join(ctx['stacks'])}){RESET}")
+            return f"Workspace berpindah ke {ACTIVE_DIR} (stack: {', '.join(ctx['stacks'])}).", auto_approve
+
         if name == "list_files":
             base = safe_workspace_path(args.get("path", "."))
             max_depth = int(args.get("max_depth", 2))
-            skip_dirs = {".git", "node_modules", "target", "__pycache__", ".venv"}
             out = []
             for cur, dirs, files in os.walk(base):
                 rel_cur = os.path.relpath(cur, base)
                 depth = 0 if rel_cur == "." else rel_cur.count(os.sep) + 1
-                dirs[:] = sorted(d for d in dirs if d not in skip_dirs and depth < max_depth)
+                dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and depth < max_depth)
                 for f in sorted(files):
                     p = f if rel_cur == "." else os.path.join(rel_cur, f)
                     out.append(p)
-                    if len(out) >= 200:
+                    if len(out) >= 250:
                         break
-                if len(out) >= 200:
+                if len(out) >= 250:
                     break
             print(f"  {DIM}📂 list_files({args.get('path', '.')}) -> {len(out)} item{RESET}")
             return "\n".join(out) if out else "(direktori kosong)", auto_approve
@@ -216,25 +380,24 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
         if name == "search_text":
             base = safe_workspace_path(args.get("path", "."))
             pattern = str(args.get("pattern", ""))
-            skip_dirs = {".git", "node_modules", "target", "__pycache__", ".venv"}
             matches = []
             for cur, dirs, files in os.walk(base):
-                dirs[:] = [d for d in dirs if d not in skip_dirs]
+                dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
                 for f in files:
                     fp = os.path.join(cur, f)
                     try:
                         with open(fp, "r", encoding="utf-8", errors="ignore") as fh:
                             for idx, line in enumerate(fh, 1):
                                 if pattern in line:
-                                    rel = os.path.relpath(fp, os.getcwd())
+                                    rel = os.path.relpath(fp, ACTIVE_DIR)
                                     matches.append(f"{rel}:{idx}: {line.rstrip()[:140]}")
-                                    if len(matches) >= 60:
+                                    if len(matches) >= 80:
                                         break
                     except Exception:
                         pass
-                    if len(matches) >= 60:
+                    if len(matches) >= 80:
                         break
-                if len(matches) >= 60:
+                if len(matches) >= 80:
                     break
             print(f"  {DIM}🔍 search_text({pattern}) -> {len(matches)} cocok{RESET}")
             return "\n".join(matches) if matches else "Tidak ada hasil yang cocok.", auto_approve
@@ -251,37 +414,57 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
 
         if name == "write_file":
             fp = safe_workspace_path(args["path"])
+            existed = os.path.isfile(fp)
+            old_text = ""
+            if existed:
+                with open(fp, "r", encoding="utf-8", errors="replace") as fh:
+                    old_text = fh.read()
+            UNDO_STACK.append({"path": fp, "existed": existed, "content": old_text})
             parent = os.path.dirname(fp)
             if parent:
                 os.makedirs(parent, exist_ok=True)
             with open(fp, "w", encoding="utf-8") as fh:
                 fh.write(args["content"])
             print(f"  {GREEN}⚡ write_file({args['path']}){RESET}")
+            print_diff_preview(args["path"], old_text, args["content"])
             return f"Berhasil menulis {args['path']}.", auto_approve
 
         if name == "edit_file":
             fp = safe_workspace_path(args["path"])
-            with open(fp, "r", encoding="utf-8") as fh:
-                content = fh.read()
+            with open(fp, "r", encoding="utf-8", errors="replace") as fh:
+                old_text = fh.read()
             target = args["target"]
-            if target not in content:
+            if target not in old_text:
                 return f"Gagal edit_file: target tidak ditemukan di {args['path']}.", auto_approve
-            updated = content.replace(target, args["replacement"], 1)
+            updated = old_text.replace(target, args["replacement"], 1)
+            UNDO_STACK.append({"path": fp, "existed": True, "content": old_text})
             with open(fp, "w", encoding="utf-8") as fh:
                 fh.write(updated)
             print(f"  {GREEN}⚡ edit_file({args['path']}){RESET}")
+            print_diff_preview(args["path"], old_text, updated)
             return f"Berhasil mengedit {args['path']}.", auto_approve
+
+        if name == "delete_file":
+            fp = safe_workspace_path(args["path"])
+            if not os.path.isfile(fp):
+                return f"File tidak ditemukan: {args['path']}", auto_approve
+            with open(fp, "r", encoding="utf-8", errors="replace") as fh:
+                old_text = fh.read()
+            UNDO_STACK.append({"path": fp, "existed": True, "content": old_text})
+            os.remove(fp)
+            print(f"  {RED}⚡ delete_file({args['path']}){RESET}")
+            return f"Berhasil menghapus {args['path']}.", auto_approve
 
         if name == "run_command":
             cmd = str(args["command"])
-            print(f"  {CYAN}⚡ run_command: {cmd}{RESET}")
+            print(f"  {CYAN}⚡ run_command ({os.path.basename(ACTIVE_DIR)}): {cmd}{RESET}")
             proc = subprocess.run(
                 cmd,
                 shell=True,
-                cwd=os.getcwd(),
+                cwd=ACTIVE_DIR,
                 capture_output=True,
                 text=True,
-                timeout=60,
+                timeout=90,
             )
             combined = (proc.stdout + proc.stderr).strip()
             if len(combined) > 6000:
@@ -312,21 +495,24 @@ def print_session_box(
     mode: str,
     auto_approve: bool,
     msg_count: int = 0,
+    total_tokens: int = 0,
 ) -> None:
+    ctx = detect_workspace_context(ACTIVE_DIR)
     masked_key = f"{API_KEY[:8]}...{API_KEY[-4:]}" if len(API_KEY) > 12 else ("set" if API_KEY else "belum diset")
     prov_label = provider or "auto-fallback"
     skill_label = skill or "none"
     auto_label = f"{GREEN}ON{RESET}" if auto_approve else f"{YELLOW}OFF{RESET}"
-    cwd = os.getcwd()
-    if len(cwd) > 46:
-        cwd = "..." + cwd[-43:]
-    print(f"  {INDIGO}╭─ {BOLD}Active Session{RESET}{INDIGO} ───────────────────────────────────────────────╮{RESET}")
+    cwd_disp = ACTIVE_DIR if len(ACTIVE_DIR) <= 44 else "..." + ACTIVE_DIR[-41:]
+    git_info = f"git:{ctx['git_branch']} ({ctx['git_dirty']} dirty)" if ctx["git_branch"] else "no-git"
+    stack_info = ", ".join(ctx["stacks"])
+    print(f"  {INDIGO}╭─ {BOLD}Active Session{RESET}{INDIGO} ─────────────────────────────────────────────────╮{RESET}")
     print(f"  {INDIGO}│{RESET}  {DIM}Session ID :{RESET} {BOLD}{session_id}{RESET}   {GREEN}● Connected{RESET}   {DIM}Mode:{RESET} {PINK}{BOLD}{mode.upper()}{RESET}   {DIM}Auto:{RESET} {auto_label}")
-    print(f"  {INDIGO}│{RESET}  {DIM}Workspace  :{RESET} {CYAN}{cwd}{RESET}")
-    print(f"  {INDIGO}│{RESET}  {DIM}API Key    :{RESET} {CYAN}{masked_key}{RESET}   {DIM}Context:{RESET} {msg_count} pesan")
+    print(f"  {INDIGO}│{RESET}  {DIM}Workspace  :{RESET} {CYAN}{cwd_disp}{RESET}")
+    print(f"  {INDIGO}│{RESET}  {DIM}Stack/Git  :{RESET} {BOLD}{stack_info}{RESET}  {DIM}│{RESET}  {YELLOW}{git_info}{RESET}")
     print(f"  {INDIGO}│{RESET}  {DIM}Model      :{RESET} {BOLD}{model}{RESET}  {DIM}│  Provider:{RESET} {BOLD}{prov_label}{RESET}  {DIM}│  Skill:{RESET} {BOLD}{skill_label}{RESET}")
-    print(f"  {INDIGO}│{RESET}  {DIM}Commands   : /mode <agent|plan|chat>  /auto <on|off>  /setup  /help{RESET}")
-    print(f"  {INDIGO}╰────────────────────────────────────────────────────────────────╯{RESET}\n")
+    print(f"  {INDIGO}│{RESET}  {DIM}API Key    :{RESET} {CYAN}{masked_key}{RESET}  {DIM}│  Context:{RESET} {msg_count} msg  {DIM}│  Tokens:{RESET} {total_tokens}")
+    print(f"  {INDIGO}│{RESET}  {DIM}Commands   : /cd <dir>  /tree  /projects  /undo  /mode  /auto  /help{RESET}")
+    print(f"  {INDIGO}╰──────────────────────────────────────────────────────────────────╯{RESET}\n")
 
 
 def run_onboarding(model: str, provider: str):
@@ -397,7 +583,7 @@ def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {key}",
-            "User-Agent": "AMVGateway-CLI/2.0",
+            "User-Agent": "AMVGateway-CLI/2.1",
         },
         method="POST",
     )
@@ -458,22 +644,31 @@ def run_with_spinner(fn, label="AMVGateway sedang berpikir..."):
 
 
 def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: str, auto_approve: bool):
+    ctx = detect_workspace_context(ACTIVE_DIR)
+    ctx_summary = (
+        f"Active Workspace: {ACTIVE_DIR}\n"
+        f"Detected Stack: {', '.join(ctx['stacks'])}\n"
+        f"Git Branch: {ctx['git_branch'] or 'none'} (uncommitted changes: {ctx['git_dirty']})"
+    )
+    if ctx["rules_excerpt"]:
+        ctx_summary += f"\nWorkspace Rules (AGENTS.md/CLAUDE.md):\n{ctx['rules_excerpt']}"
+
     if mode == "chat":
         tools = None
         sys_msg = None
     elif mode == "plan":
         tools = READ_TOOLS
         sys_msg = (
-            f"Anda adalah AMVGateway Architect dalam MODE PLAN (read-only) di workspace: {os.getcwd()}. "
-            "Gunakan list_files, search_text, dan read_file untuk memeriksa proyek, lalu susun rencana "
-            "implementasi langkah-demi-langkah yang jelas dalam Bahasa Indonesia. Jangan menulis atau mengedit file."
+            f"Anda adalah AMVGateway Architect dalam MODE PLAN (read-only).\n{ctx_summary}\n"
+            "Gunakan list_files, search_text, dan read_file untuk memeriksa workspace secara terstruktur, "
+            "lalu susun rencana implementasi langkah-demi-langkah dalam Bahasa Indonesia. Jangan mengubah file."
         )
     else:
         tools = READ_TOOLS + WRITE_TOOLS
         sys_msg = (
-            f"Anda adalah AMVGateway Coding Agent di workspace: {os.getcwd()}. "
-            "Gunakan tool yang tersedia (list_files, search_text, read_file, write_file, edit_file, run_command) "
-            "untuk membaca kode, membuat/mengedit file secara langsung, dan memverifikasi hasilnya. "
+            f"Anda adalah AMVGateway Coding Agent yang fokus pada workspace aktif.\n{ctx_summary}\n"
+            "Selalu inspeksi struktur dengan list_files/search_text/read_file sebelum mengedit. "
+            "Gunakan write_file, edit_file, delete_file, run_command, dan change_directory untuk menyelesaikan tugas secara tuntas dan verifikasi hasilnya. "
             "Jawab ringkas dan akurat dalam Bahasa Indonesia."
         )
 
@@ -483,11 +678,11 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
     used_model = model
     cache = "MISS"
 
-    for _step in range(12):
+    for _step in range(15):
         call_messages = ([{"role": "system", "content": sys_msg}] if sys_msg else []) + history
         msg, used_prov, used_model, cache, ms, tok = run_with_spinner(
             lambda: call_gateway(call_messages, model, provider, skill, tools),
-            label=f"AMVGateway ({mode}) sedang berpikir...",
+            label=f"AMVGateway ({mode} · {os.path.basename(ACTIVE_DIR)}) sedang berpikir...",
         )
         total_ms += ms
         total_tokens += tok
@@ -521,19 +716,34 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
                 "content": result_str,
             })
 
-    return "Batas langkah agent (12 iterasi) tercapai.", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
+    return "Batas langkah agent (15 iterasi) tercapai.", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
 
 
 def main() -> int:
-    global API_KEY
+    global API_KEY, ACTIVE_DIR
+
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("-C", "--dir", dest="target_dir", default=None)
+    known, remaining = parser.parse_known_args()
+    if known.target_dir:
+        cand = os.path.abspath(os.path.expanduser(known.target_dir))
+        if os.path.isdir(cand):
+            ACTIVE_DIR = cand
+            os.chdir(ACTIVE_DIR)
+        else:
+            print(f"{RED}Error: Direktori tidak ditemukan: {cand}{RESET}", file=sys.stderr)
+            return 1
+
+    record_recent_dir(ACTIVE_DIR)
+
     model = os.environ.get("AMV_MODEL") or _cfg.get("model") or "gemini-2.5-flash"
     provider = os.environ.get("AMV_PROVIDER") or _cfg.get("provider") or ""
     skill = os.environ.get("AMV_SKILL") or _cfg.get("skill") or ""
     mode = _cfg.get("mode") or "agent"
     auto_approve = bool(_cfg.get("auto_approve", False))
 
-    if len(sys.argv) > 1:
-        prompt = " ".join(sys.argv[1:]).strip()
+    if remaining:
+        prompt = " ".join(remaining).strip()
         try:
             content, *_ = run_agent_turn(
                 [{"role": "user", "content": prompt}],
@@ -560,11 +770,13 @@ def main() -> int:
 
     session_id = f"ses-{uuid.uuid4().hex[:8]}"
     history = []
-    print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history))
+    session_tokens = 0
+    print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
 
     while True:
+        dir_name = os.path.basename(ACTIVE_DIR) or ACTIVE_DIR
         try:
-            user_input = input(f"{INDIGO}{BOLD}you ({mode}) ›{RESET} ").strip()
+            user_input = input(f"{INDIGO}{BOLD}you{RESET} {CYAN}[{dir_name}]{RESET} {DIM}({mode}){RESET} › ").strip()
         except (EOFError, KeyboardInterrupt):
             print(f"\n{DIM}Sampai jumpa!{RESET}")
             break
@@ -580,12 +792,61 @@ def main() -> int:
             if cmd in ("/exit", "/quit", "/q"):
                 print(f"{DIM}Sampai jumpa!{RESET}")
                 break
+            if cmd in ("/pwd", "/cwd"):
+                print(f"  {CYAN}Workspace aktif:{RESET} {BOLD}{ACTIVE_DIR}{RESET}\n")
+                continue
+            if cmd == "/cd":
+                if not arg:
+                    print(f"  {YELLOW}Penggunaan: /cd <path> atau /cd <nomor-dari-/projects>{RESET}\n")
+                    continue
+                recent = _cfg.get("recent_dirs", [])
+                if arg.isdigit() and 1 <= int(arg) <= len(recent):
+                    cand = recent[int(arg) - 1]
+                else:
+                    expanded = os.path.expanduser(arg)
+                    cand = os.path.abspath(expanded if os.path.isabs(expanded) else os.path.join(ACTIVE_DIR, expanded))
+                if not os.path.isdir(cand):
+                    print(f"  {RED}Direktori tidak ditemukan: {cand}{RESET}\n")
+                    continue
+                ACTIVE_DIR = cand
+                os.chdir(ACTIVE_DIR)
+                record_recent_dir(ACTIVE_DIR)
+                print(f"  {GREEN}✓ Berpindah ke:{RESET} {BOLD}{ACTIVE_DIR}{RESET}\n")
+                print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
+                continue
+            if cmd == "/projects":
+                recent = _cfg.get("recent_dirs", [])
+                print(f"  {BOLD}Riwayat Workspace:{RESET}")
+                for idx, d in enumerate(recent, 1):
+                    mark = f" {GREEN}(aktif){RESET}" if d == ACTIVE_DIR else ""
+                    print(f"    {CYAN}{idx}.{RESET} {d}{mark}")
+                print(f"  {DIM}Ketik /cd <nomor> untuk berpindah cepat.{RESET}\n")
+                continue
+            if cmd == "/tree":
+                depth = int(arg) if arg.isdigit() else 2
+                print_directory_tree(ACTIVE_DIR, max_depth=min(4, max(1, depth)))
+                continue
+            if cmd == "/undo":
+                if not UNDO_STACK:
+                    print(f"  {YELLOW}Tidak ada perubahan file untuk di-undo.{RESET}\n")
+                    continue
+                snap = UNDO_STACK.pop()
+                if snap["existed"]:
+                    os.makedirs(os.path.dirname(snap["path"]), exist_ok=True)
+                    with open(snap["path"], "w", encoding="utf-8") as fh:
+                        fh.write(snap["content"])
+                    print(f"  {GREEN}↺ Dikembalikan:{RESET} {snap['path']}\n")
+                else:
+                    if os.path.exists(snap["path"]):
+                        os.remove(snap["path"])
+                    print(f"  {GREEN}↺ Dihapus (file baru dibatalkan):{RESET} {snap['path']}\n")
+                continue
             if cmd == "/setup":
                 model, provider = run_onboarding(model, provider)
-                print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history))
+                print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
                 continue
             if cmd == "/session":
-                print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history))
+                print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
                 continue
             if cmd == "/mode":
                 if arg in ("agent", "plan", "chat"):
@@ -613,7 +874,12 @@ def main() -> int:
                 continue
             if cmd == "/help":
                 print(
-                    f"{BOLD}Perintah AMVGateway CLI:{RESET}\n"
+                    f"{BOLD}Perintah AMVGateway Coding Agent CLI:{RESET}\n"
+                    f"  /cd <path|no>            Pindah fokus direktori kerja\n"
+                    f"  /projects                Daftar workspace yang pernah dibuka\n"
+                    f"  /tree [depth]            Tampilkan struktur direktori aktif\n"
+                    f"  /pwd                     Tampilkan direktori aktif\n"
+                    f"  /undo                    Batalkan perubahan file terakhir\n"
                     f"  /mode <agent|plan|chat>  Ganti mode (sekarang: {mode})\n"
                     f"  /auto <on|off>           Toggle auto-approve tool (sekarang: {'ON' if auto_approve else 'OFF'})\n"
                     f"  /setup                   Wizard Gateway URL, API Key, Model, Provider\n"
@@ -667,8 +933,9 @@ def main() -> int:
             content, used_prov, used_model, cache, ms, tokens, auto_approve = run_agent_turn(
                 history, model, provider, skill, mode, auto_approve
             )
+            session_tokens += tokens
             print(f"\n{PINK}{BOLD}amv ›{RESET} {content}\n")
-            print(f"{DIM}  [{mode} · {used_prov} · {used_model} · {ms} ms · {tokens} tok · cache:{cache}]{RESET}\n")
+            print(f"{DIM}  [{mode} · {dir_name} · {used_prov} · {used_model} · {ms} ms · {tokens} tok · cache:{cache}]{RESET}\n")
         except Exception as exc:
             print(f"\n{RED}Error:{RESET} {exc}\n")
 
