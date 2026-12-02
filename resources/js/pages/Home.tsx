@@ -53,16 +53,18 @@ console.log(res.choices[0].message.content);`,
 };
 
 export default function Home() {
-    const [installTab, setInstallTab] = useState<'cli' | 'curl' | 'git'>('cli');
+    const [installTab, setInstallTab] = useState<'cli' | 'cli-win' | 'curl' | 'git'>('cli');
     const [codeTab, setCodeTab] = useState<'cURL' | 'Python' | 'Node.js'>('cURL');
     const [copied, setCopied] = useState(false);
 
     const installCmd =
         installTab === 'cli'
             ? 'curl -fsSL https://ai.amvsd.id/install-cli.sh | sh'
-            : installTab === 'curl'
-              ? 'curl -fsSL https://ai.amvsd.id/install.sh | sh'
-              : 'git clone https://github.com/amrunamv/AMVGateway.git && cd AMVGateway && cp .env.example .env && npm install && npm run build && laravel migrate && npm run dev';
+            : installTab === 'cli-win'
+              ? 'irm https://ai.amvsd.id/install-cli.ps1 | iex'
+              : installTab === 'curl'
+                ? 'curl -fsSL https://ai.amvsd.id/install.sh | sh'
+                : 'git clone https://github.com/amrunamv/AMVGateway.git && cd AMVGateway && cp .env.example .env && npm install && npm run build && laravel migrate && npm run dev';
 
     function copyInstall() {
         navigator.clipboard?.writeText(installCmd);
@@ -147,7 +149,18 @@ export default function Home() {
                                             : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                                     }`}
                                 >
-                                    Install AMV CLI
+                                    CLI (Linux / macOS)
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setInstallTab('cli-win')}
+                                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                                        installTab === 'cli-win'
+                                            ? 'bg-gradient-to-r from-indigo-600 to-pink-600 text-white'
+                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                    }`}
+                                >
+                                    CLI (Windows)
                                 </button>
                                 <button
                                     type="button"
