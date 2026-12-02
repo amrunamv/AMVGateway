@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 
 $CliUrl = "https://ai.amvsd.id/amv"
 $BinDir = Join-Path $env:USERPROFILE ".local\bin"
@@ -31,10 +31,10 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if (-not ($UserPath -split ";" | Where-Object { $_ -eq $BinDir })) {
     [Environment]::SetEnvironmentVariable("Path", "$UserPath;$BinDir", "User")
     $env:Path = "$env:Path;$BinDir"
-    Write-Host "✓ Ditambahkan ke User PATH: $BinDir" -ForegroundColor Green
+    Write-Host "[OK] Ditambahkan ke User PATH: $BinDir" -ForegroundColor Green
 }
 
-Write-Host "✓ AMVGateway CLI terinstall di $CmdPath" -ForegroundColor Green
+Write-Host "[OK] AMVGateway CLI terinstall di $CmdPath" -ForegroundColor Green
 Write-Host ""
 Write-Host "Buka PowerShell/CMD baru lalu jalankan:"
 Write-Host "  amv                  (mode interaktif)"
