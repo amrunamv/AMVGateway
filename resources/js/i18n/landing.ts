@@ -16,6 +16,7 @@ export const TRANSLATIONS: Record<
             osWin: string;
             ctaConsole: string;
             ctaDocs: string;
+            ctaGetStarted: string;
         };
         cliPreview: {
             title: string;
@@ -74,6 +75,7 @@ export const TRANSLATIONS: Record<
             osWin: 'Windows (PowerShell)',
             ctaConsole: 'Buka Console Gateway',
             ctaDocs: 'Baca Dokumentasi',
+            ctaGetStarted: 'Mulai Install Server',
         },
         cliPreview: {
             title: 'AMV CLI',
@@ -164,6 +166,7 @@ export const TRANSLATIONS: Record<
             osWin: 'Windows (PowerShell)',
             ctaConsole: 'Open Gateway Console',
             ctaDocs: 'Read Documentation',
+            ctaGetStarted: 'Get Started',
         },
         cliPreview: {
             title: 'AMV CLI',
@@ -254,6 +257,7 @@ export const TRANSLATIONS: Record<
             osWin: 'Windows (PowerShell)',
             ctaConsole: '打开网关控制台',
             ctaDocs: '阅读文档',
+            ctaGetStarted: '立即安装服务端',
         },
         cliPreview: {
             title: 'AMV CLI',
