@@ -75,6 +75,7 @@ API_KEY = (
 
 ACTIVE_DIR = os.path.abspath(os.getcwd())
 UNDO_STACK = []
+SERVER_MODELS = []
 
 
 def record_recent_dir(path: str) -> None:
@@ -552,6 +553,10 @@ def setup_readline_completer() -> None:
                     ]
                 except Exception:
                     matches = []
+            elif cmd == "/model":
+                live_ids = [m["id"] for m in SERVER_MODELS]
+                opts = live_ids or [opt for opt, _ in SUB_RECOMMENDATIONS["/model"]]
+                matches = [o for o in opts if o.startswith(arg_prefix)]
             elif cmd in SUB_RECOMMENDATIONS:
                 opts = [opt for opt, _ in SUB_RECOMMENDATIONS[cmd]]
                 matches = [o for o in opts if o.startswith(arg_prefix)]
@@ -565,6 +570,44 @@ def setup_readline_completer() -> None:
         rl.parse_and_bind("tab: complete")
     except Exception:
         pass
+
+
+def fetch_server_models() -> list:
+    global SERVER_MODELS
+    if not API_KEY:
+        return []
+    req = urllib.request.Request(
+        f"{BASE_URL}/models",
+        headers={
+            "Authorization": f"Bearer {API_KEY}",
+            "User-Agent": "AMVGateway-CLI/2.2",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            models = data.get("data", [])
+            if isinstance(models, list) and models:
+                SERVER_MODELS = models
+                return models
+    except Exception:
+        pass
+    return SERVER_MODELS
+
+
+def print_server_models(models: list, current_model: str) -> None:
+    if not models:
+        print_recommendations("/model", current_model)
+        return
+    print(f"  {BOLD}Daftar Model Tersedia di Server ({len(models)} model):{RESET}")
+    for idx, m in enumerate(models, 1):
+        mid = m.get("id", "")
+        prov = m.get("owned_by", "")
+        is_def = " (default)" if m.get("is_default") else ""
+        is_act = f" {GREEN}(aktif){RESET}" if mid == current_model else ""
+        print(f"    {CYAN}{idx:>2}.{RESET} {BOLD}{mid:<34}{RESET} {DIM}[{prov}]{is_def}{RESET}{is_act}")
+    print(f"  {DIM}Ketik nomor (1-{len(models)}), nama model, atau Enter untuk batal.{RESET}\n")
 
 
 def print_recommendations(cmd: str, current_val: str = "") -> None:
@@ -642,9 +685,18 @@ def run_onboarding(model: str, provider: str):
             break
         print(f"  {RED}API Key wajib diisi.{RESET}")
 
-    new_model = input(f"  {INDIGO}Default Model{RESET} {DIM}[{model}]{RESET} › ").strip()
-    if new_model:
-        model = new_model
+    models = run_with_spinner(fetch_server_models, label="Mengambil daftar model dari server...")
+    if models:
+        print_server_models(models[:20], model)
+        choice = input(f"  {INDIGO}Pilih Model Awal (nomor/nama){RESET} {DIM}[{model}]{RESET} › ").strip()
+        if choice.isdigit() and 1 <= int(choice) <= len(models[:20]):
+            model = models[int(choice) - 1]["id"]
+        elif choice:
+            model = choice
+    else:
+        new_model = input(f"  {INDIGO}Default Model{RESET} {DIM}[{model}]{RESET} › ").strip()
+        if new_model:
+            model = new_model
 
     new_prov = input(f"  {INDIGO}Default Provider{RESET} {DIM}[{provider or 'auto'}]{RESET} › ").strip()
     if new_prov:
@@ -1012,8 +1064,31 @@ def main() -> int:
                     print(f"{GREEN}✓ API Key diperbarui di {CONFIG_PATH}{RESET}\n")
                 continue
             if cmd == "/model":
+                models = run_with_spinner(fetch_server_models, label="Mengambil daftar model dari server...")
                 if not arg:
-                    print_recommendations("/model", model)
+                    print_server_models(models, model)
+                    if models:
+                        try:
+                            sel = input(f"  {INDIGO}Pilih nomor / nama model{RESET} › ").strip()
+                        except (EOFError, KeyboardInterrupt):
+                            sel = ""
+                        if sel.isdigit() and 1 <= int(sel) <= len(models):
+                            chosen = models[int(sel) - 1]
+                            model = chosen["id"]
+                            _cfg["model"] = model
+                            save_config(_cfg)
+                            print(f"{GREEN}✓ Model diubah ke:{RESET} {model} {DIM}({chosen.get('owned_by', '')}){RESET}\n")
+                        elif sel:
+                            model = sel
+                            _cfg["model"] = model
+                            save_config(_cfg)
+                            print(f"{GREEN}✓ Model diubah ke:{RESET} {model}\n")
+                elif arg.isdigit() and models and 1 <= int(arg) <= len(models):
+                    chosen = models[int(arg) - 1]
+                    model = chosen["id"]
+                    _cfg["model"] = model
+                    save_config(_cfg)
+                    print(f"{GREEN}✓ Model diubah ke:{RESET} {model} {DIM}({chosen.get('owned_by', '')}){RESET}\n")
                 else:
                     model = arg
                     _cfg["model"] = model

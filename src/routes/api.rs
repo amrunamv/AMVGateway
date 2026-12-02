@@ -8,6 +8,7 @@ pub fn routes(route: &mut Router) {
 
     route.get("/console/telemetry", dashboard::telemetry);
 
+    route.get("/v1/models", chat_completions::models);
     route.post("/v1/chat/completions", chat_completions::store);
 
     route.get("/providers", providers::index);
