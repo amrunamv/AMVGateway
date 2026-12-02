@@ -119,15 +119,15 @@ export default function Home() {
                 <section className="grid items-center gap-10 lg:grid-cols-12">
                     <div className="lg:col-span-7">
                         <h1 className="text-4xl font-extrabold tracking-tight text-slate-950 sm:text-5xl">
-                            One AI Gateway for{' '}
+                            Satu AI Gateway untuk{' '}
                             <span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 bg-clip-text text-transparent">
-                                Every Model
+                                Semua Model
                             </span>
                         </h1>
                         <p className="mt-4 text-base leading-relaxed text-slate-600">
-                            Self-hosted OpenAI-compatible AI router with priority auto-fallback, native
-                            SSE streaming, response caching, and per-key token quotas. Built for speed
-                            and low memory by{' '}
+                            Router AI self-hosted yang kompatibel penuh dengan OpenAI, dilengkapi auto-fallback
+                            berbasis prioritas, SSE streaming, response caching, dan kuota token per API key.
+                            Dikembangkan oleh{' '}
                             <a
                                 href="https://amvsd.id"
                                 target="_blank"
@@ -192,7 +192,7 @@ export default function Home() {
                                 onClick={copyInstall}
                                 className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                             >
-                                {copied ? 'Copied!' : 'Copy'}
+                                {copied ? 'Tersalin!' : 'Salin'}
                             </button>
                         </div>
                         <pre className="overflow-x-auto rounded-lg bg-slate-950 px-4 py-3 text-xs font-medium text-emerald-300">
@@ -205,13 +205,13 @@ export default function Home() {
                                 href="/console"
                                 className="rounded-lg bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
                             >
-                                Open Gateway Console
+                                Buka Console Gateway
                             </Link>
                             <Link
                                 href="/docs"
                                 className="rounded-lg border border-indigo-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 hover:bg-indigo-50/50"
                             >
-                                Read Documentation
+                                Baca Dokumentasi
                             </Link>
                         </div>
                     </div>
@@ -230,10 +230,10 @@ export default function Home() {
                 <section>
                     <div className="mb-6 text-center">
                         <h2 className="text-2xl font-bold text-slate-950">
-                            Supported AI Providers
+                            Provider AI yang Didukung
                         </h2>
                         <p className="mt-1 text-sm text-slate-600">
-                            Route seamlessly across cloud & local models with official provider icons.
+                            Rutekan permintaan ke berbagai model cloud maupun lokal dari satu endpoint terpadu.
                         </p>
                     </div>
 
@@ -260,14 +260,14 @@ export default function Home() {
                 <section className="grid gap-6 lg:grid-cols-2">
                     <div className="rounded-xl border border-slate-200 bg-white p-6">
                         <h2 className="text-lg font-bold text-slate-950">
-                            Drop-in OpenAI SDK Compatible
+                            Kompatibel Langsung dengan OpenAI SDK
                         </h2>
                         <p className="mt-1 text-xs text-slate-600">
-                            Point any OpenAI client to{' '}
+                            Arahkan klien OpenAI Anda ke{' '}
                             <code className="font-semibold text-slate-900">
                                 https://ai.amvsd.id/api/v1
                             </code>{' '}
-                            and switch models without changing your app code.
+                            dan ganti model kapan saja tanpa mengubah kode aplikasi.
                         </p>
 
                         <div className="mt-4 flex gap-2">
@@ -295,20 +295,20 @@ export default function Home() {
                     <div className="grid items-center gap-6 lg:grid-cols-12">
                         <div className="grid gap-4 sm:grid-cols-2 lg:col-span-8">
                             <FeatureCard
-                                title="Priority Auto-Fallback"
-                                desc="If your primary provider returns 429 or 5xx, AMVGateway automatically fails over to the next active provider."
+                                title="Auto-Fallback Prioritas"
+                                desc="Jika provider utama mengembalikan error 429 atau 5xx, AMVGateway otomatis berpindah ke provider aktif berikutnya."
                             />
                             <FeatureCard
                                 title="Response Caching"
-                                desc="Identical non-streaming prompts return cached responses in milliseconds with x-amv-cache: HIT."
+                                desc="Prompt non-streaming yang identik dijawab dari cache dalam hitungan milidetik dengan header x-amv-cache: HIT."
                             />
                             <FeatureCard
-                                title="Token Quota Control"
-                                desc="Issue SHA-256 hashed amv_... keys with per-key daily token limits and async queue usage tracking."
+                                title="Kontrol Kuota Token"
+                                desc="Terbitkan API key amv_... ber-hash SHA-256 dengan batas kuota token harian per aplikasi dan pencatatan asinkron."
                             />
                             <FeatureCard
-                                title="Native Rust SSE Streaming"
-                                desc="Built on Tokio and Axum EventStream for high-concurrency streaming with minimal RAM footprint."
+                                title="Streaming SSE Rust Native"
+                                desc="Dibangun di atas Tokio dan Axum EventStream untuk konkurensi tinggi dengan konsumsi RAM minimal."
                             />
                         </div>
                         <div className="flex flex-col items-center p-4 text-center lg:col-span-4">
