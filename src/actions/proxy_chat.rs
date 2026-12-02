@@ -305,18 +305,33 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
                 }
             }
         } else {
-            let mut req = client::post(&endpoint).json(payload);
-            if provider.auth_type == "x_api_key" {
-                if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
-                    req = req.header("x-api-key", api_key).header("anthropic-version", "2023-06-01");
+            let build_req = |body_payload: &Value| {
+                let mut req = client::post(&endpoint).json(body_payload.clone());
+                if provider.auth_type == "x_api_key" {
+                    if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
+                        req = req.header("x-api-key", api_key).header("anthropic-version", "2023-06-01");
+                    }
+                } else if provider.auth_type != "none" {
+                    if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
+                        req = req.token(api_key);
+                    }
                 }
-            } else if provider.auth_type != "none" {
-                if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
-                    req = req.token(api_key);
+                req
+            };
+
+            let mut active_model = model.clone();
+            let mut resp_res = build_req(&payload).send().await;
+
+            if let Ok(ref resp) = resp_res {
+                let code = resp.status().as_u16();
+                if (code == 400 || code == 404) && active_model != provider.default_model {
+                    active_model = provider.default_model.clone();
+                    payload["model"] = json!(active_model);
+                    resp_res = build_req(&payload).send().await;
                 }
             }
 
-            match req.await {
+            match resp_res {
                 Ok(resp) if resp.successful() => {
                     let body: Value = resp.json()?;
                     let prompt_tokens = body["usage"]["prompt_tokens"].as_i64().unwrap_or(0);
@@ -332,7 +347,7 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
                     LogGatewayRequest {
                         gateway_key_id: key.id,
                         provider_slug: provider.slug.clone(),
-                        model,
+                        model: active_model,
                         prompt_tokens,
                         completion_tokens,
                         total_tokens,
