@@ -1,6 +1,8 @@
 import { Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 
+import InteractiveCliPreview from '../components/InteractiveCliPreview';
+
 const PROVIDERS = [
     { name: 'OpenAI / ChatGPT', slug: 'openai', icon: '/images/providers/openai.svg', url: 'https://api.openai.com/v1' },
     { name: 'Google Gemini', slug: 'gemini', icon: '/images/providers/gemini.svg', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
@@ -222,6 +224,8 @@ export default function Home() {
                         />
                     </div>
                 </section>
+
+                <InteractiveCliPreview />
 
                 <section>
                     <div className="mb-6 text-center">
