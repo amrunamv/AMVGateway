@@ -55,7 +55,7 @@ console.log(res.choices[0].message.content);`,
 };
 
 export default function Home() {
-    const [installTab, setInstallTab] = useState<'cli' | 'cli-win' | 'curl' | 'git'>('cli');
+    const [installTab, setInstallTab] = useState<'cli' | 'cli-win' | 'curl' | 'win' | 'git'>('cli');
     const [codeTab, setCodeTab] = useState<'cURL' | 'Python' | 'Node.js'>('cURL');
     const [copied, setCopied] = useState(false);
 
@@ -66,7 +66,9 @@ export default function Home() {
               ? 'irm https://ai.amvsd.id/install-cli.ps1 | iex'
               : installTab === 'curl'
                 ? 'curl -fsSL https://ai.amvsd.id/install.sh | sh'
-                : 'git clone https://github.com/amrunamv/AMVGateway.git && cd AMVGateway && cp .env.example .env && npm install && npm run build && laravel migrate && npm run dev';
+                : installTab === 'win'
+                  ? 'irm https://ai.amvsd.id/install.ps1 | iex'
+                  : 'git clone https://github.com/amrunamv/AMVGateway.git && cd AMVGateway && cp .env.example .env && npm install && npm run build && laravel migrate && npm run dev';
 
     function copyInstall() {
         navigator.clipboard?.writeText(installCmd);
@@ -173,7 +175,18 @@ export default function Home() {
                                             : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                                     }`}
                                 >
-                                    Install Server
+                                    Server (Linux / macOS)
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setInstallTab('win')}
+                                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                                        installTab === 'win'
+                                            ? 'bg-slate-900 text-white'
+                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                    }`}
+                                >
+                                    Server (Windows)
                                 </button>
                                 <button
                                     type="button"
