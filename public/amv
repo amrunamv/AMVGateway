@@ -6,6 +6,7 @@ import html
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -24,6 +25,24 @@ if os.name == "nt":
     os.system("")
 
 CONFIG_PATH = os.path.expanduser("~/.config/amv/config.json")
+GLOBAL_SKILLS_DIR = os.path.expanduser("~/.config/amv/skills")
+CLI_VERSION = "2.5.0"
+CLI_CHANGELOG = [
+    ("2.5.0", "2026-12-03", [
+        "/skill install|use|remove|list (install SKILL.md dari URL, GitHub owner/repo, atau path lokal)",
+        "/hook list|add|remove|test (lifecycle hooks: pre_tool, post_tool, post_edit, on_session_start)",
+        "/fork (/frok) & /sessions & /resume (branching & restore sesi percakapan per-workspace)",
+        "/changelog & /doctor & /status (riwayat rilis, git log, dan diagnostik CLI/Gateway)",
+    ]),
+    ("2.4.0", "2026-12-03", [
+        "search_web tool & /web <query> (pencarian web live multi-sumber + fetch_url)",
+        "Codebase Memory indexer (/index, /memory, query_memory) & Artifact Store (/artifacts, save_artifact)",
+    ]),
+    ("2.3.0", "2026-12-02", [
+        "Autocomplete perintah slash (/mode, /model, /provider, /cd, /tree, /projects, /undo)",
+        "Mode AGENT / PLAN / CHAT, Auto-Approve toggle (/auto), dan Active Session dashboard",
+    ]),
+]
 SKIP_DIRS = {".git", "node_modules", "target", "__pycache__", ".venv", "dist", "build"}
 
 RESET = "\033[0m"
@@ -169,6 +188,257 @@ def list_workspace_artifacts(root: str) -> list:
         if os.path.isfile(fp):
             out.append({"name": fname, "size": os.path.getsize(fp)})
     return out
+
+
+def sessions_dir_for(root: str) -> str:
+    return os.path.join(memory_dir_for(root), "sessions")
+
+
+def hooks_path_for(root: str) -> str:
+    return os.path.join(memory_dir_for(root), "hooks.json")
+
+
+def workspace_skills_dir_for(root: str) -> str:
+    return os.path.join(memory_dir_for(root), "skills")
+
+
+def save_session_snapshot(root: str, sid: str, history: list, meta: dict) -> str:
+    sdir = sessions_dir_for(root)
+    os.makedirs(sdir, exist_ok=True)
+    sp = os.path.join(sdir, f"{sid}.json")
+    payload = {
+        "session_id": sid,
+        "workspace": root,
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "meta": meta,
+        "history": history,
+    }
+    with open(sp, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=2)
+    return sp
+
+
+def load_session_snapshot(root: str, sid: str) -> dict:
+    sp = os.path.join(sessions_dir_for(root), f"{sid}.json")
+    if not os.path.isfile(sp):
+        return {}
+    try:
+        with open(sp, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+def list_session_snapshots(root: str) -> list:
+    sdir = sessions_dir_for(root)
+    if not os.path.isdir(sdir):
+        return []
+    out = []
+    for fname in sorted(os.listdir(sdir), reverse=True):
+        if not fname.endswith(".json"):
+            continue
+        fp = os.path.join(sdir, fname)
+        try:
+            with open(fp, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            out.append({
+                "session_id": data.get("session_id", fname[:-5]),
+                "updated_at": data.get("updated_at", ""),
+                "messages": len(data.get("history", [])),
+                "label": data.get("meta", {}).get("label", ""),
+            })
+        except Exception:
+            pass
+    return out
+
+
+VALID_HOOK_EVENTS = ("pre_tool", "post_tool", "post_edit", "on_session_start")
+
+
+def load_hooks(root: str) -> list:
+    hp = hooks_path_for(root)
+    if not os.path.isfile(hp):
+        return []
+    try:
+        with open(hp, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def save_hooks(root: str, hooks: list) -> None:
+    os.makedirs(memory_dir_for(root), exist_ok=True)
+    with open(hooks_path_for(root), "w", encoding="utf-8") as fh:
+        json.dump(hooks, fh, ensure_ascii=False, indent=2)
+
+
+def run_hooks(event: str, root: str, extra_env: dict = None) -> tuple[bool, str]:
+    hooks = [h for h in load_hooks(root) if h.get("event") == event and h.get("enabled", True)]
+    if not hooks:
+        return True, ""
+    env = os.environ.copy()
+    env["AMV_EVENT"] = event
+    env["AMV_WORKSPACE"] = root
+    if extra_env:
+        for k, v in extra_env.items():
+            env[str(k)] = str(v)
+    outputs = []
+    for h in hooks:
+        cmd = h.get("command", "").strip()
+        if not cmd:
+            continue
+        try:
+            proc = subprocess.run(cmd, shell=True, cwd=root, env=env, capture_output=True, text=True, timeout=20)
+            msg = (proc.stdout + proc.stderr).strip()
+            if msg:
+                outputs.append(f"[hook:{event}] {msg[:400]}")
+            if proc.returncode != 0:
+                return False, "\n".join(outputs) or f"Hook {event} gagal (exit {proc.returncode}): {cmd}"
+        except Exception as exc:
+            return False, f"Hook {event} error: {exc}"
+    return True, "\n".join(outputs)
+
+
+def _slugify_skill(raw: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw.strip().lower()).strip("-")
+    return slug or "custom-skill"
+
+
+def list_installed_skills(root: str) -> list:
+    found = {}
+    for scope, base_dir in (("global", GLOBAL_SKILLS_DIR), ("workspace", workspace_skills_dir_for(root))):
+        if not os.path.isdir(base_dir):
+            continue
+        for name in sorted(os.listdir(base_dir)):
+            sdir = os.path.join(base_dir, name)
+            md = os.path.join(sdir, "SKILL.md")
+            if os.path.isdir(sdir) and os.path.isfile(md):
+                desc = ""
+                try:
+                    with open(md, "r", encoding="utf-8", errors="replace") as fh:
+                        for line in fh.read().splitlines()[:15]:
+                            if line.lower().startswith("description:"):
+                                desc = line.split(":", 1)[1].strip().strip('"\'')
+                                break
+                except Exception:
+                    pass
+                found[name] = {"name": name, "scope": scope, "path": md, "description": desc}
+    return list(found.values())
+
+
+def load_skill_content(skill_name: str, root: str) -> str:
+    if not skill_name:
+        return ""
+    for base_dir in (workspace_skills_dir_for(root), GLOBAL_SKILLS_DIR):
+        md = os.path.join(base_dir, skill_name, "SKILL.md")
+        if os.path.isfile(md):
+            try:
+                with open(md, "r", encoding="utf-8", errors="replace") as fh:
+                    return fh.read()[:6000]
+            except Exception:
+                return ""
+    return ""
+
+
+def install_skill(source: str, root: str, local: bool = False, slug_override: str = "") -> tuple[str, str]:
+    src = source.strip()
+    target_base = workspace_skills_dir_for(root) if local else GLOBAL_SKILLS_DIR
+    os.makedirs(target_base, exist_ok=True)
+
+    # 1. Local directory or SKILL.md file
+    expanded = os.path.abspath(os.path.expanduser(src))
+    if os.path.isdir(expanded):
+        md_src = os.path.join(expanded, "SKILL.md")
+        if not os.path.isfile(md_src):
+            raise ValueError(f"Tidak ditemukan SKILL.md di direktori: {expanded}")
+        slug = _slugify_skill(slug_override or os.path.basename(expanded))
+        dest_dir = os.path.join(target_base, slug)
+        if os.path.exists(dest_dir):
+            shutil.rmtree(dest_dir)
+        shutil.copytree(expanded, dest_dir)
+        return slug, os.path.join(dest_dir, "SKILL.md")
+
+    if os.path.isfile(expanded):
+        slug = _slugify_skill(slug_override or os.path.splitext(os.path.basename(expanded))[0])
+        if slug == "skill":
+            slug = _slugify_skill(os.path.basename(os.path.dirname(expanded)))
+        dest_dir = os.path.join(target_base, slug)
+        os.makedirs(dest_dir, exist_ok=True)
+        dest_md = os.path.join(dest_dir, "SKILL.md")
+        shutil.copy2(expanded, dest_md)
+        return slug, dest_md
+
+    # 2. HTTP(S) direct SKILL.md URL
+    if src.startswith(("http://", "https://")) and ("raw.githubusercontent.com" in src or src.lower().endswith(".md")):
+        req = urllib.request.Request(src, headers={"User-Agent": "AMVGateway-CLI/2.5"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            content = resp.read().decode("utf-8", errors="replace")
+        if not content.strip():
+            raise ValueError("File SKILL.md kosong dari URL tersebut.")
+        parts = [p for p in urllib.parse.urlparse(src).path.split("/") if p]
+        inferred = parts[-2] if len(parts) >= 2 and parts[-1].lower() == "skill.md" else (parts[-1].rsplit(".", 1)[0] if parts else "remote-skill")
+        slug = _slugify_skill(slug_override or inferred)
+        dest_dir = os.path.join(target_base, slug)
+        os.makedirs(dest_dir, exist_ok=True)
+        dest_md = os.path.join(dest_dir, "SKILL.md")
+        with open(dest_md, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        return slug, dest_md
+
+    # 3. GitHub repo URL or owner/repo shorthand
+    repo_url = src
+    if re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", src):
+        repo_url = f"https://github.com/{src}.git"
+    if repo_url.startswith("https://github.com/"):
+        clean_repo = repo_url.rstrip("/")
+        repo_name = clean_repo.split("/")[-1].removesuffix(".git")
+        slug = _slugify_skill(slug_override or repo_name)
+        dest_dir = os.path.join(target_base, slug)
+        if os.path.exists(dest_dir):
+            shutil.rmtree(dest_dir)
+        proc = subprocess.run(
+            ["git", "clone", "--depth", "1", clean_repo if clean_repo.endswith(".git") else clean_repo + ".git", dest_dir],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if proc.returncode == 0 and os.path.isfile(os.path.join(dest_dir, "SKILL.md")):
+            return slug, os.path.join(dest_dir, "SKILL.md")
+        if os.path.exists(dest_dir):
+            shutil.rmtree(dest_dir)
+        raise ValueError(f"Gagal clone skill atau SKILL.md tidak ditemukan di root repo: {clean_repo}")
+
+    # 4. Try AMVGateway server /skills/<slug>/SKILL.md if configured
+    if BASE_URL:
+        server_root = BASE_URL.removesuffix("/api/v1").rstrip("/")
+        for candidate in (f"{server_root}/skills/{src}/SKILL.md", f"{BASE_URL}/skills/{src}"):
+            try:
+                req = urllib.request.Request(candidate, headers={"User-Agent": "AMVGateway-CLI/2.5", "Authorization": f"Bearer {API_KEY}"})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    content = resp.read().decode("utf-8", errors="replace")
+                if content.strip() and ("# " in content or "name:" in content.lower()):
+                    slug = _slugify_skill(slug_override or src)
+                    dest_dir = os.path.join(target_base, slug)
+                    os.makedirs(dest_dir, exist_ok=True)
+                    dest_md = os.path.join(dest_dir, "SKILL.md")
+                    with open(dest_md, "w", encoding="utf-8") as fh:
+                        fh.write(content)
+                    return slug, dest_md
+            except Exception:
+                pass
+
+    raise ValueError(f"Sumber skill tidak dikenali atau gagal diakses: {src}")
+
+
+def remove_skill(slug: str, root: str) -> bool:
+    removed = False
+    for base_dir in (workspace_skills_dir_for(root), GLOBAL_SKILLS_DIR):
+        target = os.path.join(base_dir, _slugify_skill(slug))
+        if os.path.isdir(target):
+            shutil.rmtree(target)
+            removed = True
+    return removed
 
 
 def detect_workspace_context(root: str) -> dict:
@@ -664,6 +934,13 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
         elif ans not in ("y", "yes", "ya"):
             return f"Dibatalkan oleh pengguna ({name}).", auto_approve
 
+    hook_env = {"AMV_TOOL": name, "AMV_PATH": str(args.get("path", ""))}
+    ok_pre, msg_pre = run_hooks("pre_tool", ACTIVE_DIR, hook_env)
+    if msg_pre:
+        print(f"  {DIM}{msg_pre}{RESET}")
+    if not ok_pre:
+        return f"Diblokir oleh pre_tool hook: {msg_pre}", auto_approve
+
     try:
         if name == "change_directory":
             raw_target = os.path.expanduser(str(args.get("path", "")))
@@ -862,6 +1139,9 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             combined = (proc.stdout + proc.stderr).strip()
             if len(combined) > 6000:
                 combined = combined[:6000] + "\n...(truncated)"
+            ok_post, msg_post = run_hooks("post_tool", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": ""})
+            if msg_post:
+                print(f"  {DIM}{msg_post}{RESET}")
             return f"exit={proc.returncode}\n{combined}", auto_approve
 
         return f"Tool tidak dikenal: {name}", auto_approve
@@ -880,6 +1160,13 @@ SLASH_COMMANDS = [
     "/memory",
     "/artifacts",
     "/web",
+    "/fork",
+    "/sessions",
+    "/resume",
+    "/hook",
+    "/changelog",
+    "/doctor",
+    "/status",
     "/git",
     "/diff",
     "/undo",
@@ -924,6 +1211,23 @@ SUB_RECOMMENDATIONS = {
         ("claude-sonnet-4-20250514", "Anthropic Claude Sonnet"),
         ("deepseek-chat", "DeepSeek Chat"),
         ("muse-spark-1.3", "Meta Muse Spark"),
+    ],
+    "/skill": [
+        ("list", "Lihat daftar skill terpasang (global & workspace)"),
+        ("install", "Install skill: /skill install <url|owner/repo|path> [--local]"),
+        ("use", "Aktifkan skill terpasang: /skill use <slug>"),
+        ("remove", "Hapus skill terpasang: /skill remove <slug>"),
+        ("none", "Nonaktifkan skill saat ini"),
+    ],
+    "/hook": [
+        ("list", "Lihat semua lifecycle hook di workspace (.amv/hooks.json)"),
+        ("add", "Tambah hook: /hook add <pre_tool|post_tool|post_edit|on_session_start> <cmd>"),
+        ("remove", "Hapus hook berdasarkan nomor: /hook remove <no>"),
+        ("test", "Uji jalankan hook event: /hook test <event>"),
+    ],
+    "/fork": [
+        ("new", "Buat cabang sesi baru dari percakapan saat ini (/fork [label])"),
+        ("list", "Lihat semua sesi/fork tersimpan di workspace"),
     ],
 }
 
@@ -1211,6 +1515,9 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
     )
     if ctx["rules_excerpt"]:
         ctx_summary += f"\nWorkspace Rules (AGENTS.md/CLAUDE.md):\n{ctx['rules_excerpt']}"
+    skill_md = load_skill_content(skill, ACTIVE_DIR)
+    if skill_md:
+        ctx_summary += f"\nActive Skill Instructions ({skill}):\n{skill_md}"
 
     if mode == "chat":
         tools = None
@@ -1565,6 +1872,12 @@ def main() -> int:
                     f"  /memory                  Lihat status Codebase Memory & daftar artifak\n"
                     f"  /artifacts [nama]        Lihat atau baca isi artifak di .amv/artifacts/\n"
                     f"  /web <query>             Cari informasi di web langsung dari CLI\n"
+                    f"  /fork [label|list]       Branch/fork sesi percakapan saat ini (/frok)\n"
+                    f"  /sessions                Daftar sesi & fork tersimpan di workspace\n"
+                    f"  /resume <session_id>     Pulihkan sesi tersimpan/fork\n"
+                    f"  /hook <list|add|remove>  Kelola lifecycle hooks (.amv/hooks.json)\n"
+                    f"  /changelog               Lihat riwayat rilis CLI & git log workspace\n"
+                    f"  /doctor                  Cek kesehatan CLI, API key, dan Gateway\n"
                     f"  /git                     Cek git status & diff workspace\n"
                     f"  /diff                    Lihat daftar perubahan file di sesi ini\n"
                     f"  /test [cmd]              Jalankan build/test otomatis sesuai stack\n"
@@ -1642,10 +1955,204 @@ def main() -> int:
                     save_config(_cfg)
                     print(f"{GREEN}✓ Provider diubah ke:{RESET} {provider or 'auto-fallback'}\n")
                 continue
-            if cmd == "/skill":
+            if cmd == "/status":
+                print_session_banner(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
+                continue
+            if cmd == "/changelog":
+                print(f"\n  {BOLD}AMVGateway CLI Changelog (v{CLI_VERSION}):{RESET}")
+                for ver, dt, items in CLI_CHANGELOG:
+                    print(f"  {CYAN}v{ver}{RESET} {DIM}({dt}){RESET}")
+                    for it in items:
+                        print(f"    • {it}")
+                if os.path.isdir(os.path.join(ACTIVE_DIR, ".git")):
+                    gl = subprocess.run("git log -n 8 --oneline", shell=True, cwd=ACTIVE_DIR, capture_output=True, text=True, timeout=5)
+                    if gl.returncode == 0 and gl.stdout.strip():
+                        print(f"\n  {BOLD}Git Log Terbaru ({os.path.basename(ACTIVE_DIR)}):{RESET}")
+                        for line in gl.stdout.strip().splitlines():
+                            print(f"    {DIM}{line}{RESET}")
+                print()
+                continue
+            if cmd == "/doctor":
+                print(f"\n  {BOLD}AMVGateway CLI Doctor (v{CLI_VERSION}):{RESET}")
+                print(f"    • Binary      : {CYAN}{os.path.abspath(__file__)}{RESET}")
+                print(f"    • Gateway URL : {CYAN}{BASE_URL}{RESET}")
+                print(f"    • API Key     : {GREEN + 'OK' + RESET if API_KEY else RED + 'BELUM DISET' + RESET}")
+                print(f"    • Workspace   : {CYAN}{ACTIVE_DIR}{RESET}")
+                try:
+                    ms = fetch_server_models()
+                    print(f"    • Server Ping : {GREEN}OK ({len(ms)} model tersedia){RESET}")
+                except Exception as exc:
+                    print(f"    • Server Ping : {RED}GAGAL ({exc}){RESET}")
+                print(f"    • Git         : {GREEN + 'OK' + RESET if shutil.which('git') else YELLOW + 'tidak ditemukan' + RESET}")
+                print(f"    • Hooks       : {len(load_hooks(ACTIVE_DIR))} terkonfigurasi (.amv/hooks.json)")
+                print(f"    • Skills      : {len(list_installed_skills(ACTIVE_DIR))} terpasang (aktif: {skill or 'none'})")
+                print()
+                continue
+            if cmd in ("/fork", "/frok"):
+                if arg == "list":
+                    snaps = list_session_snapshots(ACTIVE_DIR)
+                    if not snaps:
+                        print(f"  {YELLOW}Belum ada sesi/fork tersimpan di .amv/sessions/{RESET}\n")
+                    else:
+                        print(f"  {BOLD}Sesi & Fork Tersimpan ({len(snaps)}):{RESET}")
+                        for s in snaps:
+                            mark = f"{GREEN}*{RESET}" if s["session_id"] == session_id else " "
+                            lbl = f" ({s['label']})" if s["label"] else ""
+                            print(f"   {mark} {CYAN}{s['session_id']}{RESET}{lbl} — {s['messages']} msg · {DIM}{s['updated_at']}{RESET}")
+                        print()
+                    continue
+                save_session_snapshot(
+                    ACTIVE_DIR,
+                    session_id,
+                    list(history),
+                    {"model": model, "provider": provider, "skill": skill, "mode": mode, "label": "parent"},
+                )
+                new_sid = f"fork-{uuid.uuid4().hex[:6]}"
+                label = arg if arg and arg != "new" else f"from-{session_id}"
+                history = list(history)
+                session_id = new_sid
+                save_session_snapshot(
+                    ACTIVE_DIR,
+                    session_id,
+                    list(history),
+                    {"model": model, "provider": provider, "skill": skill, "mode": mode, "label": label},
+                )
+                print(f"  {GREEN}✓ Sesi di-fork ke:{RESET} {BOLD}{session_id}{RESET} {DIM}({label}, {len(history)} msg disalin){RESET}\n")
+                continue
+            if cmd == "/sessions":
+                snaps = list_session_snapshots(ACTIVE_DIR)
+                if not snaps:
+                    print(f"  {YELLOW}Belum ada sesi tersimpan. Gunakan /fork untuk menyimpan cabang sesi.{RESET}\n")
+                else:
+                    print(f"  {BOLD}Daftar Sesi Workspace ({len(snaps)}):{RESET}")
+                    for s in snaps:
+                        mark = f"{GREEN}*{RESET}" if s["session_id"] == session_id else " "
+                        lbl = f" ({s['label']})" if s["label"] else ""
+                        print(f"   {mark} {CYAN}{s['session_id']}{RESET}{lbl} — {s['messages']} msg · {DIM}{s['updated_at']}{RESET}")
+                    print(f"  {DIM}Gunakan /resume <session_id> untuk memulihkan sesi.{RESET}\n")
+                continue
+            if cmd == "/resume":
                 if not arg:
-                    print(f"  {YELLOW}Skill aktif:{RESET} {skill or 'none'}")
-                    print(f"  {DIM}Contoh: /skill rust-reviewer  atau  /skill none{RESET}\n")
+                    print(f"  {YELLOW}Gunakan:{RESET} /resume <session_id>\n")
+                else:
+                    snap = load_session_snapshot(ACTIVE_DIR, arg)
+                    if not snap:
+                        print(f"  {RED}Sesi '{arg}' tidak ditemukan di .amv/sessions/{RESET}\n")
+                    else:
+                        session_id = snap.get("session_id", arg)
+                        history[:] = snap.get("history", [])
+                        meta = snap.get("meta", {})
+                        mode = meta.get("mode", mode)
+                        print(f"  {GREEN}✓ Sesi dipulihkan:{RESET} {BOLD}{session_id}{RESET} ({len(history)} msg)\n")
+                continue
+            if cmd == "/hook":
+                parts_h = arg.split(None, 2) if arg else []
+                sub = parts_h[0].lower() if parts_h else ""
+                if not sub:
+                    print_recommendations("/hook", "list")
+                elif sub == "list":
+                    hooks = load_hooks(ACTIVE_DIR)
+                    if not hooks:
+                        print(f"  {YELLOW}Belum ada hook di .amv/hooks.json{RESET}\n")
+                    else:
+                        print(f"  {BOLD}Lifecycle Hooks ({len(hooks)}):{RESET}")
+                        for i, h in enumerate(hooks, 1):
+                            print(f"    {CYAN}{i}.{RESET} [{h.get('event')}] {h.get('command')}")
+                        print()
+                elif sub == "add":
+                    if len(parts_h) < 3 or parts_h[1] not in VALID_HOOK_EVENTS:
+                        print(f"  {YELLOW}Gunakan:{RESET} /hook add <{'|'.join(VALID_HOOK_EVENTS)}> <command>\n")
+                    else:
+                        hooks = load_hooks(ACTIVE_DIR)
+                        hooks.append({"event": parts_h[1], "command": parts_h[2], "enabled": True})
+                        save_hooks(ACTIVE_DIR, hooks)
+                        print(f"  {GREEN}✓ Hook ditambahkan:{RESET} [{parts_h[1]}] {parts_h[2]}\n")
+                elif sub == "remove":
+                    if len(parts_h) < 2 or not parts_h[1].isdigit():
+                        print(f"  {YELLOW}Gunakan:{RESET} /hook remove <nomor>\n")
+                    else:
+                        hooks = load_hooks(ACTIVE_DIR)
+                        idx = int(parts_h[1]) - 1
+                        if 0 <= idx < len(hooks):
+                            removed_h = hooks.pop(idx)
+                            save_hooks(ACTIVE_DIR, hooks)
+                            print(f"  {GREEN}✓ Hook dihapus:{RESET} [{removed_h.get('event')}] {removed_h.get('command')}\n")
+                        else:
+                            print(f"  {RED}Nomor hook tidak valid.{RESET}\n")
+                elif sub == "test":
+                    ev = parts_h[1] if len(parts_h) >= 2 else "on_session_start"
+                    ok_h, msg_h = run_hooks(ev, ACTIVE_DIR, {"AMV_TOOL": "test", "AMV_PATH": ""})
+                    print(f"  {GREEN if ok_h else RED}Hook test ({ev}): {'OK' if ok_h else 'GAGAL'}{RESET}")
+                    if msg_h:
+                        print(f"  {DIM}{msg_h}{RESET}")
+                    print()
+                else:
+                    print_recommendations("/hook", "list")
+                continue
+            if cmd == "/skill":
+                parts_s = arg.split() if arg else []
+                sub = parts_s[0].lower() if parts_s else ""
+                if not arg:
+                    installed = list_installed_skills(ACTIVE_DIR)
+                    print(f"  {YELLOW}Skill aktif:{RESET} {BOLD}{skill or 'none'}{RESET}")
+                    if installed:
+                        print(f"  {BOLD}Skill terpasang ({len(installed)}):{RESET}")
+                        for sk in installed:
+                            mark = f"{GREEN}*{RESET}" if sk["name"] == skill else " "
+                            d = f" — {sk['description'][:60]}" if sk["description"] else ""
+                            print(f"   {mark} {CYAN}{sk['name']}{RESET} {DIM}[{sk['scope']}]{RESET}{d}")
+                    else:
+                        print(f"  {DIM}Belum ada skill terpasang di ~/.config/amv/skills atau .amv/skills{RESET}")
+                    print_recommendations("/skill", skill or "none")
+                elif sub == "list":
+                    installed = list_installed_skills(ACTIVE_DIR)
+                    if not installed:
+                        print(f"  {YELLOW}Belum ada skill terpasang.{RESET}\n")
+                    else:
+                        print(f"  {BOLD}Skill Terpasang ({len(installed)}):{RESET}")
+                        for sk in installed:
+                            mark = f"{GREEN}*{RESET}" if sk["name"] == skill else " "
+                            print(f"   {mark} {CYAN}{sk['name']}{RESET} {DIM}[{sk['scope']}] ({sk['path']}){RESET}")
+                        print()
+                elif sub == "install":
+                    tokens_s = parts_s[1:]
+                    is_local = "--local" in tokens_s
+                    tokens_s = [t for t in tokens_s if t != "--local"]
+                    if not tokens_s:
+                        print(f"  {YELLOW}Gunakan:{RESET} /skill install <url|owner/repo|path> [--local]\n")
+                    else:
+                        src_s = tokens_s[0]
+                        slug_ov = tokens_s[1] if len(tokens_s) > 1 else ""
+                        try:
+                            installed_slug, dest_md = run_with_spinner(
+                                lambda: install_skill(src_s, ACTIVE_DIR, local=is_local, slug_override=slug_ov),
+                                label=f"Menginstall skill dari {src_s}...",
+                            )
+                            skill = installed_slug
+                            _cfg["skill"] = skill
+                            save_config(_cfg)
+                            print(f"  {GREEN}✓ Skill '{installed_slug}' terpasang & diaktifkan:{RESET} {dest_md}\n")
+                        except Exception as exc:
+                            print(f"  {RED}✗ Gagal install skill:{RESET} {exc}\n")
+                elif sub == "remove":
+                    if len(parts_s) < 2:
+                        print(f"  {YELLOW}Gunakan:{RESET} /skill remove <slug>\n")
+                    elif remove_skill(parts_s[1], ACTIVE_DIR):
+                        if skill == _slugify_skill(parts_s[1]):
+                            skill = ""
+                            _cfg["skill"] = ""
+                            save_config(_cfg)
+                        print(f"  {GREEN}✓ Skill '{parts_s[1]}' dihapus.{RESET}\n")
+                    else:
+                        print(f"  {YELLOW}Skill '{parts_s[1]}' tidak ditemukan.{RESET}\n")
+                elif sub == "use":
+                    if len(parts_s) < 2:
+                        print(f"  {YELLOW}Gunakan:{RESET} /skill use <slug>\n")
+                    else:
+                        skill = "" if parts_s[1] == "none" else parts_s[1]
+                        _cfg["skill"] = skill
+                        save_config(_cfg)
+                        print(f"{GREEN}✓ Skill diubah ke:{RESET} {skill or 'none'}\n")
                 else:
                     skill = "" if arg == "none" else arg
                     _cfg["skill"] = skill
