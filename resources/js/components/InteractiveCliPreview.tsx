@@ -173,27 +173,27 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
             </div>
 
             <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 text-slate-100 shadow-lg">
-                <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 py-2.5">
-                    <div className="flex items-center gap-2">
-                        <span className="h-3 w-3 rounded-full bg-rose-500/80" />
-                        <span className="h-3 w-3 rounded-full bg-amber-400/80" />
-                        <span className="h-3 w-3 rounded-full bg-emerald-500/80" />
-                        <span className="ml-2 text-xs font-semibold text-slate-300">
-                            amv — AMVGateway CLI (https://ai.amvsd.id)
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2.5 sm:px-4">
+                    <div className="flex min-w-0 items-center gap-2">
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-rose-500/80 sm:h-3 sm:w-3" />
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-400/80 sm:h-3 sm:w-3" />
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500/80 sm:h-3 sm:w-3" />
+                        <span className="ml-1 truncate text-xs font-semibold text-slate-300 sm:ml-2">
+                            amv — AMVGateway CLI
                         </span>
                     </div>
-                    <span className="text-[11px] font-semibold text-emerald-400">● Connected</span>
+                    <span className="shrink-0 text-[11px] font-semibold text-emerald-400">● Connected</span>
                 </div>
 
-                <div className="border-b border-slate-800/80 px-5 py-4 font-mono text-xs">
-                    <pre className="overflow-x-auto leading-tight text-indigo-400">
+                <div className="border-b border-slate-800/80 px-3 py-3 font-mono sm:px-5 sm:py-4">
+                    <pre className="overflow-x-auto text-[9px] leading-tight text-indigo-400 sm:text-xs">
 {`    ▄▄▄       ███▄ ▄███▓ ██▒   █▓   AMVGateway CLI
    ▒████▄    ▓██▒▀█▀ ██▒▓██░   █▒   One AI Gateway for Every Model
    ▒██  ▀█▄  ▓██    ▓██░ ▓██  █▒░   Model: ${model} | Provider: ${provider} | Skill: ${skill}`}
                     </pre>
                 </div>
 
-                <div ref={scrollRef} className="max-h-72 space-y-3 overflow-y-auto px-5 py-4 font-mono text-xs">
+                <div ref={scrollRef} className="max-h-72 space-y-3 overflow-y-auto px-3 py-3 font-mono text-xs sm:px-5 sm:py-4">
                     {entries.map((entry) => (
                         <div key={entry.id}>
                             {entry.kind === 'user' && (
@@ -223,7 +223,7 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
 
                 <form
                     onSubmit={handleSubmit}
-                    className="flex items-center gap-2 border-t border-slate-800 bg-slate-900/60 px-5 py-3 font-mono text-xs"
+                    className="flex items-center gap-2 border-t border-slate-800 bg-slate-900/60 px-3 py-2.5 font-mono text-xs sm:px-5 sm:py-3"
                 >
                     <span className="shrink-0 font-bold text-indigo-400">you ›</span>
                     <input

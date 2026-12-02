@@ -107,16 +107,16 @@ export default function Home() {
             <Head title="AMVGateway — Unified Open-Source AI Gateway (ai.amvsd.id)" />
 
             <header className="sticky top-0 z-20 border-b border-indigo-100 bg-white/90 backdrop-blur">
-                <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-3.5">
-                    <Link href="/" className="flex items-center">
+                <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-3.5">
+                    <Link href="/" className="flex shrink-0 items-center">
                         <img
                             src="/images/amv-gateway-logo.webp?v=4"
                             alt="AMVGateway — One AI Gateway for Every Model"
-                            className="h-9 w-auto object-contain"
+                            className="h-7 w-auto object-contain sm:h-9"
                         />
                     </Link>
 
-                    <nav className="flex flex-wrap items-center gap-4 text-xs font-semibold text-slate-700">
+                    <nav className="flex flex-wrap items-center gap-2.5 text-xs font-semibold text-slate-700 sm:gap-4">
                         <Link href="/docs" className="hover:text-slate-950">
                             {t.nav.docs}
                         </Link>
@@ -127,7 +127,7 @@ export default function Home() {
                             href="https://github.com/amrunamv/AMVGateway.git"
                             target="_blank"
                             rel="noreferrer"
-                            className="hover:text-slate-950"
+                            className="hidden hover:text-slate-950 sm:inline"
                         >
                             GitHub
                         </a>
@@ -135,7 +135,7 @@ export default function Home() {
                             href="https://amvsd.id"
                             target="_blank"
                             rel="noreferrer"
-                            className="rounded-md border border-slate-200 bg-slate-100 px-2.5 py-1 text-slate-900 hover:bg-slate-200"
+                            className="hidden rounded-md border border-slate-200 bg-slate-100 px-2.5 py-1 text-slate-900 hover:bg-slate-200 sm:inline-block"
                         >
                             amvsd.id
                         </a>
@@ -165,10 +165,10 @@ export default function Home() {
                 </div>
             </header>
 
-            <main className="mx-auto max-w-6xl space-y-16 px-6 py-12">
-                <section className="grid items-center gap-10 lg:grid-cols-12">
-                    <div className="lg:col-span-7">
-                        <h1 className="text-4xl font-extrabold tracking-tight text-slate-950 sm:text-5xl">
+            <main className="mx-auto max-w-6xl space-y-12 overflow-x-hidden px-4 py-8 sm:space-y-16 sm:px-6 sm:py-12">
+                <section className="grid items-center gap-8 lg:grid-cols-12 lg:gap-10">
+                    <div className="min-w-0 lg:col-span-7">
+                        <h1 className="text-3xl font-extrabold tracking-tight text-slate-950 sm:text-4xl lg:text-5xl">
                             {t.hero.titleStart}
                             <span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 bg-clip-text text-transparent">
                                 {t.hero.titleAccent}
@@ -251,11 +251,11 @@ export default function Home() {
                         </div>
                     </div>
 
-                    <div className="flex justify-center lg:col-span-5">
+                    <div className="flex min-w-0 justify-center lg:col-span-5">
                         <InteractiveMascot
                             src="/images/karakter-2.webp?v=3"
                             alt="AMVGateway AI Router Mascot"
-                            imgClassName="max-h-96 w-auto"
+                            imgClassName="max-h-64 w-auto sm:max-h-80 lg:max-h-96"
                         />
                     </div>
                 </section>
@@ -351,7 +351,7 @@ export default function Home() {
                 </section>
 
                 <section className="grid gap-6 lg:grid-cols-2">
-                    <div className="rounded-xl border border-slate-200 bg-white p-6">
+                    <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
                         <h2 className="text-lg font-bold text-slate-950">
                             {t.quickstart.title}
                         </h2>
@@ -385,7 +385,7 @@ export default function Home() {
                         </pre>
                     </div>
 
-                    <div className="grid items-center gap-6 lg:grid-cols-12">
+                    <div className="grid min-w-0 items-center gap-6 lg:grid-cols-12">
                         <div className="grid gap-4 sm:grid-cols-2 lg:col-span-8">
                             {t.features.items.map((item) => (
                                 <FeatureCard key={item.title} title={item.title} desc={item.desc} />
