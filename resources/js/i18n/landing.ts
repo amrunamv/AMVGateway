@@ -133,19 +133,19 @@ export const TRANSLATIONS: Record<
             items: [
                 {
                     q: 'Apa itu AMVGateway?',
-                    a: 'Unified AI Gateway & Model Router open-source berbasis Rust yang kompatibel penuh dengan standar OpenAI (/api/v1/chat/completions) untuk menghubungkan OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, dan Ollama.',
+                    a: 'Unified AI Gateway & Model Router open-source berbasis Rust yang kompatibel penuh dengan OpenAI (/api/v1/chat/completions) untuk menghubungkan Gemini, OpenAI, Claude, DeepSeek, Groq, OpenRouter, Muse AI, dan Ollama.',
                 },
                 {
-                    q: 'Bagaimana cara kerja Auto-Fallback?',
-                    a: 'Setiap upstream provider memiliki angka prioritas. Jika provider utama mengembalikan 429 atau 5xx, AMVGateway otomatis mengalihkan request ke provider aktif berikutnya tanpa memutus aplikasi klien.',
+                    q: 'Bagaimana cara kerja Auto-Fallback Lintas Provider?',
+                    a: 'Setiap provider memiliki prioritas. Jika provider utama gagal (402, 429, atau 5xx), AMVGateway otomatis berpindah ke provider cadangan berikutnya dan menyesuaikan default_model-nya.',
                 },
                 {
-                    q: 'Apakah mendukung Caching & Kuota Token?',
-                    a: 'Ya. Request non-streaming identik langsung disajikan dari cache (x-amv-cache: HIT), dan setiap Gateway API Key (amv_...) memiliki batas kuota token harian yang terukur.',
+                    q: 'Bagaimana cara menggunakan AMV CLI di Terminal?',
+                    a: 'Install via 1 baris perintah untuk Linux/macOS (install-cli.sh) atau Windows PowerShell (install-cli.ps1), lalu jalankan `amv` untuk mode interaktif dengan wizard setup awal & perintah /model, /provider, /skill.',
                 },
                 {
-                    q: 'Bagaimana cara memasang Plugin & Skill?',
-                    a: 'Di Console AMVGateway, Anda dapat menginstall plugin guardrail/cache/webhook dalam satu klik serta mengimpor instruksi SKILL.md dari URL maupun secara manual.',
+                    q: 'Apakah mendukung OAuth, Caching, Kuota, Plugin & Skill?',
+                    a: 'Ya. Mendukung koneksi API Key & OAuth 2.0, response cache 5 menit (x-amv-cache: HIT), kuota token harian per key amv_..., plugin guardrail/webhook, serta impor SKILL.md.',
                 },
             ],
         },
@@ -224,19 +224,19 @@ export const TRANSLATIONS: Record<
             items: [
                 {
                     q: 'What is AMVGateway?',
-                    a: 'An open-source Rust Unified AI Gateway & Model Router fully compatible with OpenAI (/api/v1/chat/completions) connecting OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, and Ollama.',
+                    a: 'An open-source Rust Unified AI Gateway & Model Router fully compatible with OpenAI (/api/v1/chat/completions) connecting Gemini, OpenAI, Claude, DeepSeek, Groq, OpenRouter, Muse AI, and Ollama.',
                 },
                 {
-                    q: 'How does Auto-Fallback work?',
-                    a: 'Each upstream provider has a priority number. When the primary provider returns 429 or 5xx, AMVGateway automatically routes to the next active provider.',
+                    q: 'How does Cross-Provider Auto-Fallback work?',
+                    a: 'Each provider has a priority number. If the primary provider fails (402, 429, or 5xx), AMVGateway automatically routes to the next active provider using its default_model.',
                 },
                 {
-                    q: 'Does it support Caching & Token Quotas?',
-                    a: 'Yes. Identical non-streaming prompts are served from cache (x-amv-cache: HIT), and each Gateway API Key (amv_...) enforces a daily token quota.',
+                    q: 'How do I use AMV CLI in my Terminal?',
+                    a: 'Install with 1 command on Linux/macOS (install-cli.sh) or Windows PowerShell (install-cli.ps1), then run `amv` for interactive chat with setup wizard and /model, /provider, /skill commands.',
                 },
                 {
-                    q: 'How do I install Plugins & Skills?',
-                    a: 'From the AMVGateway Console, you can 1-click install guardrail/cache/webhook plugins and import SKILL.md instructions via URL or manually.',
+                    q: 'Does it support OAuth, Caching, Quotas, Plugins & Skills?',
+                    a: 'Yes. Supports API Key & OAuth 2.0 connections, 5-minute response caching (x-amv-cache: HIT), daily token quotas per amv_... key, guardrail plugins, and SKILL.md imports.',
                 },
             ],
         },
@@ -315,19 +315,19 @@ export const TRANSLATIONS: Record<
             items: [
                 {
                     q: '什么是 AMVGateway？',
-                    a: '基于 Rust 构建的开源统一 AI 网关与模型路由器，完全兼容 OpenAI (/api/v1/chat/completions) 接口，可连接 OpenAI、Gemini、Claude、DeepSeek、Groq、OpenRouter 和 Ollama。',
+                    a: '基于 Rust 构建的开源统一 AI 网关与模型路由器，完全兼容 OpenAI (/api/v1/chat/completions) 接口，支持连接 Gemini、OpenAI、Claude、DeepSeek、Groq、OpenRouter、Muse AI 和 Ollama。',
                 },
                 {
-                    q: '自动故障转移如何工作？',
-                    a: '每个上游提供商都设有优先级数字。当主提供商返回 429 或 5xx 时，AMVGateway 会自动切换至下一个活跃提供商。',
+                    q: '跨提供商自动故障转移如何工作？',
+                    a: '每个提供商都设有优先级。当主提供商失败（402、429 或 5xx）时，AMVGateway 会自动切换至下一个活跃提供商并使用其默认模型。',
                 },
                 {
-                    q: '是否支持缓存与 Token 配额？',
-                    a: '支持。相同的非流式请求会直接命中缓存 (x-amv-cache: HIT)，每个网关密钥 (amv_...) 均可设置每日 Token 上限。',
+                    q: '如何在终端中使用 AMV CLI？',
+                    a: '在 Linux/macOS (install-cli.sh) 或 Windows PowerShell (install-cli.ps1) 中一行命令安装后运行 `amv`，即可使用交互式对话、初始化向导以及 /model、/provider、/skill 命令。',
                 },
                 {
-                    q: '如何安装插件与技能 (Skill)？',
-                    a: '在 AMVGateway 控制台中，您可以一键安装防护/缓存/Webhook 插件，并通过 URL 或手动导入 SKILL.md 指令。',
+                    q: '是否支持 OAuth、缓存、配额、插件与技能？',
+                    a: '支持。涵盖 API Key 与 OAuth 2.0 认证、5 分钟响应缓存 (x-amv-cache: HIT)、按 amv_... 密钥划分的每日 Token 配额、防护插件以及 SKILL.md 导入。',
                 },
             ],
         },
