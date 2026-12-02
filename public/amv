@@ -241,6 +241,28 @@ READ_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "git_status_diff",
+            "description": "Inspect git status and diff in the active workspace.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fetch_url",
+            "description": "Fetch text/JSON/HTML content from an HTTP/HTTPS URL (e.g. docs or API spec).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "HTTP/HTTPS URL to fetch"},
+                },
+                "required": ["url"],
+            },
+        },
+    },
 ]
 
 WRITE_TOOLS = [
@@ -403,6 +425,28 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             print(f"  {DIM}🔍 search_text({pattern}) -> {len(matches)} cocok{RESET}")
             return "\n".join(matches) if matches else "Tidak ada hasil yang cocok.", auto_approve
 
+        if name == "git_status_diff":
+            st = subprocess.run(
+                "git status -sb && echo '---DIFF---' && git diff --stat",
+                shell=True,
+                cwd=ACTIVE_DIR,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            print(f"  {DIM}🔀 git_status_diff(){RESET}")
+            return (st.stdout + st.stderr).strip() or "Bukan repositori git.", auto_approve
+
+        if name == "fetch_url":
+            url = str(args["url"]).strip()
+            if not url.startswith(("http://", "https://")):
+                return "URL harus diawali http:// atau https://", auto_approve
+            req = urllib.request.Request(url, headers={"User-Agent": "AMVGateway-CLI/2.3"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                text = resp.read().decode("utf-8", errors="replace")
+            print(f"  {DIM}🌐 fetch_url({url}) -> {len(text)} chars{RESET}")
+            return text[:6000] + ("\n...(truncated)" if len(text) > 6000 else ""), auto_approve
+
         if name == "read_file":
             fp = safe_workspace_path(args["path"])
             with open(fp, "r", encoding="utf-8", errors="replace") as fh:
@@ -484,7 +528,12 @@ SLASH_COMMANDS = [
     "/projects",
     "/tree",
     "/pwd",
+    "/git",
+    "/diff",
     "/undo",
+    "/test",
+    "/compact",
+    "/export",
     "/setup",
     "/session",
     "/model",
@@ -820,10 +869,12 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
     else:
         tools = READ_TOOLS + WRITE_TOOLS
         sys_msg = (
-            f"Anda adalah AMVGateway Coding Agent yang fokus pada workspace aktif.\n{ctx_summary}\n"
-            "Selalu inspeksi struktur dengan list_files/search_text/read_file sebelum mengedit. "
-            "Gunakan write_file, edit_file, delete_file, run_command, dan change_directory untuk menyelesaikan tugas secara tuntas dan verifikasi hasilnya. "
-            "Jawab ringkas dan akurat dalam Bahasa Indonesia."
+            f"Anda adalah AMVGateway Coding Agent (Senior Engineer) yang fokus pada workspace aktif.\n{ctx_summary}\n"
+            "METODOLOGI PENYELESAIAN MASALAH WAJIB:\n"
+            "1. INSPEKSI: Selalu gunakan list_files, search_text, git_status_diff, atau read_file sebelum menyimpulkan atau mengedit.\n"
+            "2. EKSEKUSI BERSIH: Gunakan edit_file untuk perubahan terarah atau write_file untuk file baru. Jangan duplikasi logika.\n"
+            "3. VERIFIKASI MANDIRI: Setelah mengedit kode, WAJIB jalankan build/test/linter yang relevan via run_command (mis. cargo check/test, npm run build, pytest). Jika gagal, baca error dan perbaiki sampai lulus.\n"
+            "4. AKURASI: Hanya laporkan file, simbol, dan hasil test yang benar-benar Anda lihat dari output tool. Jawab ringkas dalam Bahasa Indonesia."
         )
 
     total_tokens = 0
@@ -1028,6 +1079,68 @@ def main() -> int:
                 else:
                     print_recommendations("/auto", "on" if auto_approve else "off")
                 continue
+            if cmd == "/git":
+                st = subprocess.run(
+                    "git status -sb && git diff --stat",
+                    shell=True,
+                    cwd=ACTIVE_DIR,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                print(f"{st.stdout}{st.stderr}\n")
+                continue
+            if cmd == "/diff":
+                if not UNDO_STACK:
+                    print(f"  {YELLOW}Belum ada perubahan file di sesi ini.{RESET}\n")
+                else:
+                    print(f"  {BOLD}Perubahan file di sesi ini ({len(UNDO_STACK)} aksi):{RESET}")
+                    for item in UNDO_STACK:
+                        rel = os.path.relpath(item["path"], ACTIVE_DIR)
+                        kind = "modified" if item["existed"] else "created"
+                        print(f"    • {CYAN}{rel}{RESET} ({kind})")
+                    print()
+                continue
+            if cmd == "/compact":
+                if len(history) <= 4:
+                    print(f"  {YELLOW}Konteks masih ringkas ({len(history)} pesan).{RESET}\n")
+                else:
+                    history[:] = history[-4:]
+                    print(f"  {GREEN}✓ Konteks dipadatkan menjadi 4 pesan terakhir.{RESET}\n")
+                continue
+            if cmd == "/export":
+                out_name = arg or f"amv-session-{session_id}.md"
+                out_path = safe_workspace_path(out_name)
+                lines_md = [f"# AMVGateway CLI Session ({session_id})\n", f"- Workspace: `{ACTIVE_DIR}`\n", f"- Model: `{model}`\n\n"]
+                for m in history:
+                    role = m.get("role", "")
+                    cnt = m.get("content")
+                    if role in ("user", "assistant") and cnt:
+                        lines_md.append(f"## {role.upper()}\n\n{cnt}\n\n")
+                with open(out_path, "w", encoding="utf-8") as fh:
+                    fh.writelines(lines_md)
+                print(f"  {GREEN}✓ Sesi diekspor ke:{RESET} {out_path}\n")
+                continue
+            if cmd == "/test":
+                ctx = detect_workspace_context(ACTIVE_DIR)
+                if "Rust" in ctx["stacks"]:
+                    test_cmd = "cargo test"
+                elif "Node.js" in ctx["stacks"]:
+                    test_cmd = "npm run build"
+                elif "Python" in ctx["stacks"]:
+                    test_cmd = "pytest"
+                elif "Go" in ctx["stacks"]:
+                    test_cmd = "go test ./..."
+                else:
+                    test_cmd = arg
+                if not test_cmd:
+                    print(f"  {YELLOW}Gunakan: /test <perintah_test>{RESET}\n")
+                    continue
+                print(f"  {CYAN}⚡ Menjalankan: {test_cmd}{RESET}")
+                proc = subprocess.run(test_cmd, shell=True, cwd=ACTIVE_DIR, capture_output=True, text=True, timeout=120)
+                out = (proc.stdout + proc.stderr).strip()
+                print(out[-3000:] + "\n")
+                continue
             if cmd == "/clear":
                 history.clear()
                 print(f"{GREEN}✓ Riwayat percakapan dibersihkan.{RESET}\n")
@@ -1048,6 +1161,11 @@ def main() -> int:
                     f"  /provider <slug|auto>    Ganti provider (sekarang: {provider or 'auto'})\n"
                     f"  /skill <slug|none>       Pasang skill (sekarang: {skill or 'none'})\n"
                     f"  /key <amv_...>           Simpan/ganti API key\n"
+                    f"  /git                     Cek git status & diff workspace\n"
+                    f"  /diff                    Lihat daftar perubahan file di sesi ini\n"
+                    f"  /test [cmd]              Jalankan build/test otomatis sesuai stack\n"
+                    f"  /compact                 Padatkan konteks percakapan\n"
+                    f"  /export [file.md]        Ekspor riwayat sesi ke Markdown\n"
                     f"  /clear                   Reset percakapan\n"
                     f"  /exit                    Keluar\n"
                 )
