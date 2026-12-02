@@ -6,6 +6,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 try:
     import readline  # noqa: F401
@@ -16,6 +17,17 @@ if os.name == "nt":
     os.system("")
 
 CONFIG_PATH = os.path.expanduser("~/.config/amv/config.json")
+
+RESET = "\033[0m"
+BOLD = "\033[1m"
+DIM = "\033[2m"
+CYAN = "\033[36m"
+INDIGO = "\033[38;5;99m"
+VIOLET = "\033[38;5;135m"
+PINK = "\033[38;5;205m"
+GREEN = "\033[32m"
+RED = "\033[31m"
+YELLOW = "\033[33m"
 
 
 def load_saved_config():
@@ -45,43 +57,72 @@ API_KEY = (
     or ""
 )
 
-RESET = "\033[0m"
-BOLD = "\033[1m"
-DIM = "\033[2m"
-CYAN = "\033[36m"
-INDIGO = "\033[38;5;99m"
-PINK = "\033[38;5;205m"
-GREEN = "\033[32m"
-RED = "\033[31m"
-YELLOW = "\033[33m"
+
+def print_amv_logo() -> None:
+    print()
+    print(f"  {INDIGO}{BOLD}    ▄▄▄       ███▄ ▄███▓ ██▒   █▓{RESET}   {BOLD}AMV{PINK}Gateway{RESET} {DIM}CLI{RESET}")
+    print(f"  {INDIGO}{BOLD}   ▒████▄    ▓██▒▀█▀ ██▒▓██░   █▒{RESET}   {CYAN}One AI Gateway for Every Model{RESET}")
+    print(f"  {VIOLET}{BOLD}   ▒██  ▀█▄  ▓██    ▓██░ ▓██  █▒░{RESET}   {DIM}Endpoint: {BASE_URL}{RESET}")
+    print(f"  {VIOLET}{BOLD}   ░██▄▄▄▄██ ▒██    ▒██   ▒██ █░░{RESET}")
+    print(f"  {PINK}{BOLD}    ▓█   ▓██▒▒██▒   ░██▒   ▒▀█░  {RESET}")
+    print(f"  {PINK}{BOLD}    ▒▒   ▓▒█░░ ▒░   ░  ░   ░ ▐░  {RESET}")
+    print()
 
 
-def print_banner(model: str, provider: str, skill: str) -> None:
-    print(f"\n{INDIGO}{BOLD}╭──────────────────────────────────────────────────────────╮{RESET}")
-    print(f"{INDIGO}{BOLD}│{RESET}  {BOLD}AMV{PINK}Gateway{RESET} {DIM}CLI{RESET}  ·  {CYAN}https://ai.amvsd.id{RESET}                  {INDIGO}{BOLD}│{RESET}")
-    print(f"{INDIGO}{BOLD}╰──────────────────────────────────────────────────────────╯{RESET}")
+def print_session_box(session_id: str, model: str, provider: str, skill: str, msg_count: int = 0) -> None:
+    masked_key = f"{API_KEY[:8]}...{API_KEY[-4:]}" if len(API_KEY) > 12 else ("set" if API_KEY else "belum diset")
     prov_label = provider or "auto-fallback"
     skill_label = skill or "none"
-    print(f"  {DIM}Model:{RESET} {BOLD}{model}{RESET}  {DIM}│  Provider:{RESET} {BOLD}{prov_label}{RESET}  {DIM}│  Skill:{RESET} {BOLD}{skill_label}{RESET}")
-    print(f"  {DIM}Commands: /model <name>  /provider <slug|auto>  /skill <slug|none>  /key  /clear  /exit{RESET}\n")
+    print(f"  {INDIGO}╭─ {BOLD}Active Session{RESET}{INDIGO} ───────────────────────────────────────────────╮{RESET}")
+    print(f"  {INDIGO}│{RESET}  {DIM}Session ID :{RESET} {BOLD}{session_id}{RESET}   {GREEN}● Connected{RESET}")
+    print(f"  {INDIGO}│{RESET}  {DIM}API Key    :{RESET} {CYAN}{masked_key}{RESET}")
+    print(f"  {INDIGO}│{RESET}  {DIM}Model      :{RESET} {BOLD}{model}{RESET}  {DIM}│  Provider:{RESET} {BOLD}{prov_label}{RESET}  {DIM}│  Skill:{RESET} {BOLD}{skill_label}{RESET}")
+    print(f"  {INDIGO}│{RESET}  {DIM}Context    :{RESET} {msg_count} pesan  {DIM}│  Commands: /help /setup /session /model /provider /exit{RESET}")
+    print(f"  {INDIGO}╰────────────────────────────────────────────────────────────────╯{RESET}\n")
+
+
+def run_onboarding(model: str, provider: str):
+    global BASE_URL, API_KEY
+    print(f"  {YELLOW}{BOLD}Setup Awal AMVGateway CLI{RESET}")
+    print(f"  {DIM}Dapatkan Gateway API Key Anda di https://ai.amvsd.id/console -> Gateway Keys.{RESET}\n")
+
+    new_url = input(f"  {INDIGO}Gateway URL{RESET} {DIM}[{BASE_URL}]{RESET} › ").strip()
+    if new_url:
+        BASE_URL = new_url.rstrip("/")
+
+    while True:
+        prompt_hint = f" {DIM}[tekan Enter untuk pakai yang tersimpan]{RESET}" if API_KEY else ""
+        entered_key = input(f"  {INDIGO}AMV API Key (amv_...){RESET}{prompt_hint} › ").strip()
+        if entered_key:
+            API_KEY = entered_key
+            break
+        if API_KEY:
+            break
+        print(f"  {RED}API Key wajib diisi.{RESET}")
+
+    new_model = input(f"  {INDIGO}Default Model{RESET} {DIM}[{model}]{RESET} › ").strip()
+    if new_model:
+        model = new_model
+
+    new_prov = input(f"  {INDIGO}Default Provider{RESET} {DIM}[{provider or 'auto'}]{RESET} › ").strip()
+    if new_prov:
+        provider = "" if new_prov == "auto" else new_prov
+
+    _cfg["base_url"] = BASE_URL
+    _cfg["api_key"] = API_KEY
+    _cfg["model"] = model
+    _cfg["provider"] = provider
+    save_config(_cfg)
+    print(f"\n  {GREEN}✓ Konfigurasi tersimpan di {CONFIG_PATH}{RESET}\n")
+    return model, provider
 
 
 def ensure_api_key() -> str:
-    global API_KEY
     if API_KEY:
         return API_KEY
     if not sys.stdin.isatty():
-        raise RuntimeError("AMV_API_KEY belum diset. Jalankan `amv` di terminal interaktif atau set AMV_API_KEY.")
-    print(f"{YELLOW}Belum ada Gateway API Key tersimpan.{RESET}")
-    print(f"{DIM}Buat key di https://ai.amvsd.id/console -> Gateway Keys.{RESET}")
-    key = input(f"{INDIGO}{BOLD}Masukkan AMV API Key (amv_...) ›{RESET} ").strip()
-    if not key:
-        raise RuntimeError("API key tidak boleh kosong.")
-    API_KEY = key
-    _cfg["api_key"] = key
-    _cfg["base_url"] = BASE_URL
-    save_config(_cfg)
-    print(f"{GREEN}✓ API Key disimpan di {CONFIG_PATH}{RESET}\n")
+        raise RuntimeError("AMV_API_KEY belum diset. Jalankan `amv` secara interaktif atau set AMV_API_KEY.")
+    run_onboarding(os.environ.get("AMV_MODEL", "gemini-2.5-flash"), os.environ.get("AMV_PROVIDER", ""))
     return API_KEY
 
 
@@ -162,9 +203,9 @@ def run_with_spinner(fn):
 
 def main() -> int:
     global API_KEY
-    model = os.environ.get("AMV_MODEL", "gemini-2.5-flash")
-    provider = os.environ.get("AMV_PROVIDER", "")
-    skill = os.environ.get("AMV_SKILL", "")
+    model = os.environ.get("AMV_MODEL") or _cfg.get("model") or "gemini-2.5-flash"
+    provider = os.environ.get("AMV_PROVIDER") or _cfg.get("provider") or ""
+    skill = os.environ.get("AMV_SKILL") or _cfg.get("skill") or ""
 
     if len(sys.argv) > 1:
         prompt = " ".join(sys.argv[1:]).strip()
@@ -178,14 +219,18 @@ def main() -> int:
             print(f"{RED}Error:{RESET} {exc}", file=sys.stderr)
             return 1
 
-    print_banner(model, provider, skill)
-    try:
-        ensure_api_key()
-    except Exception as exc:
-        print(f"{RED}Error:{RESET} {exc}")
-        return 1
+    print_amv_logo()
 
+    if not API_KEY:
+        try:
+            model, provider = run_onboarding(model, provider)
+        except (EOFError, KeyboardInterrupt):
+            print(f"\n{DIM}Setup dibatalkan.{RESET}")
+            return 1
+
+    session_id = f"ses-{uuid.uuid4().hex[:8]}"
     history = []
+    print_session_box(session_id, model, provider, skill, len(history))
 
     while True:
         try:
@@ -205,6 +250,13 @@ def main() -> int:
             if cmd in ("/exit", "/quit", "/q"):
                 print(f"{DIM}Sampai jumpa!{RESET}")
                 break
+            if cmd == "/setup":
+                model, provider = run_onboarding(model, provider)
+                print_session_box(session_id, model, provider, skill, len(history))
+                continue
+            if cmd == "/session":
+                print_session_box(session_id, model, provider, skill, len(history))
+                continue
             if cmd == "/clear":
                 history.clear()
                 print(f"{GREEN}✓ Riwayat percakapan dibersihkan.{RESET}\n")
@@ -212,6 +264,8 @@ def main() -> int:
             if cmd == "/help":
                 print(
                     f"{BOLD}Perintah CLI:{RESET}\n"
+                    f"  /setup                Jalankan ulang wizard API Gateway & Model\n"
+                    f"  /session              Tampilkan info session aktif\n"
                     f"  /model <nama>         Ganti model (sekarang: {model})\n"
                     f"  /provider <slug|auto> Ganti provider (sekarang: {provider or 'auto'})\n"
                     f"  /skill <slug|none>    Pasang skill (sekarang: {skill or 'none'})\n"
@@ -236,14 +290,20 @@ def main() -> int:
                     print(f"{YELLOW}Model aktif:{RESET} {model}\n")
                 else:
                     model = arg
+                    _cfg["model"] = model
+                    save_config(_cfg)
                     print(f"{GREEN}✓ Model diubah ke:{RESET} {model}\n")
                 continue
             if cmd == "/provider":
                 provider = "" if arg in ("", "auto") else arg
+                _cfg["provider"] = provider
+                save_config(_cfg)
                 print(f"{GREEN}✓ Provider diubah ke:{RESET} {provider or 'auto-fallback'}\n")
                 continue
             if cmd == "/skill":
                 skill = "" if arg in ("", "none") else arg
+                _cfg["skill"] = skill
+                save_config(_cfg)
                 print(f"{GREEN}✓ Skill diubah ke:{RESET} {skill or 'none'}\n")
                 continue
 
