@@ -115,7 +115,7 @@ export default function Home() {
                             width={826}
                             height={293}
                             decoding="async"
-                            className="h-7 w-auto object-contain sm:h-9"
+                            className="h-7 w-[79px] object-contain sm:h-9 sm:w-[101px]"
                         />
                     </Link>
 
@@ -263,14 +263,14 @@ export default function Home() {
                         </div>
                     </div>
 
-                    <div className="flex min-w-0 justify-center lg:col-span-5">
+                    <div className="flex min-h-[272px] min-w-0 items-center justify-center sm:min-h-[336px] lg:col-span-5 lg:min-h-[400px]">
                         <InteractiveMascot
                             src="/images/karakter-2.webp?v=3"
                             alt="AMVGateway AI Router Mascot"
                             width={888}
                             height={743}
                             fetchPriority="high"
-                            imgClassName="max-h-64 w-auto sm:max-h-80 lg:max-h-96"
+                            imgClassName="h-64 w-[306px] object-contain sm:h-80 sm:w-[382px] lg:h-96 lg:w-[459px]"
                         />
                     </div>
                 </section>
@@ -453,7 +453,7 @@ export default function Home() {
                                 width={354}
                                 height={428}
                                 loading="lazy"
-                                imgClassName="max-h-56 w-auto"
+                                imgClassName="h-56 w-[185px] object-contain"
                             />
                             <p className="mt-3 text-sm font-bold text-slate-900">
                                 {t.features.mascotTitle}
@@ -509,7 +509,7 @@ export default function Home() {
                                 height={293}
                                 loading="lazy"
                                 decoding="async"
-                                className="h-7 w-auto object-contain"
+                                className="h-7 w-[79px] object-contain"
                             />
                             <p className="text-xs leading-relaxed text-slate-600">
                                 {t.footer.developedBy}{' '}
