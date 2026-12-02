@@ -44,12 +44,24 @@ def save_config(cfg):
         json.dump(cfg, f, indent=2)
 
 
+def normalize_base_url(raw: str) -> str:
+    val = raw.strip().rstrip("/")
+    if not val:
+        return "https://ai.amvsd.id/api/v1"
+    if val.startswith(("http://", "https://")):
+        return val
+    if "." in val or "localhost" in val or ":" in val:
+        return f"https://{val}"
+    return ""
+
+
 _cfg = load_saved_config()
-BASE_URL = (
+_raw_base = (
     os.environ.get("OPENAI_BASE_URL")
     or _cfg.get("base_url")
     or "https://ai.amvsd.id/api/v1"
-).rstrip("/")
+)
+BASE_URL = normalize_base_url(_raw_base) or "https://ai.amvsd.id/api/v1"
 API_KEY = (
     os.environ.get("AMV_API_KEY")
     or os.environ.get("OPENAI_API_KEY")
@@ -86,9 +98,15 @@ def run_onboarding(model: str, provider: str):
     print(f"  {YELLOW}{BOLD}Setup Awal AMVGateway CLI{RESET}")
     print(f"  {DIM}Dapatkan Gateway API Key Anda di https://ai.amvsd.id/console -> Gateway Keys.{RESET}\n")
 
-    new_url = input(f"  {INDIGO}Gateway URL{RESET} {DIM}[{BASE_URL}]{RESET} › ").strip()
-    if new_url:
-        BASE_URL = new_url.rstrip("/")
+    while True:
+        new_url = input(f"  {INDIGO}Gateway URL{RESET} {DIM}[{BASE_URL}]{RESET} › ").strip()
+        if not new_url:
+            break
+        normalized = normalize_base_url(new_url)
+        if normalized:
+            BASE_URL = normalized
+            break
+        print(f"  {RED}Gateway URL tidak valid. Gunakan format https://... (misal https://ai.amvsd.id/api/v1) atau tekan Enter.{RESET}")
 
     while True:
         prompt_hint = f" {DIM}[tekan Enter untuk pakai yang tersimpan]{RESET}" if API_KEY else ""
