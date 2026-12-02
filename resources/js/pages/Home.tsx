@@ -55,25 +55,34 @@ console.log(res.choices[0].message.content);`,
 };
 
 export default function Home() {
-    const [installTab, setInstallTab] = useState<'cli' | 'cli-win' | 'curl' | 'win' | 'git'>('cli');
+    const [cliTab, setCliTab] = useState<'unix' | 'win'>('unix');
+    const [serverTab, setServerTab] = useState<'unix' | 'win' | 'git'>('unix');
     const [codeTab, setCodeTab] = useState<'cURL' | 'Python' | 'Node.js'>('cURL');
-    const [copied, setCopied] = useState(false);
+    const [copiedCli, setCopiedCli] = useState(false);
+    const [copiedServer, setCopiedServer] = useState(false);
 
-    const installCmd =
-        installTab === 'cli'
+    const cliCmd =
+        cliTab === 'unix'
             ? 'curl -fsSL https://ai.amvsd.id/install-cli.sh | sh'
-            : installTab === 'cli-win'
-              ? 'irm https://ai.amvsd.id/install-cli.ps1 | iex'
-              : installTab === 'curl'
-                ? 'curl -fsSL https://ai.amvsd.id/install.sh | sh'
-                : installTab === 'win'
-                  ? 'irm https://ai.amvsd.id/install.ps1 | iex'
-                  : 'git clone https://github.com/amrunamv/AMVGateway.git && cd AMVGateway && cp .env.example .env && npm install && npm run build && laravel migrate && npm run dev';
+            : 'irm https://ai.amvsd.id/install-cli.ps1 | iex';
 
-    function copyInstall() {
-        navigator.clipboard?.writeText(installCmd);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1800);
+    const serverCmd =
+        serverTab === 'unix'
+            ? 'curl -fsSL https://ai.amvsd.id/install.sh | sh'
+            : serverTab === 'win'
+              ? 'irm https://ai.amvsd.id/install.ps1 | iex'
+              : 'git clone https://github.com/amrunamv/AMVGateway.git && cd AMVGateway && cp .env.example .env && npm install && npm run build && laravel migrate && npm run dev';
+
+    function copyCli() {
+        navigator.clipboard?.writeText(cliCmd);
+        setCopiedCli(true);
+        setTimeout(() => setCopiedCli(false), 1800);
+    }
+
+    function copyServer() {
+        navigator.clipboard?.writeText(serverCmd);
+        setCopiedServer(true);
+        setTimeout(() => setCopiedServer(false), 1800);
     }
 
     return (
@@ -141,77 +150,47 @@ export default function Home() {
                             .
                         </p>
 
-                        <div className="mt-8 rounded-xl border border-slate-200 bg-white p-4 text-left">
-                        <div className="mb-3 flex items-center justify-between gap-2">
-                            <div className="flex flex-wrap gap-2">
+                        <div className="mt-8 rounded-xl border border-indigo-100 bg-white p-4 text-left">
+                            <div className="mb-2 flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold uppercase tracking-wide text-indigo-700">
+                                    Install AMV CLI (Untuk Terminal Anda)
+                                </span>
                                 <button
                                     type="button"
-                                    onClick={() => setInstallTab('cli')}
-                                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
-                                        installTab === 'cli'
-                                            ? 'bg-gradient-to-r from-indigo-600 to-pink-600 text-white'
-                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                    }`}
+                                    onClick={copyCli}
+                                    className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                                 >
-                                    CLI (Linux / macOS)
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setInstallTab('cli-win')}
-                                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
-                                        installTab === 'cli-win'
-                                            ? 'bg-gradient-to-r from-indigo-600 to-pink-600 text-white'
-                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                    }`}
-                                >
-                                    CLI (Windows)
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setInstallTab('curl')}
-                                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
-                                        installTab === 'curl'
-                                            ? 'bg-slate-900 text-white'
-                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                    }`}
-                                >
-                                    Server (Linux / macOS)
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setInstallTab('win')}
-                                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
-                                        installTab === 'win'
-                                            ? 'bg-slate-900 text-white'
-                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                    }`}
-                                >
-                                    Server (Windows)
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setInstallTab('git')}
-                                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
-                                        installTab === 'git'
-                                            ? 'bg-slate-900 text-white'
-                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                    }`}
-                                >
-                                    Manual Git Clone
+                                    {copiedCli ? 'Tersalin!' : 'Salin'}
                                 </button>
                             </div>
-                            <button
-                                type="button"
-                                onClick={copyInstall}
-                                className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                            >
-                                {copied ? 'Tersalin!' : 'Salin'}
-                            </button>
+                            <div className="mb-3 flex flex-wrap gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setCliTab('unix')}
+                                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                                        cliTab === 'unix'
+                                            ? 'bg-gradient-to-r from-indigo-600 to-pink-600 text-white'
+                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                    }`}
+                                >
+                                    Linux / macOS
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setCliTab('win')}
+                                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                                        cliTab === 'win'
+                                            ? 'bg-gradient-to-r from-indigo-600 to-pink-600 text-white'
+                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                    }`}
+                                >
+                                    Windows (PowerShell)
+                                </button>
+                            </div>
+                            <pre className="overflow-x-auto rounded-lg bg-slate-950 px-4 py-3 text-xs font-medium text-emerald-300">
+                                <code>{cliCmd}</code>
+                            </pre>
                         </div>
-                        <pre className="overflow-x-auto rounded-lg bg-slate-950 px-4 py-3 text-xs font-medium text-emerald-300">
-                            <code>{installCmd}</code>
-                        </pre>
-                    </div>
 
                         <div className="mt-6 flex flex-wrap items-center gap-3">
                             <Link
@@ -239,6 +218,64 @@ export default function Home() {
                 </section>
 
                 <InteractiveCliPreview />
+
+                <section className="rounded-2xl border border-slate-200 bg-white p-6">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 className="text-lg font-bold text-slate-950">
+                                Install Server AMVGateway (Self-Hosted)
+                            </h2>
+                            <p className="text-xs text-slate-600">
+                                Khusus jika Anda ingin menghosting server AMVGateway di VPS atau komputer sendiri.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={copyServer}
+                            className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                            {copiedServer ? 'Tersalin!' : 'Salin'}
+                        </button>
+                    </div>
+                    <div className="mb-3 flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setServerTab('unix')}
+                            className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                                serverTab === 'unix'
+                                    ? 'bg-slate-900 text-white'
+                                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                        >
+                            Linux / macOS
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setServerTab('win')}
+                            className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                                serverTab === 'win'
+                                    ? 'bg-slate-900 text-white'
+                                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                        >
+                            Windows (PowerShell)
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setServerTab('git')}
+                            className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                                serverTab === 'git'
+                                    ? 'bg-slate-900 text-white'
+                                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                        >
+                            Manual Git Clone
+                        </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-lg bg-slate-950 px-4 py-3 text-xs font-medium text-sky-300">
+                        <code>{serverCmd}</code>
+                    </pre>
+                </section>
 
                 <section>
                     <div className="mb-6 text-center">
