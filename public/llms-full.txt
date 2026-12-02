@@ -1,0 +1,32 @@
+# AMVGateway — Full Technical Reference
+
+> Self-hosted, OpenAI-compatible Unified AI Gateway & Model Router in Rust (`https://ai.amvsd.id/`).
+
+## Base URL & Authentication
+- Base URL: `https://ai.amvsd.id/api/v1`
+- Authentication: `Authorization: Bearer amv_<your_gateway_key>`
+- Keys are SHA-256 hashed in storage with per-key daily token quotas.
+
+## Core Endpoints
+- `POST /api/v1/chat/completions` — OpenAI-compatible chat completions (supports `model`, `messages`, `stream` SSE, `tools` / `tool_calls`, optional `provider`, optional `skill`).
+- `GET /api/v1/models` — Returns active models configured across enabled providers in OpenAI `list` format.
+- `GET /openapi.json` — OpenAPI 3.1.0 specification.
+- `GET /.well-known/agent.json` — A2A Agent Card metadata.
+- `GET /.well-known/ai-plugin.json` — AI Plugin Manifest.
+
+## Supported Provider Slugs
+`openai`, `gemini`, `claude`, `deepseek`, `groq`, `ollama`, `mistral`, `grok`, `qwen`, `muse`, `openrouter`, `perplexity`, `cohere`, `huggingface`.
+
+## Key Features
+1. **Priority Auto-Fallback**: Automatically routes to the next active provider by priority on HTTP `402`, `429`, or `5xx`.
+2. **Response Caching**: Identical non-streaming prompts return cached responses with `x-amv-cache: HIT`.
+3. **Native Rust SSE Streaming**: Built on Tokio + Axum EventStream.
+4. **Plugins & Skills**: Guardrail plugins (`system-guard`, `pii-redactor`, `response-cache`, `webhook-alert`) and reusable `SKILL.md` prompt instructions.
+
+## AMV Coding Agent CLI (`v2.5.0`)
+- Install (Unix): `curl -fsSL https://ai.amvsd.id/install-cli.sh | sh`
+- Install (Windows): `irm https://ai.amvsd.id/install-cli.ps1 | iex`
+- Modes: `/mode agent | plan | chat`, `/auto on | off`
+- Memory & Artifacts: `/index`, `/memory`, `/artifacts [name]`
+- Web & Skills & Hooks: `/web <query>`, `/skill install <url|owner/repo|path>`, `/hook list|add|remove|test`
+- Session & Diagnostics: `/fork`, `/sessions`, `/resume`, `/changelog`, `/doctor`, `/logout`, `/login`

@@ -1,0 +1,30 @@
+{
+  "name": "AMVGateway",
+  "description": "Open-source Rust Unified AI Gateway & Model Router providing a single OpenAI-compatible /api/v1/chat/completions endpoint with priority auto-fallback (429/5xx), SSE streaming, response caching, and per-key token quotas.",
+  "url": "https://ai.amvsd.id/",
+  "version": "2.5.0",
+  "provider": {
+    "organization": "PT AMV Studio Development",
+    "url": "https://amvsd.id/"
+  },
+  "documentationUrl": "https://ai.amvsd.id/docs",
+  "capabilities": {
+    "streaming": true,
+    "toolCalling": true,
+    "autoFallback": true,
+    "responseCaching": true
+  },
+  "authentication": {
+    "schemes": ["bearer"],
+    "header": "Authorization: Bearer amv_..."
+  },
+  "defaultInputModes": ["application/json", "text/plain"],
+  "defaultOutputModes": ["application/json", "text/event-stream"],
+  "endpoints": {
+    "chatCompletions": "https://ai.amvsd.id/api/v1/chat/completions",
+    "models": "https://ai.amvsd.id/api/v1/models",
+    "openapi": "https://ai.amvsd.id/openapi.json",
+    "llms": "https://ai.amvsd.id/llms.txt",
+    "llmsFull": "https://ai.amvsd.id/llms-full.txt"
+  }
+}

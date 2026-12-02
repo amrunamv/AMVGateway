@@ -2,6 +2,10 @@ User-agent: *
 Allow: /
 Allow: /docs
 Allow: /sitemap
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /openapi.json
+Allow: /.well-known/
 Disallow: /console
 Disallow: /console/login
 Disallow: /api/

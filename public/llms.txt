@@ -1,20 +1,30 @@
-# AMVGateway (ai.amvsd.id)
+# AMVGateway
 
-> AMVGateway is a high-performance, self-hosted, OpenAI-compatible Unified AI Gateway and Model Router built in Rust by Amrun Khakim (PT AMV Studio Development, Pekalongan, Indonesia).
+> Self-hosted, OpenAI-compatible Unified AI Gateway and Model Router built in Rust by PT AMV Studio Development (Pekalongan, Indonesia). Routes requests across 14+ cloud and local LLM providers with priority auto-fallback (429/5xx), native SSE streaming, response caching, and per-key daily token quotas.
 
-## Summary
-AMVGateway provides a single drop-in `/api/v1/chat/completions` endpoint that routes AI requests across multiple upstream LLM providers (OpenAI, Google Gemini, Anthropic Claude, DeepSeek, Groq, OpenRouter, Mistral, Qwen, and local Ollama) with automatic priority failover, native Server-Sent Events (SSE) streaming, response caching, per-key daily token quotas, extensible plugins, and reusable `SKILL.md` AI skills.
+AMVGateway exposes a single drop-in `/api/v1/chat/completions` endpoint and includes the `amv` Coding Agent CLI (`v2.5.0`) with AGENT/PLAN/CHAT modes, Codebase Memory, live web search, skill installer, and lifecycle hooks.
 
-## Key Capabilities
-- **Unified OpenAI-Compatible API**: Drop-in replacement for OpenAI Python, Node.js, and cURL clients.
-- **Priority Auto-Fallback**: Automatically fails over to secondary active providers on HTTP 429 or 5xx errors.
-- **Response Caching**: Caches identical non-streaming prompts with `x-amv-cache: HIT` header.
-- **Token Quota Management**: SHA-256 hashed `amv_...` API keys with per-key daily token limits.
-- **Plugins & Skills**: Installable gateway plugins (`system-guard`, `pii-redactor`, `response-cache`, `webhook-alert`) and `SKILL.md` prompt skills.
-- **Realtime Topology Console**: 9router-style AI connectivity tree with live "Thinking" telemetry.
+## Documentation
 
-## Links
-- Homepage: https://ai.amvsd.id/
-- Documentation: https://ai.amvsd.id/docs
-- GitHub Repository: https://github.com/amrunamv/AMVGateway.git
-- Developer & Company: https://amvsd.id/ (PT AMV Studio Development, Pekalongan, Jawa Tengah, Indonesia)
+- [Homepage](https://ai.amvsd.id/): Overview, supported providers, quickstart snippets, and FAQ.
+- [API & CLI Documentation](https://ai.amvsd.id/docs): Complete guide for REST API, OpenAI SDK integration, OAuth, plugins, `SKILL.md`, and `amv` CLI commands.
+- [HTML Sitemap](https://ai.amvsd.id/sitemap): Structured navigation directory of all pages, sections, and public endpoints.
+- [Full LLM Context](https://ai.amvsd.id/llms-full.txt): Extended technical specification, endpoint schemas, provider slugs, and CLI reference.
+
+## API & Discovery
+
+- [OpenAPI 3.1 Specification](https://ai.amvsd.id/openapi.json): Machine-readable OpenAPI schema for `/api/v1/chat/completions` and `/api/v1/models`.
+- [Agent Card (A2A)](https://ai.amvsd.id/.well-known/agent.json): Agent-to-Agent discovery metadata, capabilities, and authentication details.
+- [AI Plugin Manifest](https://ai.amvsd.id/.well-known/ai-plugin.json): Standard plugin manifest linking to the OpenAPI specification.
+- [Gateway Console](https://ai.amvsd.id/console): Web dashboard for provider priority, API keys (`amv_...`), plugins, skills, and realtime topology.
+
+## Installers
+
+- [AMV CLI Installer (Linux/macOS)](https://ai.amvsd.id/install-cli.sh): Shell script to install `amv` Coding Agent CLI.
+- [AMV CLI Installer (Windows PowerShell)](https://ai.amvsd.id/install-cli.ps1): PowerShell script to install `amv` Coding Agent CLI.
+- [AMVGateway Server Installer (Linux/macOS)](https://ai.amvsd.id/install.sh): Self-hosted server installation script.
+
+## Optional
+
+- [GitHub Repository](https://github.com/amrunamv/AMVGateway): MIT-licensed Rust & React source code.
+- [PT AMV Studio Development](https://amvsd.id/): Developer organization website (Amrun Khakim, Pekalongan, Indonesia).

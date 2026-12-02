@@ -1,0 +1,99 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AMVGateway Unified AI API",
+    "version": "2.5.0",
+    "description": "OpenAI-compatible Unified AI Gateway & Model Router in Rust with priority auto-fallback (429/5xx), SSE streaming, response caching, and per-key daily token quotas.",
+    "contact": {
+      "name": "PT AMV Studio Development",
+      "url": "https://amvsd.id/"
+    },
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/licenses/MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://ai.amvsd.id/api/v1",
+      "description": "AMVGateway Production API"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/chat/completions": {
+      "post": {
+        "operationId": "createChatCompletion",
+        "summary": "Create an OpenAI-compatible chat completion",
+        "description": "Routes chat completion requests across configured AI providers with priority auto-fallback, optional SSE streaming, tool calling, response caching, and SKILL.md injection.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["model", "messages"],
+                "properties": {
+                  "model": { "type": "string", "example": "gemini-2.5-flash" },
+                  "messages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["role"],
+                      "properties": {
+                        "role": { "type": "string", "enum": ["system", "user", "assistant", "tool"] },
+                        "content": { "type": "string" }
+                      }
+                    }
+                  },
+                  "stream": { "type": "boolean", "default": false },
+                  "provider": { "type": "string", "description": "Optional explicit provider slug (e.g. gemini, openai, claude, deepseek, groq, ollama)" },
+                  "skill": { "type": "string", "description": "Optional SKILL.md slug installed on the gateway" },
+                  "tools": { "type": "array", "items": { "type": "object" } }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful completion response (or SSE stream when stream=true)"
+          },
+          "401": {
+            "description": "Invalid or inactive AMVGateway API key"
+          },
+          "429": {
+            "description": "Daily token quota exceeded or upstream rate limit exhausted"
+          }
+        }
+      }
+    },
+    "/models": {
+      "get": {
+        "operationId": "listModels",
+        "summary": "List available models across active providers",
+        "responses": {
+          "200": {
+            "description": "OpenAI-compatible model list"
+          },
+          "401": {
+            "description": "Invalid or inactive AMVGateway API key"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "amv_<token>"
+      }
+    }
+  }
+}
