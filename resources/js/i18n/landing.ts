@@ -1,0 +1,332 @@
+export type Lang = 'id' | 'en' | 'zh';
+
+export const TRANSLATIONS: Record<
+    Lang,
+    {
+        nav: { docs: string; console: string };
+        hero: {
+            titleStart: string;
+            titleAccent: string;
+            subtitlePre: string;
+            subtitlePost: string;
+            cliCardTitle: string;
+            copy: string;
+            copied: string;
+            osUnix: string;
+            osWin: string;
+            ctaConsole: string;
+            ctaDocs: string;
+        };
+        cliPreview: {
+            title: string;
+            subtitle: string;
+            presetAsk: string;
+            presetCmd: string;
+            initialGreeting: string;
+            thinking: string;
+            placeholder: string;
+            send: string;
+        };
+        serverInstall: {
+            title: string;
+            subtitle: string;
+            tabUnix: string;
+            tabWin: string;
+            tabGit: string;
+        };
+        providers: {
+            title: string;
+            subtitle: string;
+        };
+        quickstart: {
+            title: string;
+            subtitlePre: string;
+            subtitlePost: string;
+        };
+        features: {
+            items: { title: string; desc: string }[];
+            mascotTitle: string;
+            mascotDesc: string;
+            mascotCta: string;
+        };
+        faq: {
+            title: string;
+            subtitle: string;
+            items: { q: string; a: string }[];
+        };
+        footer: {
+            developedBy: string;
+        };
+    }
+> = {
+    id: {
+        nav: { docs: 'Dokumentasi', console: 'Console' },
+        hero: {
+            titleStart: 'Satu AI Gateway untuk ',
+            titleAccent: 'Semua Model',
+            subtitlePre:
+                'Router AI self-hosted yang kompatibel penuh dengan OpenAI, dilengkapi auto-fallback berbasis prioritas, SSE streaming, response caching, dan kuota token per API key. Dikembangkan oleh ',
+            subtitlePost: '.',
+            cliCardTitle: 'Install AMV CLI (Untuk Terminal Anda)',
+            copy: 'Salin',
+            copied: 'Tersalin!',
+            osUnix: 'Linux / macOS',
+            osWin: 'Windows (PowerShell)',
+            ctaConsole: 'Buka Console Gateway',
+            ctaDocs: 'Baca Dokumentasi',
+        },
+        cliPreview: {
+            title: 'AMV CLI',
+            subtitle: 'Simulasi langsung pengalaman terminal amv seperti OpenCode / Gemini CLI.',
+            presetAsk: 'Tanya AI',
+            presetCmd: 'Buatkan fungsi Rust cek bilangan prima',
+            initialGreeting:
+                'Halo! Saya AMVGateway CLI. Ketik pertanyaan atau perintah slash (/help, /model, /provider, /skill) di bawah untuk mencoba.',
+            thinking: 'AMVGateway sedang berpikir...',
+            placeholder: 'Ketik pertanyaan atau /help, /model, /provider, /skill, /clear...',
+            send: 'Kirim',
+        },
+        serverInstall: {
+            title: 'Install Server AMVGateway (Self-Hosted)',
+            subtitle: 'Khusus jika Anda ingin menghosting server AMVGateway di VPS atau komputer sendiri.',
+            tabUnix: 'Linux / macOS',
+            tabWin: 'Windows (PowerShell)',
+            tabGit: 'Manual Git Clone',
+        },
+        providers: {
+            title: 'Provider AI yang Didukung',
+            subtitle: 'Rutekan permintaan ke berbagai model cloud maupun lokal dari satu endpoint terpadu.',
+        },
+        quickstart: {
+            title: 'Kompatibel Langsung dengan OpenAI SDK',
+            subtitlePre: 'Arahkan klien OpenAI Anda ke ',
+            subtitlePost: ' dan ganti model kapan saja tanpa mengubah kode aplikasi.',
+        },
+        features: {
+            items: [
+                {
+                    title: 'Auto-Fallback Prioritas',
+                    desc: 'Jika provider utama mengembalikan error 429 atau 5xx, AMVGateway otomatis berpindah ke provider aktif berikutnya.',
+                },
+                {
+                    title: 'Response Caching',
+                    desc: 'Prompt non-streaming yang identik dijawab dari cache dalam hitungan milidetik dengan header x-amv-cache: HIT.',
+                },
+                {
+                    title: 'Kontrol Kuota Token',
+                    desc: 'Terbitkan API key amv_... ber-hash SHA-256 dengan batas kuota token harian per aplikasi dan pencatatan asinkron.',
+                },
+                {
+                    title: 'Streaming SSE Rust Native',
+                    desc: 'Dibangun di atas Tokio dan Axum EventStream untuk konkurensi tinggi dengan konsumsi RAM minimal.',
+                },
+            ],
+            mascotTitle: 'Siap Jalankan Gateway AI Anda?',
+            mascotDesc: 'Kelola provider, plugin, skill, dan pantau aliran AI secara realtime di Console.',
+            mascotCta: 'Masuk ke Console',
+        },
+        faq: {
+            title: 'Pertanyaan Umum (FAQ)',
+            subtitle: 'Ringkasan teknis mengenai arsitektur, auto-fallback, caching, dan keamanan AMVGateway.',
+            items: [
+                {
+                    q: 'Apa itu AMVGateway?',
+                    a: 'Unified AI Gateway & Model Router open-source berbasis Rust yang kompatibel penuh dengan standar OpenAI (/api/v1/chat/completions) untuk menghubungkan OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, dan Ollama.',
+                },
+                {
+                    q: 'Bagaimana cara kerja Auto-Fallback?',
+                    a: 'Setiap upstream provider memiliki angka prioritas. Jika provider utama mengembalikan 429 atau 5xx, AMVGateway otomatis mengalihkan request ke provider aktif berikutnya tanpa memutus aplikasi klien.',
+                },
+                {
+                    q: 'Apakah mendukung Caching & Kuota Token?',
+                    a: 'Ya. Request non-streaming identik langsung disajikan dari cache (x-amv-cache: HIT), dan setiap Gateway API Key (amv_...) memiliki batas kuota token harian yang terukur.',
+                },
+                {
+                    q: 'Bagaimana cara memasang Plugin & Skill?',
+                    a: 'Di Console AMVGateway, Anda dapat menginstall plugin guardrail/cache/webhook dalam satu klik serta mengimpor instruksi SKILL.md dari URL maupun secara manual.',
+                },
+            ],
+        },
+        footer: { developedBy: 'Lisensi MIT · Dikembangkan oleh' },
+    },
+    en: {
+        nav: { docs: 'Docs', console: 'Console' },
+        hero: {
+            titleStart: 'One AI Gateway for ',
+            titleAccent: 'Every Model',
+            subtitlePre:
+                'Self-hosted OpenAI-compatible AI router with priority auto-fallback, native SSE streaming, response caching, and per-key token quotas. Built for speed and low memory by ',
+            subtitlePost: '.',
+            cliCardTitle: 'Install AMV CLI (For Your Terminal)',
+            copy: 'Copy',
+            copied: 'Copied!',
+            osUnix: 'Linux / macOS',
+            osWin: 'Windows (PowerShell)',
+            ctaConsole: 'Open Gateway Console',
+            ctaDocs: 'Read Documentation',
+        },
+        cliPreview: {
+            title: 'AMV CLI',
+            subtitle: 'Live simulation of the amv terminal experience like OpenCode / Gemini CLI.',
+            presetAsk: 'Ask AI',
+            presetCmd: 'Write a Rust function to check prime numbers',
+            initialGreeting:
+                'Hello! I am AMVGateway CLI. Type a question or slash command (/help, /model, /provider, /skill) below to try.',
+            thinking: 'AMVGateway is thinking...',
+            placeholder: 'Type a question or /help, /model, /provider, /skill, /clear...',
+            send: 'Send',
+        },
+        serverInstall: {
+            title: 'Install AMVGateway Server (Self-Hosted)',
+            subtitle: 'Use this if you want to host your own AMVGateway server on a VPS or local machine.',
+            tabUnix: 'Linux / macOS',
+            tabWin: 'Windows (PowerShell)',
+            tabGit: 'Manual Git Clone',
+        },
+        providers: {
+            title: 'Supported AI Providers',
+            subtitle: 'Route seamlessly across cloud and local AI models from one unified endpoint.',
+        },
+        quickstart: {
+            title: 'Drop-in OpenAI SDK Compatible',
+            subtitlePre: 'Point any OpenAI client to ',
+            subtitlePost: ' and switch models anytime without changing your application code.',
+        },
+        features: {
+            items: [
+                {
+                    title: 'Priority Auto-Fallback',
+                    desc: 'If your primary provider returns 429 or 5xx, AMVGateway automatically fails over to the next active provider.',
+                },
+                {
+                    title: 'Response Caching',
+                    desc: 'Identical non-streaming prompts return cached responses in milliseconds with header x-amv-cache: HIT.',
+                },
+                {
+                    title: 'Token Quota Control',
+                    desc: 'Issue SHA-256 hashed amv_... keys with per-key daily token limits and async usage tracking.',
+                },
+                {
+                    title: 'Native Rust SSE Streaming',
+                    desc: 'Built on Tokio and Axum EventStream for high-concurrency streaming with minimal RAM footprint.',
+                },
+            ],
+            mascotTitle: 'Ready to Run Your AI Gateway?',
+            mascotDesc: 'Manage providers, plugins, skills, and monitor AI traffic in real time from the Console.',
+            mascotCta: 'Open Console',
+        },
+        faq: {
+            title: 'Frequently Asked Questions',
+            subtitle: 'Technical overview of AMVGateway architecture, auto-fallback, caching, and security.',
+            items: [
+                {
+                    q: 'What is AMVGateway?',
+                    a: 'An open-source Rust Unified AI Gateway & Model Router fully compatible with OpenAI (/api/v1/chat/completions) connecting OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, and Ollama.',
+                },
+                {
+                    q: 'How does Auto-Fallback work?',
+                    a: 'Each upstream provider has a priority number. When the primary provider returns 429 or 5xx, AMVGateway automatically routes to the next active provider.',
+                },
+                {
+                    q: 'Does it support Caching & Token Quotas?',
+                    a: 'Yes. Identical non-streaming prompts are served from cache (x-amv-cache: HIT), and each Gateway API Key (amv_...) enforces a daily token quota.',
+                },
+                {
+                    q: 'How do I install Plugins & Skills?',
+                    a: 'From the AMVGateway Console, you can 1-click install guardrail/cache/webhook plugins and import SKILL.md instructions via URL or manually.',
+                },
+            ],
+        },
+        footer: { developedBy: 'MIT License · Developed by' },
+    },
+    zh: {
+        nav: { docs: '文档', console: '控制台' },
+        hero: {
+            titleStart: '统一 AI 网关，连接',
+            titleAccent: '所有大模型',
+            subtitlePre:
+                '自托管且完全兼容 OpenAI 的高性能 Rust AI 路由器，支持优先级自动故障转移、原生 SSE 流式输出、响应缓存以及按 Key 分配的每日 Token 配额。由 ',
+            subtitlePost: ' 开发。',
+            cliCardTitle: '安装 AMV CLI（终端工具）',
+            copy: '复制',
+            copied: '已复制!',
+            osUnix: 'Linux / macOS',
+            osWin: 'Windows (PowerShell)',
+            ctaConsole: '打开网关控制台',
+            ctaDocs: '阅读文档',
+        },
+        cliPreview: {
+            title: 'AMV CLI',
+            subtitle: '像 OpenCode / Gemini CLI 一样在终端中直接体验交互式 AI 对话。',
+            presetAsk: '提问 AI',
+            presetCmd: '用 Rust 写一个判断质数的函数',
+            initialGreeting:
+                '你好！我是 AMVGateway CLI。请在下方输入问题或斜杠命令（/help, /model, /provider, /skill）进行体验。',
+            thinking: 'AMVGateway 正在思考...',
+            placeholder: '输入问题或 /help, /model, /provider, /skill, /clear...',
+            send: '发送',
+        },
+        serverInstall: {
+            title: '安装 AMVGateway 服务端（自托管）',
+            subtitle: '如果您希望在自己的 VPS 或本地服务器上部署 AMVGateway 服务端，请使用以下命令。',
+            tabUnix: 'Linux / macOS',
+            tabWin: 'Windows (PowerShell)',
+            tabGit: '手动 Git 克隆',
+        },
+        providers: {
+            title: '支持的 AI 模型提供商',
+            subtitle: '通过单一统一接口无缝路由云端与本地大模型。',
+        },
+        quickstart: {
+            title: '无缝兼容 OpenAI SDK',
+            subtitlePre: '只需将任何 OpenAI 客户端的 Base URL 指向 ',
+            subtitlePost: '，即可随时切换模型而无需修改业务代码。',
+        },
+        features: {
+            items: [
+                {
+                    title: '优先级自动故障转移',
+                    desc: '当主提供商返回 429 或 5xx 错误时，AMVGateway 自动切换至下一个可用提供商。',
+                },
+                {
+                    title: '响应缓存',
+                    desc: '相同的非流式请求在毫秒内从缓存返回，并附带 x-amv-cache: HIT 响应头。',
+                },
+                {
+                    title: 'Token 配额管理',
+                    desc: '签发 SHA-256 哈希保护的 amv_... 密钥，支持按应用限制每日 Token 配额。',
+                },
+                {
+                    title: '原生 Rust SSE 流式输出',
+                    desc: '基于 Tokio 与 Axum EventStream 构建，极低内存占用且支持高并发。',
+                },
+            ],
+            mascotTitle: '准备好启动您的 AI 网关了吗？',
+            mascotDesc: '在控制台管理提供商、插件、技能并实时监控 AI 路由状态。',
+            mascotCta: '进入控制台',
+        },
+        faq: {
+            title: '常见问题 (FAQ)',
+            subtitle: '关于 AMVGateway 架构、自动故障转移、缓存与安全机制的技术说明。',
+            items: [
+                {
+                    q: '什么是 AMVGateway？',
+                    a: '基于 Rust 构建的开源统一 AI 网关与模型路由器，完全兼容 OpenAI (/api/v1/chat/completions) 接口，可连接 OpenAI、Gemini、Claude、DeepSeek、Groq、OpenRouter 和 Ollama。',
+                },
+                {
+                    q: '自动故障转移如何工作？',
+                    a: '每个上游提供商都设有优先级数字。当主提供商返回 429 或 5xx 时，AMVGateway 会自动切换至下一个活跃提供商。',
+                },
+                {
+                    q: '是否支持缓存与 Token 配额？',
+                    a: '支持。相同的非流式请求会直接命中缓存 (x-amv-cache: HIT)，每个网关密钥 (amv_...) 均可设置每日 Token 上限。',
+                },
+                {
+                    q: '如何安装插件与技能 (Skill)？',
+                    a: '在 AMVGateway 控制台中，您可以一键安装防护/缓存/Webhook 插件，并通过 URL 或手动导入 SKILL.md 指令。',
+                },
+            ],
+        },
+        footer: { developedBy: 'MIT 开源协议 · 开发者：' },
+    },
+};

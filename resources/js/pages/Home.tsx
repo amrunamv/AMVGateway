@@ -2,6 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 
 import InteractiveCliPreview from '../components/InteractiveCliPreview';
+import { Lang, TRANSLATIONS } from '../i18n/landing';
 
 const PROVIDERS = [
     { name: 'OpenAI / ChatGPT', slug: 'openai', icon: '/images/providers/openai.svg', url: 'https://api.openai.com/v1' },
@@ -55,6 +56,22 @@ console.log(res.choices[0].message.content);`,
 };
 
 export default function Home() {
+    const [lang, setLang] = useState<Lang>(() => {
+        if (typeof window !== 'undefined') {
+            const saved = window.localStorage.getItem('amv_lang');
+            if (saved === 'id' || saved === 'en' || saved === 'zh') return saved;
+        }
+        return 'id';
+    });
+    const t = TRANSLATIONS[lang];
+
+    function switchLang(next: Lang) {
+        setLang(next);
+        if (typeof window !== 'undefined') {
+            window.localStorage.setItem('amv_lang', next);
+        }
+    }
+
     const [cliTab, setCliTab] = useState<'unix' | 'win'>('unix');
     const [serverTab, setServerTab] = useState<'unix' | 'win' | 'git'>('unix');
     const [codeTab, setCodeTab] = useState<'cURL' | 'Python' | 'Node.js'>('cURL');
@@ -99,12 +116,12 @@ export default function Home() {
                         />
                     </Link>
 
-                    <nav className="flex items-center gap-5 text-xs font-semibold text-slate-700">
+                    <nav className="flex flex-wrap items-center gap-4 text-xs font-semibold text-slate-700">
                         <Link href="/docs" className="hover:text-slate-950">
-                            Docs
+                            {t.nav.docs}
                         </Link>
                         <Link href="/console" className="hover:text-slate-950">
-                            Console
+                            {t.nav.console}
                         </Link>
                         <a
                             href="https://github.com/amrunamv/AMVGateway.git"
@@ -122,6 +139,28 @@ export default function Home() {
                         >
                             amvsd.id
                         </a>
+                        <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-bold">
+                            {(
+                                [
+                                    { code: 'id', label: 'ID' },
+                                    { code: 'en', label: 'EN' },
+                                    { code: 'zh', label: '中文' },
+                                ] as const
+                            ).map((opt) => (
+                                <button
+                                    key={opt.code}
+                                    type="button"
+                                    onClick={() => switchLang(opt.code)}
+                                    className={`rounded px-2 py-0.5 transition ${
+                                        lang === opt.code
+                                            ? 'bg-gradient-to-r from-indigo-600 to-pink-600 text-white'
+                                            : 'text-slate-600 hover:text-slate-950'
+                                    }`}
+                                >
+                                    {opt.label}
+                                </button>
+                            ))}
+                        </div>
                     </nav>
                 </div>
             </header>
@@ -130,15 +169,13 @@ export default function Home() {
                 <section className="grid items-center gap-10 lg:grid-cols-12">
                     <div className="lg:col-span-7">
                         <h1 className="text-4xl font-extrabold tracking-tight text-slate-950 sm:text-5xl">
-                            Satu AI Gateway untuk{' '}
+                            {t.hero.titleStart}
                             <span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 bg-clip-text text-transparent">
-                                Semua Model
+                                {t.hero.titleAccent}
                             </span>
                         </h1>
                         <p className="mt-4 text-base leading-relaxed text-slate-600">
-                            Router AI self-hosted yang kompatibel penuh dengan OpenAI, dilengkapi auto-fallback
-                            berbasis prioritas, SSE streaming, response caching, dan kuota token per API key.
-                            Dikembangkan oleh{' '}
+                            {t.hero.subtitlePre}
                             <a
                                 href="https://amvsd.id"
                                 target="_blank"
@@ -147,20 +184,20 @@ export default function Home() {
                             >
                                 Amrun Khakim
                             </a>
-                            .
+                            {t.hero.subtitlePost}
                         </p>
 
                         <div className="mt-8 rounded-xl border border-indigo-100 bg-white p-4 text-left">
                             <div className="mb-2 flex items-center justify-between gap-2">
                                 <span className="text-xs font-bold uppercase tracking-wide text-indigo-700">
-                                    Install AMV CLI (Untuk Terminal Anda)
+                                    {t.hero.cliCardTitle}
                                 </span>
                                 <button
                                     type="button"
                                     onClick={copyCli}
                                     className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                                 >
-                                    {copiedCli ? 'Tersalin!' : 'Salin'}
+                                    {copiedCli ? t.hero.copied : t.hero.copy}
                                 </button>
                             </div>
                             <div className="mb-3 flex flex-wrap gap-2">
@@ -173,7 +210,7 @@ export default function Home() {
                                             : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                                     }`}
                                 >
-                                    Linux / macOS
+                                    {t.hero.osUnix}
                                 </button>
                                 <button
                                     type="button"
@@ -184,7 +221,7 @@ export default function Home() {
                                             : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                                     }`}
                                 >
-                                    Windows (PowerShell)
+                                    {t.hero.osWin}
                                 </button>
                             </div>
                             <pre className="overflow-x-auto rounded-lg bg-slate-950 px-4 py-3 text-xs font-medium text-emerald-300">
@@ -197,13 +234,13 @@ export default function Home() {
                                 href="/console"
                                 className="rounded-lg bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
                             >
-                                Buka Console Gateway
+                                {t.hero.ctaConsole}
                             </Link>
                             <Link
                                 href="/docs"
                                 className="rounded-lg border border-indigo-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 hover:bg-indigo-50/50"
                             >
-                                Baca Dokumentasi
+                                {t.hero.ctaDocs}
                             </Link>
                         </div>
                     </div>
@@ -217,16 +254,16 @@ export default function Home() {
                     </div>
                 </section>
 
-                <InteractiveCliPreview />
+                <InteractiveCliPreview lang={lang} />
 
                 <section className="rounded-2xl border border-slate-200 bg-white p-6">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <h2 className="text-lg font-bold text-slate-950">
-                                Install Server AMVGateway (Self-Hosted)
+                                {t.serverInstall.title}
                             </h2>
                             <p className="text-xs text-slate-600">
-                                Khusus jika Anda ingin menghosting server AMVGateway di VPS atau komputer sendiri.
+                                {t.serverInstall.subtitle}
                             </p>
                         </div>
                         <button
@@ -234,7 +271,7 @@ export default function Home() {
                             onClick={copyServer}
                             className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                         >
-                            {copiedServer ? 'Tersalin!' : 'Salin'}
+                            {copiedServer ? t.hero.copied : t.hero.copy}
                         </button>
                     </div>
                     <div className="mb-3 flex flex-wrap gap-2">
@@ -247,7 +284,7 @@ export default function Home() {
                                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                             }`}
                         >
-                            Linux / macOS
+                            {t.serverInstall.tabUnix}
                         </button>
                         <button
                             type="button"
@@ -258,7 +295,7 @@ export default function Home() {
                                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                             }`}
                         >
-                            Windows (PowerShell)
+                            {t.serverInstall.tabWin}
                         </button>
                         <button
                             type="button"
@@ -269,7 +306,7 @@ export default function Home() {
                                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                             }`}
                         >
-                            Manual Git Clone
+                            {t.serverInstall.tabGit}
                         </button>
                     </div>
                     <pre className="overflow-x-auto rounded-lg bg-slate-950 px-4 py-3 text-xs font-medium text-sky-300">
@@ -280,10 +317,10 @@ export default function Home() {
                 <section>
                     <div className="mb-6 text-center">
                         <h2 className="text-2xl font-bold text-slate-950">
-                            Provider AI yang Didukung
+                            {t.providers.title}
                         </h2>
                         <p className="mt-1 text-sm text-slate-600">
-                            Rutekan permintaan ke berbagai model cloud maupun lokal dari satu endpoint terpadu.
+                            {t.providers.subtitle}
                         </p>
                     </div>
 
@@ -310,14 +347,14 @@ export default function Home() {
                 <section className="grid gap-6 lg:grid-cols-2">
                     <div className="rounded-xl border border-slate-200 bg-white p-6">
                         <h2 className="text-lg font-bold text-slate-950">
-                            Kompatibel Langsung dengan OpenAI SDK
+                            {t.quickstart.title}
                         </h2>
                         <p className="mt-1 text-xs text-slate-600">
-                            Arahkan klien OpenAI Anda ke{' '}
+                            {t.quickstart.subtitlePre}
                             <code className="font-semibold text-slate-900">
                                 https://ai.amvsd.id/api/v1
-                            </code>{' '}
-                            dan ganti model kapan saja tanpa mengubah kode aplikasi.
+                            </code>
+                            {t.quickstart.subtitlePost}
                         </p>
 
                         <div className="mt-4 flex gap-2">
@@ -344,22 +381,9 @@ export default function Home() {
 
                     <div className="grid items-center gap-6 lg:grid-cols-12">
                         <div className="grid gap-4 sm:grid-cols-2 lg:col-span-8">
-                            <FeatureCard
-                                title="Auto-Fallback Prioritas"
-                                desc="Jika provider utama mengembalikan error 429 atau 5xx, AMVGateway otomatis berpindah ke provider aktif berikutnya."
-                            />
-                            <FeatureCard
-                                title="Response Caching"
-                                desc="Prompt non-streaming yang identik dijawab dari cache dalam hitungan milidetik dengan header x-amv-cache: HIT."
-                            />
-                            <FeatureCard
-                                title="Kontrol Kuota Token"
-                                desc="Terbitkan API key amv_... ber-hash SHA-256 dengan batas kuota token harian per aplikasi dan pencatatan asinkron."
-                            />
-                            <FeatureCard
-                                title="Streaming SSE Rust Native"
-                                desc="Dibangun di atas Tokio dan Axum EventStream untuk konkurensi tinggi dengan konsumsi RAM minimal."
-                            />
+                            {t.features.items.map((item) => (
+                                <FeatureCard key={item.title} title={item.title} desc={item.desc} />
+                            ))}
                         </div>
                         <div className="flex flex-col items-center p-4 text-center lg:col-span-4">
                             <InteractiveMascot
@@ -368,16 +392,16 @@ export default function Home() {
                                 imgClassName="max-h-56 w-auto"
                             />
                             <p className="mt-3 text-sm font-bold text-slate-900">
-                                Siap Jalankan Gateway AI Anda?
+                                {t.features.mascotTitle}
                             </p>
                             <p className="mt-1 text-xs text-slate-600">
-                                Kelola provider, plugin, skill, dan pantau aliran AI secara realtime di Console.
+                                {t.features.mascotDesc}
                             </p>
                             <Link
                                 href="/console"
                                 className="mt-4 rounded-lg bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-95"
                             >
-                                Masuk ke Console
+                                {t.features.mascotCta}
                             </Link>
                         </div>
                     </div>
@@ -385,28 +409,15 @@ export default function Home() {
 
                 <section className="rounded-2xl border border-slate-200 bg-white p-6">
                     <div className="mb-6">
-                        <h2 className="text-2xl font-bold text-slate-950">Pertanyaan Umum (FAQ)</h2>
+                        <h2 className="text-2xl font-bold text-slate-950">{t.faq.title}</h2>
                         <p className="mt-1 text-sm text-slate-600">
-                            Ringkasan teknis mengenai arsitektur, auto-fallback, caching, dan keamanan AMVGateway.
+                            {t.faq.subtitle}
                         </p>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
-                        <FeatureCard
-                            title="Apa itu AMVGateway?"
-                            desc="Unified AI Gateway & Model Router open-source berbasis Rust yang kompatibel penuh dengan standar OpenAI (/api/v1/chat/completions) untuk menghubungkan OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, dan Ollama."
-                        />
-                        <FeatureCard
-                            title="Bagaimana cara kerja Auto-Fallback?"
-                            desc="Setiap upstream provider memiliki angka prioritas. Jika provider utama mengembalikan 429 atau 5xx, AMVGateway otomatis mengalihkan request ke provider aktif berikutnya tanpa memutus aplikasi klien."
-                        />
-                        <FeatureCard
-                            title="Apakah mendukung Caching & Kuota Token?"
-                            desc="Ya. Request non-streaming identik langsung disajikan dari cache (x-amv-cache: HIT), dan setiap Gateway API Key (amv_...) memiliki batas kuota token harian yang terukur."
-                        />
-                        <FeatureCard
-                            title="Bagaimana cara memasang Plugin & Skill?"
-                            desc="Di Console AMVGateway, Anda dapat menginstall plugin guardrail/cache/webhook dalam satu klik serta mengimpor instruksi SKILL.md dari URL maupun secara manual."
-                        />
+                        {t.faq.items.map((item) => (
+                            <FeatureCard key={item.q} title={item.q} desc={item.a} />
+                        ))}
                     </div>
                 </section>
             </main>
@@ -414,8 +425,8 @@ export default function Home() {
             <footer className="border-t border-slate-200 bg-white py-6">
                 <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 text-xs text-slate-600">
                     <span>
-                        AMVGateway (MIT License) · Developed by{' '}
-                        <strong className="text-slate-900">Amrun Khakim</strong>
+                        AMVGateway ({t.footer.developedBy}{' '}
+                        <strong className="text-slate-900">Amrun Khakim</strong>)
                     </span>
                     <div className="flex items-center gap-4 font-semibold">
                         <a href="https://amvsd.id" target="_blank" rel="noreferrer" className="hover:text-slate-900">

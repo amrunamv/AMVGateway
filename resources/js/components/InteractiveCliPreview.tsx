@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 
+import { Lang, TRANSLATIONS } from '../i18n/landing';
+
 interface TerminalEntry {
     id: number;
     kind: 'user' | 'assistant' | 'system';
@@ -7,15 +9,8 @@ interface TerminalEntry {
     meta?: string;
 }
 
-const PRESET_PROMPTS = [
-    { label: 'Tanya AI', cmd: 'Buatkan fungsi Rust cek bilangan prima' },
-    { label: '/model', cmd: '/model gemini-2.5-flash' },
-    { label: '/provider', cmd: '/provider gemini' },
-    { label: '/skill', cmd: '/skill rust-reviewer' },
-    { label: '/help', cmd: '/help' },
-];
-
-export default function InteractiveCliPreview() {
+export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
+    const t = TRANSLATIONS[lang].cliPreview;
     const [model, setModel] = useState('gemini-2.5-flash');
     const [provider, setProvider] = useState('auto-fallback');
     const [skill, setSkill] = useState('none');
@@ -25,10 +20,18 @@ export default function InteractiveCliPreview() {
         {
             id: 1,
             kind: 'assistant',
-            text: 'Halo! Saya AMVGateway CLI. Ketik pertanyaan atau perintah slash (/help, /model, /provider, /skill) di bawah untuk mencoba.',
+            text: t.initialGreeting,
             meta: '[gemini · gemini-2.5-flash · 185 ms · 24 tok · cache:MISS]',
         },
     ]);
+
+    const PRESET_PROMPTS = [
+        { label: t.presetAsk, cmd: t.presetCmd },
+        { label: '/model', cmd: '/model gemini-2.5-flash' },
+        { label: '/provider', cmd: '/provider gemini' },
+        { label: '/skill', cmd: '/skill rust-reviewer' },
+        { label: '/help', cmd: '/help' },
+    ];
 
     const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -152,10 +155,8 @@ export default function InteractiveCliPreview() {
         <section className="space-y-4">
             <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
-                    <h2 className="text-2xl font-bold text-slate-950">AMV CLI</h2>
-                    <p className="mt-1 text-sm text-slate-600">
-                        Simulasi langsung pengalaman terminal <code>amv</code> seperti OpenCode / Gemini CLI.
-                    </p>
+                    <h2 className="text-2xl font-bold text-slate-950">{t.title}</h2>
+                    <p className="mt-1 text-sm text-slate-600">{t.subtitle}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                     {PRESET_PROMPTS.map((p) => (
@@ -216,7 +217,7 @@ export default function InteractiveCliPreview() {
                         </div>
                     ))}
                     {thinking && (
-                        <p className="animate-pulse text-cyan-400">⠋ AMVGateway sedang berpikir...</p>
+                        <p className="animate-pulse text-cyan-400">⠋ {t.thinking}</p>
                     )}
                 </div>
 
@@ -228,7 +229,7 @@ export default function InteractiveCliPreview() {
                     <input
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
-                        placeholder="Ketik pertanyaan atau /help, /model, /provider, /skill, /clear..."
+                        placeholder={t.placeholder}
                         className="min-w-0 flex-1 bg-transparent text-slate-100 placeholder-slate-500 focus:outline-none"
                     />
                     <button
@@ -236,7 +237,7 @@ export default function InteractiveCliPreview() {
                         disabled={thinking}
                         className="shrink-0 rounded-md bg-gradient-to-r from-indigo-600 to-pink-600 px-3 py-1 font-sans text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50"
                     >
-                        Kirim
+                        {t.send}
                     </button>
                 </form>
             </div>
