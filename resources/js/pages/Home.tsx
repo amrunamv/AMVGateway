@@ -112,6 +112,9 @@ export default function Home() {
                         <img
                             src="/images/amv-gateway-logo.webp?v=4"
                             alt="AMVGateway — One AI Gateway for Every Model"
+                            width={826}
+                            height={293}
+                            decoding="async"
                             className="h-7 w-auto object-contain sm:h-9"
                         />
                     </Link>
@@ -264,6 +267,9 @@ export default function Home() {
                         <InteractiveMascot
                             src="/images/karakter-2.webp?v=3"
                             alt="AMVGateway AI Router Mascot"
+                            width={888}
+                            height={743}
+                            fetchPriority="high"
                             imgClassName="max-h-64 w-auto sm:max-h-80 lg:max-h-96"
                         />
                     </div>
@@ -381,6 +387,10 @@ export default function Home() {
                                 <img
                                     src={p.icon}
                                     alt={p.name}
+                                    width={32}
+                                    height={32}
+                                    loading="lazy"
+                                    decoding="async"
                                     className="h-8 w-8 object-contain"
                                 />
                                 <span className="mt-2.5 text-xs font-bold text-slate-900">
@@ -440,6 +450,9 @@ export default function Home() {
                             <InteractiveMascot
                                 src="/images/karakter-1.webp?v=3"
                                 alt="AMVGateway Assistant Mascot"
+                                width={354}
+                                height={428}
+                                loading="lazy"
                                 imgClassName="max-h-56 w-auto"
                             />
                             <p className="mt-3 text-sm font-bold text-slate-900">
@@ -492,6 +505,10 @@ export default function Home() {
                             <img
                                 src="/images/amv-gateway-logo.webp?v=4"
                                 alt="AMVGateway"
+                                width={826}
+                                height={293}
+                                loading="lazy"
+                                decoding="async"
                                 className="h-7 w-auto object-contain"
                             />
                             <p className="text-xs leading-relaxed text-slate-600">
@@ -556,10 +573,18 @@ function InteractiveMascot({
     src,
     alt,
     imgClassName,
+    width,
+    height,
+    loading,
+    fetchPriority,
 }: {
     src: string;
     alt: string;
     imgClassName?: string;
+    width?: number;
+    height?: number;
+    loading?: 'lazy' | 'eager';
+    fetchPriority?: 'high' | 'low' | 'auto';
 }) {
     const [tilt, setTilt] = useState({ rx: 0, ry: 0, hovered: false });
 
@@ -597,6 +622,11 @@ function InteractiveMascot({
                 <img
                     src={src}
                     alt={alt}
+                    width={width}
+                    height={height}
+                    loading={loading}
+                    fetchPriority={fetchPriority}
+                    decoding="async"
                     className={`relative z-10 object-contain drop-shadow-[0_18px_28px_rgba(15,23,42,0.16)] transition-all duration-300 group-hover:drop-shadow-[0_24px_36px_rgba(37,99,235,0.28)] ${
                         imgClassName ?? ''
                     }`}
