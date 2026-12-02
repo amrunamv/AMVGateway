@@ -225,10 +225,14 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
     let started = Instant::now();
     let mut last_error = String::from("All upstream providers failed.");
 
-    for provider in &providers {
-        let model = requested_model
-            .clone()
-            .unwrap_or_else(|| provider.default_model.clone());
+    for (idx, provider) in providers.iter().enumerate() {
+        let model = if idx == 0 {
+            requested_model
+                .clone()
+                .unwrap_or_else(|| provider.default_model.clone())
+        } else {
+            provider.default_model.clone()
+        };
         let _thinking = ThinkingGuard::start(&provider.slug, &model);
         let endpoint = format!(
             "{}/chat/completions",
