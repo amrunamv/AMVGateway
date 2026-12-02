@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -30,6 +31,17 @@ RED = "\033[31m"
 YELLOW = "\033[33m"
 
 
+def normalize_base_url(raw: str) -> str:
+    val = raw.strip().rstrip("/")
+    if not val:
+        return "https://ai.amvsd.id/api/v1"
+    if val.startswith(("http://", "https://")):
+        return val
+    if "." in val or "localhost" in val or ":" in val:
+        return f"https://{val}"
+    return ""
+
+
 def load_saved_config():
     try:
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
@@ -42,17 +54,6 @@ def save_config(cfg):
     os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
-
-
-def normalize_base_url(raw: str) -> str:
-    val = raw.strip().rstrip("/")
-    if not val:
-        return "https://ai.amvsd.id/api/v1"
-    if val.startswith(("http://", "https://")):
-        return val
-    if "." in val or "localhost" in val or ":" in val:
-        return f"https://{val}"
-    return ""
 
 
 _cfg = load_saved_config()
@@ -69,10 +70,232 @@ API_KEY = (
     or ""
 )
 
+READ_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "List files and directories inside the current workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative directory path (default '.')"},
+                    "max_depth": {"type": "integer", "description": "Max traversal depth (default 2)"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_text",
+            "description": "Search for a text pattern in workspace files.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Substring or regex to search"},
+                    "path": {"type": "string", "description": "Relative directory path (default '.')"},
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a file from the workspace with optional line range.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "File path to read"},
+                    "start_line": {"type": "integer", "description": "1-based start line"},
+                    "end_line": {"type": "integer", "description": "1-based end line"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+]
+
+WRITE_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Create or overwrite a file in the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "File path to write"},
+                    "content": {"type": "string", "description": "Full file content"},
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": "Replace an exact target snippet in an existing file.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "File path to edit"},
+                    "target": {"type": "string", "description": "Exact existing text to replace"},
+                    "replacement": {"type": "string", "description": "Replacement text"},
+                },
+                "required": ["path", "target", "replacement"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_command",
+            "description": "Execute a shell command in the current workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "Shell command to execute"},
+                },
+                "required": ["command"],
+            },
+        },
+    },
+]
+
+
+def safe_workspace_path(rel_path: str) -> str:
+    root = os.path.abspath(os.getcwd())
+    target = os.path.abspath(os.path.join(root, rel_path or "."))
+    if not (target == root or target.startswith(root + os.sep)):
+        raise ValueError(f"Akses ditolak di luar workspace: {rel_path}")
+    return target
+
+
+def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
+    mutating = name in ("write_file", "edit_file", "run_command")
+    if mode == "plan" and mutating:
+        return f"Ditolak: mode saat ini adalah PLAN (read-only). Tidak boleh menjalankan {name}.", auto_approve
+
+    if mutating and not auto_approve:
+        preview = args.get("path") or args.get("command") or ""
+        print(f"\n  {YELLOW}{BOLD}Konfirmasi {name}{RESET}: {CYAN}{preview}{RESET}")
+        if name == "write_file":
+            lines = str(args.get("content", "")).splitlines()
+            print(f"  {DIM}({len(lines)} baris akan ditulis){RESET}")
+        ans = input(f"  {YELLOW}Izinkan? [y=ya / n=tolak / a=auto-approve]{RESET} › ").strip().lower()
+        if ans == "a":
+            auto_approve = True
+            print(f"  {GREEN}✓ Auto-Approve diaktifkan untuk sesi ini.{RESET}")
+        elif ans not in ("y", "yes", "ya"):
+            return f"Dibatalkan oleh pengguna ({name}).", auto_approve
+
+    try:
+        if name == "list_files":
+            base = safe_workspace_path(args.get("path", "."))
+            max_depth = int(args.get("max_depth", 2))
+            skip_dirs = {".git", "node_modules", "target", "__pycache__", ".venv"}
+            out = []
+            for cur, dirs, files in os.walk(base):
+                rel_cur = os.path.relpath(cur, base)
+                depth = 0 if rel_cur == "." else rel_cur.count(os.sep) + 1
+                dirs[:] = sorted(d for d in dirs if d not in skip_dirs and depth < max_depth)
+                for f in sorted(files):
+                    p = f if rel_cur == "." else os.path.join(rel_cur, f)
+                    out.append(p)
+                    if len(out) >= 200:
+                        break
+                if len(out) >= 200:
+                    break
+            print(f"  {DIM}📂 list_files({args.get('path', '.')}) -> {len(out)} item{RESET}")
+            return "\n".join(out) if out else "(direktori kosong)", auto_approve
+
+        if name == "search_text":
+            base = safe_workspace_path(args.get("path", "."))
+            pattern = str(args.get("pattern", ""))
+            skip_dirs = {".git", "node_modules", "target", "__pycache__", ".venv"}
+            matches = []
+            for cur, dirs, files in os.walk(base):
+                dirs[:] = [d for d in dirs if d not in skip_dirs]
+                for f in files:
+                    fp = os.path.join(cur, f)
+                    try:
+                        with open(fp, "r", encoding="utf-8", errors="ignore") as fh:
+                            for idx, line in enumerate(fh, 1):
+                                if pattern in line:
+                                    rel = os.path.relpath(fp, os.getcwd())
+                                    matches.append(f"{rel}:{idx}: {line.rstrip()[:140]}")
+                                    if len(matches) >= 60:
+                                        break
+                    except Exception:
+                        pass
+                    if len(matches) >= 60:
+                        break
+                if len(matches) >= 60:
+                    break
+            print(f"  {DIM}🔍 search_text({pattern}) -> {len(matches)} cocok{RESET}")
+            return "\n".join(matches) if matches else "Tidak ada hasil yang cocok.", auto_approve
+
+        if name == "read_file":
+            fp = safe_workspace_path(args["path"])
+            with open(fp, "r", encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()
+            start = max(1, int(args.get("start_line", 1)))
+            end = min(len(lines), int(args.get("end_line", min(len(lines), start + 249))))
+            snippet = "".join(f"{i}: {lines[i - 1]}" for i in range(start, end + 1))
+            print(f"  {DIM}📖 read_file({args['path']} L{start}-{end}){RESET}")
+            return snippet or "(file kosong)", auto_approve
+
+        if name == "write_file":
+            fp = safe_workspace_path(args["path"])
+            parent = os.path.dirname(fp)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(args["content"])
+            print(f"  {GREEN}⚡ write_file({args['path']}){RESET}")
+            return f"Berhasil menulis {args['path']}.", auto_approve
+
+        if name == "edit_file":
+            fp = safe_workspace_path(args["path"])
+            with open(fp, "r", encoding="utf-8") as fh:
+                content = fh.read()
+            target = args["target"]
+            if target not in content:
+                return f"Gagal edit_file: target tidak ditemukan di {args['path']}.", auto_approve
+            updated = content.replace(target, args["replacement"], 1)
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(updated)
+            print(f"  {GREEN}⚡ edit_file({args['path']}){RESET}")
+            return f"Berhasil mengedit {args['path']}.", auto_approve
+
+        if name == "run_command":
+            cmd = str(args["command"])
+            print(f"  {CYAN}⚡ run_command: {cmd}{RESET}")
+            proc = subprocess.run(
+                cmd,
+                shell=True,
+                cwd=os.getcwd(),
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            combined = (proc.stdout + proc.stderr).strip()
+            if len(combined) > 6000:
+                combined = combined[:6000] + "\n...(truncated)"
+            return f"exit={proc.returncode}\n{combined}", auto_approve
+
+        return f"Tool tidak dikenal: {name}", auto_approve
+    except Exception as exc:
+        return f"Error menjalankan {name}: {exc}", auto_approve
+
 
 def print_amv_logo() -> None:
     print()
-    print(f"  {INDIGO}{BOLD}    ▄▄▄       ███▄ ▄███▓ ██▒   █▓{RESET}   {BOLD}AMV{PINK}Gateway{RESET} {DIM}CLI{RESET}")
+    print(f"  {INDIGO}{BOLD}    ▄▄▄       ███▄ ▄███▓ ██▒   █▓{RESET}   {BOLD}AMV{PINK}Gateway{RESET} {DIM}Coding Agent CLI{RESET}")
     print(f"  {INDIGO}{BOLD}   ▒████▄    ▓██▒▀█▀ ██▒▓██░   █▒{RESET}   {CYAN}One AI Gateway for Every Model{RESET}")
     print(f"  {VIOLET}{BOLD}   ▒██  ▀█▄  ▓██    ▓██░ ▓██  █▒░{RESET}   {DIM}Endpoint: {BASE_URL}{RESET}")
     print(f"  {VIOLET}{BOLD}   ░██▄▄▄▄██ ▒██    ▒██   ▒██ █░░{RESET}")
@@ -81,15 +304,28 @@ def print_amv_logo() -> None:
     print()
 
 
-def print_session_box(session_id: str, model: str, provider: str, skill: str, msg_count: int = 0) -> None:
+def print_session_box(
+    session_id: str,
+    model: str,
+    provider: str,
+    skill: str,
+    mode: str,
+    auto_approve: bool,
+    msg_count: int = 0,
+) -> None:
     masked_key = f"{API_KEY[:8]}...{API_KEY[-4:]}" if len(API_KEY) > 12 else ("set" if API_KEY else "belum diset")
     prov_label = provider or "auto-fallback"
     skill_label = skill or "none"
+    auto_label = f"{GREEN}ON{RESET}" if auto_approve else f"{YELLOW}OFF{RESET}"
+    cwd = os.getcwd()
+    if len(cwd) > 46:
+        cwd = "..." + cwd[-43:]
     print(f"  {INDIGO}╭─ {BOLD}Active Session{RESET}{INDIGO} ───────────────────────────────────────────────╮{RESET}")
-    print(f"  {INDIGO}│{RESET}  {DIM}Session ID :{RESET} {BOLD}{session_id}{RESET}   {GREEN}● Connected{RESET}")
-    print(f"  {INDIGO}│{RESET}  {DIM}API Key    :{RESET} {CYAN}{masked_key}{RESET}")
+    print(f"  {INDIGO}│{RESET}  {DIM}Session ID :{RESET} {BOLD}{session_id}{RESET}   {GREEN}● Connected{RESET}   {DIM}Mode:{RESET} {PINK}{BOLD}{mode.upper()}{RESET}   {DIM}Auto:{RESET} {auto_label}")
+    print(f"  {INDIGO}│{RESET}  {DIM}Workspace  :{RESET} {CYAN}{cwd}{RESET}")
+    print(f"  {INDIGO}│{RESET}  {DIM}API Key    :{RESET} {CYAN}{masked_key}{RESET}   {DIM}Context:{RESET} {msg_count} pesan")
     print(f"  {INDIGO}│{RESET}  {DIM}Model      :{RESET} {BOLD}{model}{RESET}  {DIM}│  Provider:{RESET} {BOLD}{prov_label}{RESET}  {DIM}│  Skill:{RESET} {BOLD}{skill_label}{RESET}")
-    print(f"  {INDIGO}│{RESET}  {DIM}Context    :{RESET} {msg_count} pesan  {DIM}│  Commands: /help /setup /session /model /provider /exit{RESET}")
+    print(f"  {INDIGO}│{RESET}  {DIM}Commands   : /mode <agent|plan|chat>  /auto <on|off>  /setup  /help{RESET}")
     print(f"  {INDIGO}╰────────────────────────────────────────────────────────────────╯{RESET}\n")
 
 
@@ -144,7 +380,7 @@ def ensure_api_key() -> str:
     return API_KEY
 
 
-def chat_request(messages, model: str, provider: str, skill: str):
+def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
     key = ensure_api_key()
 
     payload = {"model": model, "messages": messages}
@@ -152,6 +388,8 @@ def chat_request(messages, model: str, provider: str, skill: str):
         payload["provider"] = provider
     if skill:
         payload["skill"] = skill
+    if tools:
+        payload["tools"] = tools
 
     req = urllib.request.Request(
         f"{BASE_URL}/chat/completions",
@@ -159,7 +397,7 @@ def chat_request(messages, model: str, provider: str, skill: str):
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {key}",
-            "User-Agent": "AMVGateway-CLI/1.0",
+            "User-Agent": "AMVGateway-CLI/2.0",
         },
         method="POST",
     )
@@ -170,12 +408,12 @@ def chat_request(messages, model: str, provider: str, skill: str):
             raw = resp.read().decode("utf-8")
             elapsed_ms = int((time.time() - started) * 1000)
             data = json.loads(raw)
-            content = data["choices"][0]["message"]["content"]
+            msg = data["choices"][0]["message"]
             used_provider = resp.headers.get("x-amv-provider", provider or "auto")
             cache_status = resp.headers.get("x-amv-cache", "MISS")
             used_model = data.get("model", model)
             tokens = data.get("usage", {}).get("total_tokens", 0)
-            return content, used_provider, used_model, cache_status, elapsed_ms, tokens
+            return msg, used_provider, used_model, cache_status, elapsed_ms, tokens
     except urllib.error.HTTPError as e:
         err_body = e.read().decode("utf-8", errors="ignore")
         try:
@@ -185,7 +423,7 @@ def chat_request(messages, model: str, provider: str, skill: str):
         raise RuntimeError(f"HTTP {e.code}: {err_msg}")
 
 
-def run_with_spinner(fn):
+def run_with_spinner(fn, label="AMVGateway sedang berpikir..."):
     done = threading.Event()
     result = {}
 
@@ -205,7 +443,7 @@ def run_with_spinner(fn):
     is_tty = sys.stdout.isatty()
     while not done.is_set():
         if is_tty:
-            sys.stdout.write(f"\r{CYAN}{frames[i % len(frames)]} AMVGateway sedang berpikir...{RESET}")
+            sys.stdout.write(f"\r{CYAN}{frames[i % len(frames)]} {label}{RESET}")
             sys.stdout.flush()
             i += 1
         time.sleep(0.08)
@@ -219,17 +457,91 @@ def run_with_spinner(fn):
     return result["ok"]
 
 
+def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: str, auto_approve: bool):
+    if mode == "chat":
+        tools = None
+        sys_msg = None
+    elif mode == "plan":
+        tools = READ_TOOLS
+        sys_msg = (
+            f"Anda adalah AMVGateway Architect dalam MODE PLAN (read-only) di workspace: {os.getcwd()}. "
+            "Gunakan list_files, search_text, dan read_file untuk memeriksa proyek, lalu susun rencana "
+            "implementasi langkah-demi-langkah yang jelas dalam Bahasa Indonesia. Jangan menulis atau mengedit file."
+        )
+    else:
+        tools = READ_TOOLS + WRITE_TOOLS
+        sys_msg = (
+            f"Anda adalah AMVGateway Coding Agent di workspace: {os.getcwd()}. "
+            "Gunakan tool yang tersedia (list_files, search_text, read_file, write_file, edit_file, run_command) "
+            "untuk membaca kode, membuat/mengedit file secara langsung, dan memverifikasi hasilnya. "
+            "Jawab ringkas dan akurat dalam Bahasa Indonesia."
+        )
+
+    total_tokens = 0
+    total_ms = 0
+    used_prov = provider or "auto"
+    used_model = model
+    cache = "MISS"
+
+    for _step in range(12):
+        call_messages = ([{"role": "system", "content": sys_msg}] if sys_msg else []) + history
+        msg, used_prov, used_model, cache, ms, tok = run_with_spinner(
+            lambda: call_gateway(call_messages, model, provider, skill, tools),
+            label=f"AMVGateway ({mode}) sedang berpikir...",
+        )
+        total_ms += ms
+        total_tokens += tok
+
+        tool_calls = msg.get("tool_calls") or []
+        if not tool_calls:
+            content = msg.get("content") or ""
+            history.append({"role": "assistant", "content": content})
+            return content, used_prov, used_model, cache, total_ms, total_tokens, auto_approve
+
+        history.append({
+            "role": "assistant",
+            "content": msg.get("content"),
+            "tool_calls": tool_calls,
+        })
+
+        for tc in tool_calls:
+            fn = tc.get("function", {})
+            tname = fn.get("name", "")
+            raw_args = fn.get("arguments", "{}")
+            try:
+                args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+            except Exception:
+                args = {}
+
+            result_str, auto_approve = execute_tool(tname, args, mode, auto_approve)
+            history.append({
+                "role": "tool",
+                "tool_call_id": tc.get("id", f"call_{uuid.uuid4().hex[:8]}"),
+                "name": tname,
+                "content": result_str,
+            })
+
+    return "Batas langkah agent (12 iterasi) tercapai.", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
+
+
 def main() -> int:
     global API_KEY
     model = os.environ.get("AMV_MODEL") or _cfg.get("model") or "gemini-2.5-flash"
     provider = os.environ.get("AMV_PROVIDER") or _cfg.get("provider") or ""
     skill = os.environ.get("AMV_SKILL") or _cfg.get("skill") or ""
+    mode = _cfg.get("mode") or "agent"
+    auto_approve = bool(_cfg.get("auto_approve", False))
 
     if len(sys.argv) > 1:
         prompt = " ".join(sys.argv[1:]).strip()
         try:
-            content, *_ = run_with_spinner(
-                lambda: chat_request([{"role": "user", "content": prompt}], model, provider, skill)
+            content, *_ = run_agent_turn(
+                [{"role": "user", "content": prompt}],
+                model,
+                provider,
+                skill,
+                mode,
+                auto_approve,
             )
             print(content)
             return 0
@@ -248,11 +560,11 @@ def main() -> int:
 
     session_id = f"ses-{uuid.uuid4().hex[:8]}"
     history = []
-    print_session_box(session_id, model, provider, skill, len(history))
+    print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history))
 
     while True:
         try:
-            user_input = input(f"{INDIGO}{BOLD}you ›{RESET} ").strip()
+            user_input = input(f"{INDIGO}{BOLD}you ({mode}) ›{RESET} ").strip()
         except (EOFError, KeyboardInterrupt):
             print(f"\n{DIM}Sampai jumpa!{RESET}")
             break
@@ -270,10 +582,30 @@ def main() -> int:
                 break
             if cmd == "/setup":
                 model, provider = run_onboarding(model, provider)
-                print_session_box(session_id, model, provider, skill, len(history))
+                print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history))
                 continue
             if cmd == "/session":
-                print_session_box(session_id, model, provider, skill, len(history))
+                print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history))
+                continue
+            if cmd == "/mode":
+                if arg in ("agent", "plan", "chat"):
+                    mode = arg
+                    _cfg["mode"] = mode
+                    save_config(_cfg)
+                    print(f"{GREEN}✓ Mode diubah ke: {mode.upper()}{RESET}\n")
+                else:
+                    print(f"{YELLOW}Mode aktif:{RESET} {mode}  {DIM}(pilihan: /mode agent | /mode plan | /mode chat){RESET}\n")
+                continue
+            if cmd == "/auto":
+                if arg in ("on", "true", "1"):
+                    auto_approve = True
+                elif arg in ("off", "false", "0"):
+                    auto_approve = False
+                else:
+                    auto_approve = not auto_approve
+                _cfg["auto_approve"] = auto_approve
+                save_config(_cfg)
+                print(f"{GREEN}✓ Auto-Approve: {'ON' if auto_approve else 'OFF'}{RESET}\n")
                 continue
             if cmd == "/clear":
                 history.clear()
@@ -281,15 +613,17 @@ def main() -> int:
                 continue
             if cmd == "/help":
                 print(
-                    f"{BOLD}Perintah CLI:{RESET}\n"
-                    f"  /setup                Jalankan ulang wizard API Gateway & Model\n"
-                    f"  /session              Tampilkan info session aktif\n"
-                    f"  /model <nama>         Ganti model (sekarang: {model})\n"
-                    f"  /provider <slug|auto> Ganti provider (sekarang: {provider or 'auto'})\n"
-                    f"  /skill <slug|none>    Pasang skill (sekarang: {skill or 'none'})\n"
-                    f"  /key <amv_...>        Simpan/ganti API key\n"
-                    f"  /clear                Reset percakapan\n"
-                    f"  /exit                 Keluar\n"
+                    f"{BOLD}Perintah AMVGateway CLI:{RESET}\n"
+                    f"  /mode <agent|plan|chat>  Ganti mode (sekarang: {mode})\n"
+                    f"  /auto <on|off>           Toggle auto-approve tool (sekarang: {'ON' if auto_approve else 'OFF'})\n"
+                    f"  /setup                   Wizard Gateway URL, API Key, Model, Provider\n"
+                    f"  /session                 Tampilkan info Active Session\n"
+                    f"  /model <nama>            Ganti model (sekarang: {model})\n"
+                    f"  /provider <slug|auto>    Ganti provider (sekarang: {provider or 'auto'})\n"
+                    f"  /skill <slug|none>       Pasang skill (sekarang: {skill or 'none'})\n"
+                    f"  /key <amv_...>           Simpan/ganti API key\n"
+                    f"  /clear                   Reset percakapan\n"
+                    f"  /exit                    Keluar\n"
                 )
                 continue
             if cmd == "/key":
@@ -330,14 +664,12 @@ def main() -> int:
 
         history.append({"role": "user", "content": user_input})
         try:
-            content, used_prov, used_model, cache, ms, tokens = run_with_spinner(
-                lambda: chat_request(history, model, provider, skill)
+            content, used_prov, used_model, cache, ms, tokens, auto_approve = run_agent_turn(
+                history, model, provider, skill, mode, auto_approve
             )
-            history.append({"role": "assistant", "content": content})
             print(f"\n{PINK}{BOLD}amv ›{RESET} {content}\n")
-            print(f"{DIM}  [{used_prov} · {used_model} · {ms} ms · {tokens} tok · cache:{cache}]{RESET}\n")
+            print(f"{DIM}  [{mode} · {used_prov} · {used_model} · {ms} ms · {tokens} tok · cache:{cache}]{RESET}\n")
         except Exception as exc:
-            history.pop()
             print(f"\n{RED}Error:{RESET} {exc}\n")
 
     return 0

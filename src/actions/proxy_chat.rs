@@ -62,11 +62,18 @@ pub fn current_thinking() -> Option<Value> {
 
 #[derive(Debug, Clone, Serialize)]
 #[laravel::input]
+#[validate(anyone)]
 pub struct ChatMessage {
     #[validate(required)]
     pub role: String,
-    #[validate(required)]
-    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[laravel::input]
@@ -77,6 +84,8 @@ pub struct ChatCompletionInput {
     pub skill: Option<String>,
     #[validate(required)]
     pub messages: Vec<ChatMessage>,
+    pub tools: Option<Vec<Value>>,
+    pub tool_choice: Option<Value>,
     pub temperature: Option<f64>,
     pub max_tokens: Option<u32>,
     pub stream: Option<bool>,
@@ -149,7 +158,10 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
                 0,
                 ChatMessage {
                     role: "system".to_string(),
-                    content: skill.instructions,
+                    content: Some(json!(skill.instructions)),
+                    tool_calls: None,
+                    tool_call_id: None,
+                    name: None,
                 },
             );
             if input.model.is_none() {
@@ -171,7 +183,10 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
                         0,
                         ChatMessage {
                             role: "system".to_string(),
-                            content: prompt.to_string(),
+                            content: Some(json!(prompt)),
+                            tool_calls: None,
+                            tool_call_id: None,
+                            name: None,
                         },
                     );
                 }
@@ -188,9 +203,10 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
     }
 
     let is_stream = input.stream.unwrap_or(false);
+    let has_tools = input.tools.as_ref().is_some_and(|t| !t.is_empty());
     let requested_model = input.model.clone();
 
-    if !is_stream {
+    if !is_stream && !has_tools {
         let cache_key = build_cache_key(&input, &providers[0]);
         if let Some(cached_body) = cache::get::<Value>(&cache_key).await? {
             let model_name = cached_body["model"]
@@ -245,6 +261,12 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
             "stream": is_stream,
         });
 
+        if let Some(ref tools) = input.tools {
+            payload["tools"] = json!(tools);
+        }
+        if let Some(ref tool_choice) = input.tool_choice {
+            payload["tool_choice"] = json!(tool_choice);
+        }
         if let Some(temp) = input.temperature {
             payload["temperature"] = json!(temp);
         }
