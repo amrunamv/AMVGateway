@@ -1,0 +1,340 @@
+use std::time::Instant;
+
+use laravel::cache;
+use laravel::http::client;
+use laravel::http::sse::EventStream;
+use laravel::http::{IntoResponse, Response, StatusCode};
+use laravel::prelude::*;
+use laravel::stream::TryStreamExt;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::jobs::LogGatewayRequest;
+use crate::models::{GatewayKey, Provider};
+use crate::support::sha256_hex;
+
+#[derive(Debug, Clone, Serialize)]
+#[laravel::input]
+pub struct ChatMessage {
+    #[validate(required)]
+    pub role: String,
+    #[validate(required)]
+    pub content: String,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct ChatCompletionInput {
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    #[validate(required)]
+    pub messages: Vec<ChatMessage>,
+    pub temperature: Option<f64>,
+    pub max_tokens: Option<u32>,
+    pub stream: Option<bool>,
+}
+
+pub enum ProxyOutcome {
+    Json {
+        status: StatusCode,
+        body: Value,
+        cached: bool,
+        provider: String,
+    },
+    Stream(EventStream),
+    Error {
+        status: StatusCode,
+        message: String,
+    },
+}
+
+impl IntoResponse for ProxyOutcome {
+    fn into_response(self) -> Response {
+        match self {
+            ProxyOutcome::Json {
+                status,
+                body,
+                cached,
+                provider,
+            } => {
+                let cache_header = if cached { "HIT" } else { "MISS" };
+                (status, Json(body))
+                    .with_header("x-amv-cache", cache_header)
+                    .with_header("x-amv-provider", provider)
+                    .into_response()
+            }
+            ProxyOutcome::Stream(stream) => stream.into_response(),
+            ProxyOutcome::Error { status, message } => {
+                (status, Json(json!({ "error": { "message": message } }))).into_response()
+            }
+        }
+    }
+}
+
+pub async fn authenticate_key(bearer: Option<&str>) -> laravel::Result<Option<GatewayKey>> {
+    let Some(token) = bearer.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+
+    let hash = sha256_hex(token);
+    GatewayKey::query()
+        .filter(GatewayKey::key_hash.eq(hash) & GatewayKey::is_active.eq(true))
+        .first()
+        .await
+}
+
+pub async fn proxy_chat(key: GatewayKey, input: ChatCompletionInput) -> laravel::Result<ProxyOutcome> {
+    if !key.has_quota_remaining() {
+        return Ok(ProxyOutcome::Error {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            message: "Daily token quota exceeded for this gateway key.".to_string(),
+        });
+    }
+
+    let providers = resolve_providers(input.provider.as_deref()).await?;
+    if providers.is_empty() {
+        return Ok(ProxyOutcome::Error {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            message: "No active AI providers configured in AMVGateway.".to_string(),
+        });
+    }
+
+    let is_stream = input.stream.unwrap_or(false);
+    let requested_model = input.model.clone();
+
+    if !is_stream {
+        let cache_key = build_cache_key(&input, &providers[0]);
+        if let Some(cached_body) = cache::get::<Value>(&cache_key).await? {
+            let model_name = cached_body["model"]
+                .as_str()
+                .unwrap_or(&providers[0].default_model)
+                .to_string();
+
+            LogGatewayRequest {
+                gateway_key_id: key.id,
+                provider_slug: "cache".to_string(),
+                model: model_name,
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                total_tokens: 0,
+                latency_ms: 1,
+                status_code: 200,
+                cached: true,
+                error_message: None,
+            }
+            .dispatch()
+            .await?;
+
+            return Ok(ProxyOutcome::Json {
+                status: StatusCode::OK,
+                body: cached_body,
+                cached: true,
+                provider: "cache".to_string(),
+            });
+        }
+    }
+
+    let started = Instant::now();
+    let mut last_error = String::from("All upstream providers failed.");
+
+    for provider in &providers {
+        let model = requested_model
+            .clone()
+            .unwrap_or_else(|| provider.default_model.clone());
+        let endpoint = format!(
+            "{}/chat/completions",
+            provider.base_url.trim_end_matches('/')
+        );
+
+        let mut payload = json!({
+            "model": model,
+            "messages": input.messages,
+            "stream": is_stream,
+        });
+
+        if let Some(temp) = input.temperature {
+            payload["temperature"] = json!(temp);
+        }
+        if let Some(max) = input.max_tokens {
+            payload["max_tokens"] = json!(max);
+        }
+
+        if is_stream {
+            let mut req = client::post(&endpoint).json(payload);
+            if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
+                req = req.token(api_key);
+            }
+
+            match req.ensure_successful().stream().await {
+                Ok(streamed) => {
+                    let mut events = streamed.events();
+                    let provider_slug = provider.slug.clone();
+                    let model_name = model.clone();
+                    let key_id = key.id;
+                    let latency = started.elapsed().as_millis() as i64;
+
+                    let _ = LogGatewayRequest {
+                        gateway_key_id: key_id,
+                        provider_slug,
+                        model: model_name,
+                        prompt_tokens: 0,
+                        completion_tokens: 0,
+                        total_tokens: 0,
+                        latency_ms: latency,
+                        status_code: 200,
+                        cached: false,
+                        error_message: None,
+                    }
+                    .dispatch()
+                    .await;
+
+                    let sse = EventStream::channel(async move |sender| {
+                        while let Some(event) = events.try_next().await? {
+                            if event.data() == "[DONE]" {
+                                break;
+                            }
+                            sender.send(event.data()).await?;
+                        }
+                        Ok(())
+                    });
+
+                    return Ok(ProxyOutcome::Stream(sse));
+                }
+                Err(err) => {
+                    last_error = format!("Provider '{}' stream error: {}", provider.slug, err);
+                    continue;
+                }
+            }
+        } else {
+            let mut req = client::post(&endpoint).json(payload);
+            if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
+                req = req.token(api_key);
+            }
+
+            match req.await {
+                Ok(resp) if resp.successful() => {
+                    let body: Value = resp.json()?;
+                    let prompt_tokens = body["usage"]["prompt_tokens"].as_i64().unwrap_or(0);
+                    let completion_tokens = body["usage"]["completion_tokens"].as_i64().unwrap_or(0);
+                    let total_tokens = body["usage"]["total_tokens"]
+                        .as_i64()
+                        .unwrap_or(prompt_tokens + completion_tokens);
+                    let latency = started.elapsed().as_millis() as i64;
+
+                    let cache_key = build_cache_key(&input, &providers[0]);
+                    let _ = cache::put(&cache_key, &body, 5.minutes()).await;
+
+                    LogGatewayRequest {
+                        gateway_key_id: key.id,
+                        provider_slug: provider.slug.clone(),
+                        model,
+                        prompt_tokens,
+                        completion_tokens,
+                        total_tokens,
+                        latency_ms: latency,
+                        status_code: 200,
+                        cached: false,
+                        error_message: None,
+                    }
+                    .dispatch()
+                    .await?;
+
+                    return Ok(ProxyOutcome::Json {
+                        status: StatusCode::OK,
+                        body,
+                        cached: false,
+                        provider: provider.slug.clone(),
+                    });
+                }
+                Ok(resp) => {
+                    let code = resp.status().as_u16() as i64;
+                    last_error = format!(
+                        "Provider '{}' returned HTTP {}",
+                        provider.slug,
+                        code
+                    );
+
+                    // Only fail fast on 400 Bad Request; retry/fallback on 401/403/429/5xx.
+                    if code == 400 {
+                        let latency = started.elapsed().as_millis() as i64;
+                        let _ = LogGatewayRequest {
+                            gateway_key_id: key.id,
+                            provider_slug: provider.slug.clone(),
+                            model,
+                            prompt_tokens: 0,
+                            completion_tokens: 0,
+                            total_tokens: 0,
+                            latency_ms: latency,
+                            status_code: code,
+                            cached: false,
+                            error_message: Some(last_error.clone()),
+                        }
+                        .dispatch()
+                        .await;
+
+                        return Ok(ProxyOutcome::Error {
+                            status: StatusCode::BAD_REQUEST,
+                            message: last_error,
+                        });
+                    }
+                }
+                Err(err) => {
+                    last_error = format!("Provider '{}' transport error: {}", provider.slug, err);
+                }
+            }
+        }
+    }
+
+    let latency = started.elapsed().as_millis() as i64;
+    let _ = LogGatewayRequest {
+        gateway_key_id: key.id,
+        provider_slug: providers[0].slug.clone(),
+        model: requested_model.unwrap_or_else(|| providers[0].default_model.clone()),
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        total_tokens: 0,
+        latency_ms: latency,
+        status_code: 502,
+        cached: false,
+        error_message: Some(last_error.clone()),
+    }
+    .dispatch()
+    .await;
+
+    Ok(ProxyOutcome::Error {
+        status: StatusCode::BAD_GATEWAY,
+        message: last_error,
+    })
+}
+
+async fn resolve_providers(preferred_slug: Option<&str>) -> laravel::Result<Vec<Provider>> {
+    let mut providers = Provider::query()
+        .filter(Provider::is_active.eq(true))
+        .order_by(Provider::priority.asc())
+        .order_by(Provider::id.asc())
+        .get()
+        .await?;
+
+    if let Some(slug) = preferred_slug.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(pos) = providers.iter().position(|p| p.slug == slug)
+    {
+        let preferred = providers.remove(pos);
+        providers.insert(0, preferred);
+    }
+
+    Ok(providers)
+}
+
+fn build_cache_key(input: &ChatCompletionInput, primary: &Provider) -> String {
+    let model = input.model.as_deref().unwrap_or(&primary.default_model);
+    let raw = json!({
+        "model": model,
+        "provider": input.provider,
+        "messages": input.messages,
+        "temperature": input.temperature,
+        "max_tokens": input.max_tokens,
+    })
+    .to_string();
+
+    format!("amv:chat:{}", sha256_hex(&raw))
+}
