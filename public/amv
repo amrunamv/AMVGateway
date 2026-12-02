@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import argparse
 import difflib
+import gzip
+import html
 import json
 import os
 import re
@@ -9,6 +11,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -335,6 +338,21 @@ READ_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "search_web",
+            "description": "Search the live web for documentation, libraries, error messages, APIs, or recent information. Returns titles, URLs, and snippets.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Web search query"},
+                    "max_results": {"type": "integer", "description": "Maximum number of results (default 6)"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "fetch_url",
             "description": "Fetch text/JSON/HTML content from an HTTP/HTTPS URL (e.g. docs or API spec).",
             "parameters": {
@@ -484,6 +502,149 @@ def safe_workspace_path(rel_path: str) -> str:
     return target
 
 
+def _strip_html(text: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text))).strip()
+
+
+def perform_web_search(query: str, max_results: int = 6) -> list[dict]:
+    results = []
+    if not query.strip():
+        return results
+
+    encoded = urllib.parse.quote_plus(query)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
+    }
+
+    # 1. DuckDuckGo HTML endpoint
+    try:
+        req = urllib.request.Request(f"https://html.duckduckgo.com/html/?q={encoded}", headers=headers)
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            page = resp.read().decode("utf-8", errors="replace")
+
+        blocks = re.findall(
+            r'<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?'
+            r'(?:<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>|<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</div>)',
+            page,
+            flags=re.S | re.I,
+        )
+        for raw_href, raw_title, s1, s2 in blocks:
+            href = html.unescape(raw_href)
+            if "uddg=" in href:
+                parsed = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+                href = parsed.get("uddg", [href])[0]
+            elif href.startswith("//"):
+                href = "https:" + href
+            title = _strip_html(raw_title)
+            snippet = _strip_html(s1 or s2 or "")
+            if title and href.startswith(("http://", "https://")):
+                results.append({"title": title, "url": href, "snippet": snippet})
+            if len(results) >= max_results:
+                return results
+    except Exception:
+        pass
+
+    # 2. Fallback: DuckDuckGo Instant Answer + StackOverflow + Wikipedia + GitHub
+    try:
+        req = urllib.request.Request(
+            f"https://api.duckduckgo.com/?q={encoded}&format=json&no_html=1&skip_disambig=1",
+            headers={"User-Agent": "AMVGateway-CLI/2.4"},
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if data.get("AbstractText") and data.get("AbstractURL"):
+            results.append({
+                "title": data.get("Heading") or query,
+                "url": data["AbstractURL"],
+                "snippet": data["AbstractText"],
+            })
+        for topic in data.get("RelatedTopics", []):
+            if isinstance(topic, dict) and topic.get("FirstURL") and topic.get("Text"):
+                results.append({
+                    "title": topic["Text"].split(" - ")[0][:90],
+                    "url": topic["FirstURL"],
+                    "snippet": topic["Text"],
+                })
+            if len(results) >= max_results:
+                return results[:max_results]
+    except Exception:
+        pass
+
+    # 3. Wikipedia Search API (English & Indonesian)
+    for lang in ("en", "id"):
+        if len(results) >= max_results:
+            break
+        try:
+            wiki_url = f"https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={encoded}&format=json&srlimit=3"
+            req = urllib.request.Request(wiki_url, headers={"User-Agent": "AMVGateway-CLI/2.4 (https://ai.amvsd.id)"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                wdata = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for item in wdata.get("query", {}).get("search", []):
+                title = item.get("title", "")
+                if not title:
+                    continue
+                page_url = f"https://{lang}.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}"
+                snippet = _strip_html(item.get("snippet", ""))
+                results.append({"title": f"{title} (Wikipedia {lang.upper()})", "url": page_url, "snippet": snippet})
+                if len(results) >= max_results:
+                    break
+        except Exception:
+            pass
+
+    # 4. StackOverflow Search API
+    if len(results) < max_results:
+        try:
+            se_url = f"https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q={encoded}&site=stackoverflow&pagesize=4"
+            req = urllib.request.Request(se_url, headers={"User-Agent": "AMVGateway-CLI/2.4"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                raw = resp.read()
+                if raw[:2] == b"\x1f\x8b":
+                    raw = gzip.decompress(raw)
+                sdata = json.loads(raw.decode("utf-8", errors="replace"))
+            for item in sdata.get("items", []):
+                title = html.unescape(item.get("title", ""))
+                link = item.get("link", "")
+                tags = ", ".join(item.get("tags", [])[:4])
+                score = item.get("score", 0)
+                ans = item.get("answer_count", 0)
+                if title and link:
+                    results.append({
+                        "title": f"{title} (StackOverflow)",
+                        "url": link,
+                        "snippet": f"Score: {score}, Answers: {ans}, Tags: {tags}",
+                    })
+                if len(results) >= max_results:
+                    break
+        except Exception:
+            pass
+
+    # 5. GitHub Repositories Search API
+    if len(results) < max_results:
+        try:
+            gh_url = f"https://api.github.com/search/repositories?q={encoded}&per_page=3"
+            req = urllib.request.Request(gh_url, headers={"User-Agent": "AMVGateway-CLI/2.4"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                gdata = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for item in gdata.get("items", []):
+                name = item.get("full_name", "")
+                link = item.get("html_url", "")
+                desc = item.get("description") or ""
+                stars = item.get("stargazers_count", 0)
+                if name and link:
+                    results.append({
+                        "title": f"{name} (GitHub ★{stars})",
+                        "url": link,
+                        "snippet": desc[:180],
+                    })
+                if len(results) >= max_results:
+                    break
+        except Exception:
+            pass
+
+    return results[:max_results]
+
+
 def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
     global ACTIVE_DIR
     mutating = name in ("write_file", "edit_file", "delete_file", "run_command")
@@ -612,6 +773,18 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 return "(belum ada artifak tersimpan di .amv/artifacts/)", auto_approve
             return "\n".join(f"- {a['name']} ({a['size']} bytes)" for a in arts), auto_approve
 
+        if name == "search_web":
+            query = str(args["query"]).strip()
+            max_results = max(1, min(12, int(args.get("max_results", 6))))
+            results = perform_web_search(query, max_results=max_results)
+            print(f"  {DIM}🔍 search_web({query}) -> {len(results)} hasil{RESET}")
+            if not results:
+                return f"Tidak ada hasil pencarian web ditemukan untuk: {query}", auto_approve
+            lines = []
+            for idx, r in enumerate(results, 1):
+                lines.append(f"{idx}. **{r['title']}**\n   URL: {r['url']}\n   {r['snippet']}")
+            return "\n\n".join(lines), auto_approve
+
         if name == "fetch_url":
             url = str(args["url"]).strip()
             if not url.startswith(("http://", "https://")):
@@ -706,6 +879,7 @@ SLASH_COMMANDS = [
     "/index",
     "/memory",
     "/artifacts",
+    "/web",
     "/git",
     "/diff",
     "/undo",
@@ -1390,6 +1564,7 @@ def main() -> int:
                     f"  /index                   Indeks simbol codebase ke .amv/codebase_index.json\n"
                     f"  /memory                  Lihat status Codebase Memory & daftar artifak\n"
                     f"  /artifacts [nama]        Lihat atau baca isi artifak di .amv/artifacts/\n"
+                    f"  /web <query>             Cari informasi di web langsung dari CLI\n"
                     f"  /git                     Cek git status & diff workspace\n"
                     f"  /diff                    Lihat daftar perubahan file di sesi ini\n"
                     f"  /test [cmd]              Jalankan build/test otomatis sesuai stack\n"
@@ -1398,6 +1573,22 @@ def main() -> int:
                     f"  /clear                   Reset percakapan\n"
                     f"  /exit                    Keluar\n"
                 )
+                continue
+            if cmd == "/web":
+                if not arg:
+                    print(f"  {YELLOW}Gunakan:{RESET} /web <kata kunci pencarian>\n")
+                else:
+                    results = run_with_spinner(lambda: perform_web_search(arg, max_results=6), label=f"Mencari di web: {arg}...")
+                    if not results:
+                        print(f"  {YELLOW}Tidak ada hasil ditemukan untuk '{arg}'.{RESET}\n")
+                    else:
+                        print(f"\n  {BOLD}Hasil Pencarian Web ({len(results)}):{RESET}")
+                        for i, r in enumerate(results, 1):
+                            print(f"  {CYAN}{i}.{RESET} {BOLD}{r['title']}{RESET}")
+                            print(f"     {DIM}{r['url']}{RESET}")
+                            if r["snippet"]:
+                                print(f"     {r['snippet']}")
+                        print()
                 continue
             if cmd == "/key":
                 if not arg:
