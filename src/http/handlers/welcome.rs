@@ -7,3 +7,7 @@ pub async fn show() -> Page {
 pub async fn docs() -> Page {
     inertia::render("Docs", props! {})
 }
+
+pub async fn sitemap() -> Page {
+    inertia::render("Sitemap", props! {})
+}

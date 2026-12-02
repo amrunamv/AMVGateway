@@ -1174,6 +1174,8 @@ SLASH_COMMANDS = [
     "/compact",
     "/export",
     "/setup",
+    "/login",
+    "/logout",
     "/session",
     "/model",
     "/provider",
@@ -1863,6 +1865,7 @@ def main() -> int:
                     f"  /mode <agent|plan|chat>  Ganti mode (sekarang: {mode})\n"
                     f"  /auto <on|off>           Toggle auto-approve tool (sekarang: {'ON' if auto_approve else 'OFF'})\n"
                     f"  /setup                   Wizard Gateway URL, API Key, Model, Provider\n"
+                    f"  /logout                  Hapus API key tersimpan & keluar sesi login\n"
                     f"  /session                 Tampilkan info Active Session\n"
                     f"  /model <nama>            Ganti model (sekarang: {model})\n"
                     f"  /provider <slug|auto>    Ganti provider (sekarang: {provider or 'auto'})\n"
@@ -1902,6 +1905,17 @@ def main() -> int:
                             if r["snippet"]:
                                 print(f"     {r['snippet']}")
                         print()
+                continue
+            if cmd == "/logout":
+                API_KEY = ""
+                _cfg.pop("api_key", None)
+                save_config(_cfg)
+                print(f"  {GREEN}✓ Logout berhasil.{RESET} API Key dihapus dari {CONFIG_PATH}.")
+                print(f"  {DIM}Jalankan /setup atau /key <amv_...> untuk login kembali.{RESET}\n")
+                continue
+            if cmd == "/login":
+                model, provider = run_onboarding(model, provider)
+                print_session_banner(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
                 continue
             if cmd == "/key":
                 if not arg:

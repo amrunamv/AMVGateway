@@ -6,6 +6,7 @@ use crate::http::handlers::{auth, dashboard, providers, welcome};
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
     route.get("/docs", welcome::docs);
+    route.get("/sitemap", welcome::sitemap);
     route.get("/console", dashboard::index);
     route.get("/console/login", auth::show_login);
     route.post("/console/login", auth::login);

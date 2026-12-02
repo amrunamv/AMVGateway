@@ -117,11 +117,20 @@ export default function Home() {
                     </Link>
 
                     <nav className="flex flex-wrap items-center gap-2.5 text-xs font-semibold text-slate-700 sm:gap-4">
+                        <a href="#cli-agent" className="hidden hover:text-slate-950 md:inline">
+                            {t.nav.cli}
+                        </a>
                         <Link href="/docs" className="hover:text-slate-950">
                             {t.nav.docs}
                         </Link>
                         <Link href="/console" className="hover:text-slate-950">
                             {t.nav.console}
+                        </Link>
+                        <a href="#faq" className="hidden hover:text-slate-950 md:inline">
+                            {t.nav.faq}
+                        </a>
+                        <Link href="/sitemap" className="hidden hover:text-slate-950 sm:inline">
+                            {t.nav.sitemap}
                         </Link>
                         <a
                             href="https://github.com/amrunamv/AMVGateway.git"
@@ -262,7 +271,40 @@ export default function Home() {
 
                 <InteractiveCliPreview lang={lang} />
 
-                <section id="install-server" className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6">
+                <section id="cli-agent" className="scroll-mt-20 rounded-2xl border border-indigo-100 bg-white p-6 sm:p-8">
+                    <div className="mb-6">
+                        <span className="inline-block rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-indigo-700">
+                            {t.cliAgent.badge}
+                        </span>
+                        <h2 className="mt-3 text-2xl font-bold text-slate-950">{t.cliAgent.title}</h2>
+                        <p className="mt-1.5 max-w-3xl text-sm text-slate-600">{t.cliAgent.subtitle}</p>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {t.cliAgent.items.map((item) => (
+                            <div key={item.title} className="rounded-xl border border-slate-200 bg-slate-50/70 p-5">
+                                <code className="inline-block rounded bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                                    {item.cmd}
+                                </code>
+                                <h3 className="mt-2.5 text-sm font-bold text-slate-950">{item.title}</h3>
+                                <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{item.desc}</p>
+                            </div>
+                        ))}
+                    </div>
+                </section>
+
+                <section id="architecture" className="scroll-mt-20">
+                    <div className="mb-6">
+                        <h2 className="text-2xl font-bold text-slate-950">{t.architecture.title}</h2>
+                        <p className="mt-1 text-sm text-slate-600">{t.architecture.subtitle}</p>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-3">
+                        {t.architecture.items.map((item) => (
+                            <FeatureCard key={item.title} title={item.title} desc={item.desc} />
+                        ))}
+                    </div>
+                </section>
+
+                <section id="faq" className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <h2 className="text-lg font-bold text-slate-950">
@@ -320,7 +362,7 @@ export default function Home() {
                     </pre>
                 </section>
 
-                <section>
+                <section id="providers" className="scroll-mt-20">
                     <div className="mb-6 text-center">
                         <h2 className="text-2xl font-bold text-slate-950">
                             {t.providers.title}
@@ -350,7 +392,7 @@ export default function Home() {
                     </div>
                 </section>
 
-                <section className="grid gap-6 lg:grid-cols-2">
+                <section id="quickstart" className="scroll-mt-20 grid gap-6 lg:grid-cols-2">
                     <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
                         <h2 className="text-lg font-bold text-slate-950">
                             {t.quickstart.title}
@@ -413,7 +455,19 @@ export default function Home() {
                     </div>
                 </section>
 
-                <section id="install-server" className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6">
+                <section id="architecture" className="scroll-mt-20">
+                    <div className="mb-6">
+                        <h2 className="text-2xl font-bold text-slate-950">{t.architecture.title}</h2>
+                        <p className="mt-1 text-sm text-slate-600">{t.architecture.subtitle}</p>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-3">
+                        {t.architecture.items.map((item) => (
+                            <FeatureCard key={item.title} title={item.title} desc={item.desc} />
+                        ))}
+                    </div>
+                </section>
+
+                <section id="faq" className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6">
                     <div className="mb-6">
                         <h2 className="text-2xl font-bold text-slate-950">{t.faq.title}</h2>
                         <p className="mt-1 text-sm text-slate-600">
@@ -428,27 +482,57 @@ export default function Home() {
                 </section>
             </main>
 
-            <footer className="border-t border-slate-200 bg-white py-6">
-                <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 text-xs text-slate-600">
-                    <span>
-                        AMVGateway ({t.footer.developedBy}{' '}
-                        <strong className="text-slate-900">Amrun Khakim</strong>)
-                    </span>
-                    <div className="flex items-center gap-4 font-semibold">
-                        <a href="https://amvsd.id" target="_blank" rel="noreferrer" className="hover:text-slate-900">
-                            amvsd.id
-                        </a>
-                        <a href="https://ai.amvsd.id" target="_blank" rel="noreferrer" className="hover:text-slate-900">
-                            ai.amvsd.id
-                        </a>
-                        <a
-                            href="https://github.com/amrunamv/AMVGateway.git"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="hover:text-slate-900"
-                        >
-                            GitHub
-                        </a>
+            <footer className="border-t border-slate-200 bg-white py-10">
+                <div className="mx-auto max-w-6xl px-4 sm:px-6">
+                    <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="space-y-2">
+                            <img
+                                src="/images/amv-gateway-logo.webp?v=4"
+                                alt="AMVGateway"
+                                className="h-7 w-auto object-contain"
+                            />
+                            <p className="text-xs leading-relaxed text-slate-600">
+                                AMVGateway ({t.footer.developedBy}{' '}
+                                <strong className="text-slate-900">Amrun Khakim</strong> · PT AMV Studio Development).
+                            </p>
+                        </div>
+
+                        <div>
+                            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-900">
+                                {t.footer.colPlatform}
+                            </h3>
+                            <ul className="mt-3 space-y-2 text-xs text-slate-600">
+                                <li><Link href="/console" className="hover:text-slate-950">{t.nav.console}</Link></li>
+                                <li><a href="#providers" className="hover:text-slate-950">{t.providers.title}</a></li>
+                                <li><a href="#quickstart" className="hover:text-slate-950">OpenAI SDK Quickstart</a></li>
+                                <li><a href="#architecture" className="hover:text-slate-950">{t.architecture.title}</a></li>
+                            </ul>
+                        </div>
+
+                        <div>
+                            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-900">
+                                {t.footer.colCli}
+                            </h3>
+                            <ul className="mt-3 space-y-2 text-xs text-slate-600">
+                                <li><a href="#cli-agent" className="hover:text-slate-950">{t.cliAgent.badge}</a></li>
+                                <li><a href="#install-server" className="hover:text-slate-950">{t.serverInstall.title}</a></li>
+                                <li><Link href="/docs" className="hover:text-slate-950">{t.nav.docs}</Link></li>
+                                <li><a href="#faq" className="hover:text-slate-950">{t.nav.faq}</a></li>
+                            </ul>
+                        </div>
+
+                        <div>
+                            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-900">
+                                {t.footer.colResources}
+                            </h3>
+                            <ul className="mt-3 space-y-2 text-xs text-slate-600">
+                                <li><Link href="/sitemap" className="hover:text-slate-950">{t.footer.sitemapHtml}</Link></li>
+                                <li><a href="/sitemap.xml" className="hover:text-slate-950">{t.footer.sitemapXml}</a></li>
+                                <li><a href="/llms.txt" className="hover:text-slate-950">llms.txt</a></li>
+                                <li><a href="https://github.com/amrunamv/AMVGateway.git" target="_blank" rel="noreferrer" className="hover:text-slate-950">GitHub</a></li>
+                                <li><a href="https://amvsd.id" target="_blank" rel="noreferrer" className="hover:text-slate-950">amvsd.id</a></li>
+                            </ul>
+                        </div>
                     </div>
                 </div>
             </footer>

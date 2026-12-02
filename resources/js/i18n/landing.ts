@@ -3,7 +3,7 @@ export type Lang = 'id' | 'en' | 'zh';
 export const TRANSLATIONS: Record<
     Lang,
     {
-        nav: { docs: string; console: string };
+        nav: { docs: string; console: string; cli: string; faq: string; sitemap: string };
         hero: {
             titleStart: string;
             titleAccent: string;
@@ -55,13 +55,29 @@ export const TRANSLATIONS: Record<
             subtitle: string;
             items: { q: string; a: string }[];
         };
+        cliAgent: {
+            badge: string;
+            title: string;
+            subtitle: string;
+            items: { cmd: string; title: string; desc: string }[];
+        };
+        architecture: {
+            title: string;
+            subtitle: string;
+            items: { title: string; desc: string }[];
+        };
         footer: {
             developedBy: string;
+            colPlatform: string;
+            colCli: string;
+            colResources: string;
+            sitemapHtml: string;
+            sitemapXml: string;
         };
     }
 > = {
     id: {
-        nav: { docs: 'Dokumentasi', console: 'Console' },
+        nav: { docs: 'Dokumentasi', console: 'Console', cli: 'AMV CLI', faq: 'FAQ', sitemap: 'Sitemap' },
         hero: {
             titleStart: 'Satu AI Gateway untuk ',
             titleAccent: 'Semua Model',
@@ -140,8 +156,12 @@ export const TRANSLATIONS: Record<
                     a: 'Setiap provider memiliki prioritas. Jika provider utama gagal (402, 429, atau 5xx), AMVGateway otomatis berpindah ke provider cadangan berikutnya dan menyesuaikan default_model-nya.',
                 },
                 {
-                    q: 'Bagaimana cara menggunakan AMV CLI di Terminal?',
-                    a: 'Install via 1 baris perintah untuk Linux/macOS (install-cli.sh) atau Windows PowerShell (install-cli.ps1), lalu jalankan `amv` untuk mode interaktif dengan wizard setup awal & perintah /model, /provider, /skill.',
+                    q: 'Bagaimana cara menggunakan AMV Coding Agent CLI di Terminal?',
+                    a: 'Install via 1 baris perintah (install-cli.sh / install-cli.ps1), lalu jalankan `amv`. Tersedia mode AGENT (coding live baca/tulis/edit/run_command), PLAN (arsitek read-only), CHAT, Auto-Approve (/auto), dan pindah direktori (/cd).',
+                },
+                {
+                    q: 'Apakah AMV CLI punya Codebase Memory, Web Search, Skill & Hook?',
+                    a: 'Ya. Tersedia /index & /memory (.amv/codebase_index.json), Artifact Store (/artifacts), pencarian web live (search_web & /web), installer skill (/skill install <url|owner/repo|path>), lifecycle hooks (/hook), serta /fork (/frok) & /resume.',
                 },
                 {
                     q: 'Apakah mendukung OAuth, Caching, Kuota, Plugin & Skill?',
@@ -149,10 +169,73 @@ export const TRANSLATIONS: Record<
                 },
             ],
         },
-        footer: { developedBy: 'Lisensi MIT · Dikembangkan oleh' },
+        cliAgent: {
+            badge: 'AMV Coding Agent CLI v2.5.0',
+            title: 'Terminal Coding Agent Lengkap — Bukan Sekadar Chat',
+            subtitle:
+                'Jalankan `amv` langsung di direktori proyek Anda dengan kemampuan baca/edit/uji kode mandiri, memori codebase persisten, pencarian web, skill installer, dan lifecycle hooks.',
+            items: [
+                {
+                    cmd: '/mode agent | plan | chat',
+                    title: 'Coding Live & Auto-Approve',
+                    desc: 'Inspeksi file, edit kode terarah, jalankan build/test otomatis, dan undo instan (/undo) dengan kontrol Auto-Approve (/auto on|off).',
+                },
+                {
+                    cmd: '/index · /memory · /artifacts',
+                    title: 'Codebase Memory & Artifact Store',
+                    desc: 'Indeks simbol proyek per-workspace ke .amv/codebase_index.json serta simpan rencana & catatan arsitektur persisten di .amv/artifacts/.',
+                },
+                {
+                    cmd: '/web <query> · search_web',
+                    title: 'Pencarian Web Live & Fetch URL',
+                    desc: 'Agent dan pengguna dapat mencari dokumentasi, error, atau referensi terbaru langsung dari terminal lalu membaca kontennya via fetch_url.',
+                },
+                {
+                    cmd: '/skill install <src> · /hook',
+                    title: 'Skill Installer & Lifecycle Hooks',
+                    desc: 'Install SKILL.md dari URL, GitHub owner/repo, atau path lokal, serta pasang hook pre_tool, post_tool, dan on_session_start di .amv/hooks.json.',
+                },
+                {
+                    cmd: '/fork · /sessions · /resume',
+                    title: 'Session Branching & Resume',
+                    desc: 'Buat cabang percakapan kapan saja (/fork atau /frok), daftar semua sesi workspace, dan pulihkan konteks sebelumnya dengan /resume.',
+                },
+                {
+                    cmd: '/model · /cd · /changelog · /doctor',
+                    title: 'Multi-Workspace & Diagnostik',
+                    desc: 'Pilih model langsung dari server (/model), berpindah antar proyek (/cd), pantau rilis & git log (/changelog), serta cek kesehatan gateway (/doctor).',
+                },
+            ],
+        },
+        architecture: {
+            title: 'Arsitektur & Keamanan Enterprise-Ready',
+            subtitle: 'Dirancang di atas Rust (Tokio + Axum) dengan jejak memori rendah dan kontrol penuh atas trafik AI Anda.',
+            items: [
+                {
+                    title: 'Endpoint Tunggal OpenAI-Compatible',
+                    desc: 'Gunakan SDK OpenAI, LangChain, cURL, atau AMV CLI ke /api/v1/chat/completions & /api/v1/models dengan dukungan penuh tool calling.',
+                },
+                {
+                    title: 'Hash SHA-256 & Isolasi Kuota',
+                    desc: 'Setiap key amv_... di-hash SHA-256 di database dengan batas kuota token harian dan pencatatan penggunaan asinkron.',
+                },
+                {
+                    title: 'Plugin Guardrail & Webhook',
+                    desc: 'Aktifkan system-guard, pii-redactor, response-cache, dan webhook-alert langsung dari Console tanpa ubah kode aplikasi.',
+                },
+            ],
+        },
+        footer: {
+            developedBy: 'Lisensi MIT · Dikembangkan oleh',
+            colPlatform: 'Platform',
+            colCli: 'AMV CLI & Panduan',
+            colResources: 'Sumber Daya & SEO',
+            sitemapHtml: 'Peta Situs (HTML)',
+            sitemapXml: 'Sitemap XML',
+        },
     },
     en: {
-        nav: { docs: 'Docs', console: 'Console' },
+        nav: { docs: 'Docs', console: 'Console', cli: 'AMV CLI', faq: 'FAQ', sitemap: 'Sitemap' },
         hero: {
             titleStart: 'One AI Gateway for ',
             titleAccent: 'Every Model',
@@ -231,8 +314,12 @@ export const TRANSLATIONS: Record<
                     a: 'Each provider has a priority number. If the primary provider fails (402, 429, or 5xx), AMVGateway automatically routes to the next active provider using its default_model.',
                 },
                 {
-                    q: 'How do I use AMV CLI in my Terminal?',
-                    a: 'Install with 1 command on Linux/macOS (install-cli.sh) or Windows PowerShell (install-cli.ps1), then run `amv` for interactive chat with setup wizard and /model, /provider, /skill commands.',
+                    q: 'How do I use AMV Coding Agent CLI in my Terminal?',
+                    a: 'Install with 1 command (install-cli.sh / install-cli.ps1) and run `amv`. Includes AGENT mode (live file read/write/edit/run_command), PLAN (read-only architect), CHAT, Auto-Approve (/auto), and directory switching (/cd).',
+                },
+                {
+                    q: 'Does AMV CLI include Codebase Memory, Web Search, Skills & Hooks?',
+                    a: 'Yes. Includes /index & /memory (.amv/codebase_index.json), Artifact Store (/artifacts), live web search (search_web & /web), skill installer (/skill install <url|owner/repo|path>), lifecycle hooks (/hook), and /fork & /resume.',
                 },
                 {
                     q: 'Does it support OAuth, Caching, Quotas, Plugins & Skills?',
@@ -240,10 +327,73 @@ export const TRANSLATIONS: Record<
                 },
             ],
         },
-        footer: { developedBy: 'MIT License · Developed by' },
+        cliAgent: {
+            badge: 'AMV Coding Agent CLI v2.5.0',
+            title: 'Full Terminal Coding Agent — Beyond Simple Chat',
+            subtitle:
+                'Run `amv` directly inside any project directory with autonomous code inspection/editing/testing, persistent codebase memory, live web search, skill installer, and lifecycle hooks.',
+            items: [
+                {
+                    cmd: '/mode agent | plan | chat',
+                    title: 'Live Coding & Auto-Approve',
+                    desc: 'Inspect files, make surgical edits, run build/test checks, and instant /undo with configurable Auto-Approve (/auto on|off).',
+                },
+                {
+                    cmd: '/index · /memory · /artifacts',
+                    title: 'Codebase Memory & Artifact Store',
+                    desc: 'Index per-workspace symbols into .amv/codebase_index.json and persist plans & architecture notes in .amv/artifacts/.',
+                },
+                {
+                    cmd: '/web <query> · search_web',
+                    title: 'Live Web Search & URL Fetch',
+                    desc: 'Search docs, errors, and references live from the terminal or agent tool loop, then read pages via fetch_url.',
+                },
+                {
+                    cmd: '/skill install <src> · /hook',
+                    title: 'Skill Installer & Lifecycle Hooks',
+                    desc: 'Install SKILL.md from URLs, GitHub owner/repo, or local paths, and configure pre_tool, post_tool, and on_session_start hooks.',
+                },
+                {
+                    cmd: '/fork · /sessions · /resume',
+                    title: 'Session Branching & Resume',
+                    desc: 'Branch any conversation (/fork or /frok), list workspace snapshots, and restore prior sessions with /resume.',
+                },
+                {
+                    cmd: '/model · /cd · /changelog · /doctor',
+                    title: 'Multi-Workspace & Diagnostics',
+                    desc: 'Pick live server models (/model), switch workspaces (/cd), inspect release & git history (/changelog), and run /doctor checks.',
+                },
+            ],
+        },
+        architecture: {
+            title: 'Enterprise-Ready Architecture & Security',
+            subtitle: 'Built in Rust (Tokio + Axum) for minimal memory footprint and complete control over your AI traffic.',
+            items: [
+                {
+                    title: 'Single OpenAI-Compatible Endpoint',
+                    desc: 'Point OpenAI SDK, LangChain, cURL, or AMV CLI to /api/v1/chat/completions & /api/v1/models with full tool-calling support.',
+                },
+                {
+                    title: 'SHA-256 Keys & Quota Isolation',
+                    desc: 'Every amv_... key is SHA-256 hashed in the database with per-key daily token limits and async usage logging.',
+                },
+                {
+                    title: 'Guardrail Plugins & Webhooks',
+                    desc: 'Enable system-guard, pii-redactor, response-cache, and webhook-alert from the Console without touching app code.',
+                },
+            ],
+        },
+        footer: {
+            developedBy: 'MIT License · Developed by',
+            colPlatform: 'Platform',
+            colCli: 'AMV CLI & Guides',
+            colResources: 'Resources & SEO',
+            sitemapHtml: 'Sitemap (HTML)',
+            sitemapXml: 'Sitemap XML',
+        },
     },
     zh: {
-        nav: { docs: '文档', console: '控制台' },
+        nav: { docs: '文档', console: '控制台', cli: 'AMV CLI', faq: '常见问题', sitemap: '网站地图' },
         hero: {
             titleStart: '统一 AI 网关，连接',
             titleAccent: '所有大模型',
@@ -322,8 +472,12 @@ export const TRANSLATIONS: Record<
                     a: '每个提供商都设有优先级。当主提供商失败（402、429 或 5xx）时，AMVGateway 会自动切换至下一个活跃提供商并使用其默认模型。',
                 },
                 {
-                    q: '如何在终端中使用 AMV CLI？',
-                    a: '在 Linux/macOS (install-cli.sh) 或 Windows PowerShell (install-cli.ps1) 中一行命令安装后运行 `amv`，即可使用交互式对话、初始化向导以及 /model、/provider、/skill 命令。',
+                    q: '如何在终端中使用 AMV Coding Agent CLI？',
+                    a: '通过一行命令（install-cli.sh / install-cli.ps1）安装后运行 `amv`。支持 AGENT 模式（读写编辑文件与执行命令）、PLAN（只读架构规划）、CHAT、自动审批（/auto）以及目录切换（/cd）。',
+                },
+                {
+                    q: 'AMV CLI 是否支持代码库记忆、网页搜索、Skill 安装与 Hook？',
+                    a: '支持。内置 /index 与 /memory（.amv/codebase_index.json）、持久化产物存储（/artifacts）、实时网页搜索（search_web 与 /web）、/skill install、生命周期钩子（/hook）以及 /fork 与 /resume。',
                 },
                 {
                     q: '是否支持 OAuth、缓存、配额、插件与技能？',
@@ -331,6 +485,69 @@ export const TRANSLATIONS: Record<
                 },
             ],
         },
-        footer: { developedBy: 'MIT 开源协议 · 开发者：' },
+        cliAgent: {
+            badge: 'AMV Coding Agent CLI v2.5.0',
+            title: '全功能终端编程助手 — 不止于聊天',
+            subtitle:
+                '在任意项目目录直接运行 `amv`，具备自主读改测代码、持久化代码库记忆、实时网页搜索、Skill 安装器与生命周期 Hook。',
+            items: [
+                {
+                    cmd: '/mode agent | plan | chat',
+                    title: '实时编程与自动审批',
+                    desc: '检查代码、精准编辑、自动运行构建测试，并支持 /undo 撤销与 /auto on|off 权限控制。',
+                },
+                {
+                    cmd: '/index · /memory · /artifacts',
+                    title: '代码库记忆与产物存储',
+                    desc: '将工作区符号索引至 .amv/codebase_index.json，并在 .amv/artifacts/ 持久化保存规划与架构笔记。',
+                },
+                {
+                    cmd: '/web <query> · search_web',
+                    title: '实时网页搜索与抓取',
+                    desc: '在终端或 Agent 工具链中实时搜索文档与报错信息，并通过 fetch_url 读取网页内容。',
+                },
+                {
+                    cmd: '/skill install <src> · /hook',
+                    title: 'Skill 安装器与生命周期 Hook',
+                    desc: '支持从 URL、GitHub owner/repo 或本地路径安装 SKILL.md，并在 .amv/hooks.json 配置 pre_tool / post_tool 钩子。',
+                },
+                {
+                    cmd: '/fork · /sessions · /resume',
+                    title: '会话分支与恢复',
+                    desc: '随时通过 /fork（或 /frok）分支对话，查看工作区快照列表并用 /resume 恢复上下文。',
+                },
+                {
+                    cmd: '/model · /cd · /changelog · /doctor',
+                    title: '多工作区与诊断工具',
+                    desc: '实时拉取服务端模型列表（/model）、切换工作目录（/cd）、查看变更日志（/changelog）与网关体检（/doctor）。',
+                },
+            ],
+        },
+        architecture: {
+            title: '企业级 Rust 架构与安全隔离',
+            subtitle: '基于 Rust（Tokio + Axum）打造，极低内存占用并完全掌控您的 AI 流量。',
+            items: [
+                {
+                    title: '统一 OpenAI 兼容接口',
+                    desc: '支持 OpenAI SDK、LangChain、cURL 及 AMV CLI 直连 /api/v1/chat/completions 与 /api/v1/models，完整支持 Tool Calling。',
+                },
+                {
+                    title: 'SHA-256 密钥与配额隔离',
+                    desc: '所有 amv_... 密钥均经 SHA-256 哈希存储，支持按密钥设置每日 Token 上限与异步用量统计。',
+                },
+                {
+                    title: '防护插件与 Webhook 告警',
+                    desc: '在控制台一键启用 system-guard、pii-redactor、response-cache 与 webhook-alert，无需改动业务代码。',
+                },
+            ],
+        },
+        footer: {
+            developedBy: 'MIT 开源协议 · 开发者：',
+            colPlatform: '平台入口',
+            colCli: 'AMV CLI 与指南',
+            colResources: '资源与站点地图',
+            sitemapHtml: '网站地图 (HTML)',
+            sitemapXml: 'Sitemap XML',
+        },
     },
 };
