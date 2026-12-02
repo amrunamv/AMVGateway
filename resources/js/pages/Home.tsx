@@ -1,10 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 
-interface Props {
-    laravelVersion: string;
-}
-
 const PROVIDERS = [
     { name: 'OpenAI / ChatGPT', slug: 'openai', icon: '/images/providers/openai.svg', url: 'https://api.openai.com/v1' },
     { name: 'Google Gemini', slug: 'gemini', icon: '/images/providers/gemini.svg', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
@@ -56,15 +52,17 @@ const res = await client.chat.completions.create({
 console.log(res.choices[0].message.content);`,
 };
 
-export default function Home({ laravelVersion }: Props) {
-    const [installTab, setInstallTab] = useState<'curl' | 'git'>('curl');
+export default function Home() {
+    const [installTab, setInstallTab] = useState<'cli' | 'curl' | 'git'>('cli');
     const [codeTab, setCodeTab] = useState<'cURL' | 'Python' | 'Node.js'>('cURL');
     const [copied, setCopied] = useState(false);
 
     const installCmd =
-        installTab === 'curl'
-            ? 'curl -fsSL https://ai.amvsd.id/install.sh | sh'
-            : 'git clone https://github.com/amrunamv/AMVGateway.git && cd AMVGateway && cp .env.example .env && npm install && npm run build && laravel migrate && npm run dev';
+        installTab === 'cli'
+            ? 'curl -fsSL https://ai.amvsd.id/install-cli.sh | sh'
+            : installTab === 'curl'
+              ? 'curl -fsSL https://ai.amvsd.id/install.sh | sh'
+              : 'git clone https://github.com/amrunamv/AMVGateway.git && cd AMVGateway && cp .env.example .env && npm install && npm run build && laravel migrate && npm run dev';
 
     function copyInstall() {
         navigator.clipboard?.writeText(installCmd);
@@ -73,18 +71,17 @@ export default function Home({ laravelVersion }: Props) {
     }
 
     return (
-        <div className="min-h-screen bg-slate-50 text-slate-900">
+        <div className="min-h-screen bg-gradient-to-b from-indigo-50/50 via-slate-50 to-white text-slate-900">
             <Head title="AMVGateway — Unified Open-Source AI Gateway (ai.amvsd.id)" />
 
-            <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
+            <header className="sticky top-0 z-20 border-b border-indigo-100 bg-white/90 backdrop-blur">
                 <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-3.5">
-                    <Link href="/" className="flex items-center gap-2.5">
-                        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-xs font-extrabold text-white">
-                            AMV
-                        </span>
-                        <span className="text-base font-bold tracking-tight text-slate-900">
-                            AMVGateway
-                        </span>
+                    <Link href="/" className="flex items-center">
+                        <img
+                            src="/images/amv-gateway-logo.webp?v=4"
+                            alt="AMVGateway — One AI Gateway for Every Model"
+                            className="h-9 w-auto object-contain"
+                        />
                     </Link>
 
                     <nav className="flex items-center gap-5 text-xs font-semibold text-slate-700">
@@ -115,31 +112,43 @@ export default function Home({ laravelVersion }: Props) {
             </header>
 
             <main className="mx-auto max-w-6xl space-y-16 px-6 py-12">
-                <section className="mx-auto max-w-3xl text-center">
-                    <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
-                        Open Source · Laravel for Rust v{laravelVersion} · ai.amvsd.id
-                    </span>
-                    <h1 className="mt-5 text-4xl font-extrabold tracking-tight text-slate-950 sm:text-5xl">
-                        One AI Gateway for Every Model
-                    </h1>
-                    <p className="mt-4 text-base leading-relaxed text-slate-600">
-                        Self-hosted OpenAI-compatible AI router with priority auto-fallback, native
-                        SSE streaming, response caching, and per-key token quotas. Built for speed
-                        and low memory by{' '}
-                        <a
-                            href="https://amvsd.id"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="font-semibold text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900"
-                        >
-                            Amrun Khakim
-                        </a>
-                        .
-                    </p>
+                <section className="grid items-center gap-10 lg:grid-cols-12">
+                    <div className="lg:col-span-7">
+                        <h1 className="text-4xl font-extrabold tracking-tight text-slate-950 sm:text-5xl">
+                            One AI Gateway for{' '}
+                            <span className="bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 bg-clip-text text-transparent">
+                                Every Model
+                            </span>
+                        </h1>
+                        <p className="mt-4 text-base leading-relaxed text-slate-600">
+                            Self-hosted OpenAI-compatible AI router with priority auto-fallback, native
+                            SSE streaming, response caching, and per-key token quotas. Built for speed
+                            and low memory by{' '}
+                            <a
+                                href="https://amvsd.id"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="font-semibold text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900"
+                            >
+                                Amrun Khakim
+                            </a>
+                            .
+                        </p>
 
-                    <div className="mt-8 rounded-xl border border-slate-200 bg-white p-4 text-left">
+                        <div className="mt-8 rounded-xl border border-slate-200 bg-white p-4 text-left">
                         <div className="mb-3 flex items-center justify-between gap-2">
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setInstallTab('cli')}
+                                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                                        installTab === 'cli'
+                                            ? 'bg-gradient-to-r from-indigo-600 to-pink-600 text-white'
+                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                    }`}
+                                >
+                                    Install AMV CLI
+                                </button>
                                 <button
                                     type="button"
                                     onClick={() => setInstallTab('curl')}
@@ -149,7 +158,7 @@ export default function Home({ laravelVersion }: Props) {
                                             : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                                     }`}
                                 >
-                                    Quick Install (ai.amvsd.id)
+                                    Install Server
                                 </button>
                                 <button
                                     type="button"
@@ -176,19 +185,28 @@ export default function Home({ laravelVersion }: Props) {
                         </pre>
                     </div>
 
-                    <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                        <Link
-                            href="/docs"
-                            className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
-                        >
-                            Read Documentation
-                        </Link>
-                        <Link
-                            href="/console"
-                            className="rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 hover:bg-slate-100"
-                        >
-                            Open Gateway Console
-                        </Link>
+                        <div className="mt-6 flex flex-wrap items-center gap-3">
+                            <Link
+                                href="/console"
+                                className="rounded-lg bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
+                            >
+                                Open Gateway Console
+                            </Link>
+                            <Link
+                                href="/docs"
+                                className="rounded-lg border border-indigo-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 hover:bg-indigo-50/50"
+                            >
+                                Read Documentation
+                            </Link>
+                        </div>
+                    </div>
+
+                    <div className="flex justify-center lg:col-span-5">
+                        <InteractiveMascot
+                            src="/images/karakter-2.webp?v=3"
+                            alt="AMVGateway AI Router Mascot"
+                            imgClassName="max-h-96 w-auto"
+                        />
                     </div>
                 </section>
 
@@ -257,22 +275,70 @@ export default function Home({ laravelVersion }: Props) {
                         </pre>
                     </div>
 
+                    <div className="grid items-center gap-6 lg:grid-cols-12">
+                        <div className="grid gap-4 sm:grid-cols-2 lg:col-span-8">
+                            <FeatureCard
+                                title="Priority Auto-Fallback"
+                                desc="If your primary provider returns 429 or 5xx, AMVGateway automatically fails over to the next active provider."
+                            />
+                            <FeatureCard
+                                title="Response Caching"
+                                desc="Identical non-streaming prompts return cached responses in milliseconds with x-amv-cache: HIT."
+                            />
+                            <FeatureCard
+                                title="Token Quota Control"
+                                desc="Issue SHA-256 hashed amv_... keys with per-key daily token limits and async queue usage tracking."
+                            />
+                            <FeatureCard
+                                title="Native Rust SSE Streaming"
+                                desc="Built on Tokio and Axum EventStream for high-concurrency streaming with minimal RAM footprint."
+                            />
+                        </div>
+                        <div className="flex flex-col items-center p-4 text-center lg:col-span-4">
+                            <InteractiveMascot
+                                src="/images/karakter-1.webp?v=3"
+                                alt="AMVGateway Assistant Mascot"
+                                imgClassName="max-h-56 w-auto"
+                            />
+                            <p className="mt-3 text-sm font-bold text-slate-900">
+                                Siap Jalankan Gateway AI Anda?
+                            </p>
+                            <p className="mt-1 text-xs text-slate-600">
+                                Kelola provider, plugin, skill, dan pantau aliran AI secara realtime di Console.
+                            </p>
+                            <Link
+                                href="/console"
+                                className="mt-4 rounded-lg bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-95"
+                            >
+                                Masuk ke Console
+                            </Link>
+                        </div>
+                    </div>
+                </section>
+
+                <section className="rounded-2xl border border-slate-200 bg-white p-6">
+                    <div className="mb-6">
+                        <h2 className="text-2xl font-bold text-slate-950">Pertanyaan Umum (FAQ)</h2>
+                        <p className="mt-1 text-sm text-slate-600">
+                            Ringkasan teknis mengenai arsitektur, auto-fallback, caching, dan keamanan AMVGateway.
+                        </p>
+                    </div>
                     <div className="grid gap-4 sm:grid-cols-2">
                         <FeatureCard
-                            title="Priority Auto-Fallback"
-                            desc="If your primary provider returns 429 or 5xx, AMVGateway automatically fails over to the next active provider."
+                            title="Apa itu AMVGateway?"
+                            desc="Unified AI Gateway & Model Router open-source berbasis Rust yang kompatibel penuh dengan standar OpenAI (/api/v1/chat/completions) untuk menghubungkan OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, dan Ollama."
                         />
                         <FeatureCard
-                            title="Response Caching"
-                            desc="Identical non-streaming prompts return cached responses in milliseconds with x-amv-cache: HIT."
+                            title="Bagaimana cara kerja Auto-Fallback?"
+                            desc="Setiap upstream provider memiliki angka prioritas. Jika provider utama mengembalikan 429 atau 5xx, AMVGateway otomatis mengalihkan request ke provider aktif berikutnya tanpa memutus aplikasi klien."
                         />
                         <FeatureCard
-                            title="Token Quota Control"
-                            desc="Issue SHA-256 hashed amv_... keys with per-key daily token limits and async queue usage tracking."
+                            title="Apakah mendukung Caching & Kuota Token?"
+                            desc="Ya. Request non-streaming identik langsung disajikan dari cache (x-amv-cache: HIT), dan setiap Gateway API Key (amv_...) memiliki batas kuota token harian yang terukur."
                         />
                         <FeatureCard
-                            title="Native Rust SSE Streaming"
-                            desc="Built on Tokio and Axum EventStream for high-concurrency streaming with minimal RAM footprint."
+                            title="Bagaimana cara memasang Plugin & Skill?"
+                            desc="Di Console AMVGateway, Anda dapat menginstall plugin guardrail/cache/webhook dalam satu klik serta mengimpor instruksi SKILL.md dari URL maupun secara manual."
                         />
                     </div>
                 </section>
@@ -311,6 +377,60 @@ function FeatureCard({ title, desc }: { title: string; desc: string }) {
         <div className="rounded-xl border border-slate-200 bg-white p-5">
             <h3 className="text-sm font-bold text-slate-950">{title}</h3>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{desc}</p>
+        </div>
+    );
+}
+
+function InteractiveMascot({
+    src,
+    alt,
+    imgClassName,
+}: {
+    src: string;
+    alt: string;
+    imgClassName?: string;
+}) {
+    const [tilt, setTilt] = useState({ rx: 0, ry: 0, hovered: false });
+
+    function handleMove(e: React.MouseEvent<HTMLDivElement>) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const px = (e.clientX - rect.left) / rect.width - 0.5;
+        const py = (e.clientY - rect.top) / rect.height - 0.5;
+        setTilt({
+            rx: Number((-py * 14).toFixed(2)),
+            ry: Number((px * 16).toFixed(2)),
+            hovered: true,
+        });
+    }
+
+    return (
+        <div
+            onMouseMove={handleMove}
+            onMouseLeave={() => setTilt({ rx: 0, ry: 0, hovered: false })}
+            className="group relative flex cursor-pointer items-center justify-center p-2"
+            style={{ perspective: '900px' }}
+        >
+            <div
+                className={`pointer-events-none absolute inset-4 rounded-full bg-gradient-to-tr from-sky-400/20 via-indigo-400/15 to-fuchsia-400/20 blur-2xl transition-opacity duration-500 ${
+                    tilt.hovered ? 'opacity-100' : 'opacity-40'
+                }`}
+            />
+            <div
+                className="amv-float relative transition-transform duration-300 ease-out"
+                style={{
+                    transform: tilt.hovered
+                        ? `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translateY(-10px) scale(1.06)`
+                        : undefined,
+                }}
+            >
+                <img
+                    src={src}
+                    alt={alt}
+                    className={`relative z-10 object-contain drop-shadow-[0_18px_28px_rgba(15,23,42,0.16)] transition-all duration-300 group-hover:drop-shadow-[0_24px_36px_rgba(37,99,235,0.28)] ${
+                        imgClassName ?? ''
+                    }`}
+                />
+            </div>
         </div>
     );
 }

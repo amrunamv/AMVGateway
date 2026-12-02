@@ -1,0 +1,107 @@
+use laravel::http::StatusCode;
+use laravel::model::{create, update};
+use laravel::prelude::*;
+
+use crate::models::Plugin;
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct StorePlugin {
+    #[validate(required, max_length(100))]
+    pub name: String,
+    #[validate(required, max_length(60), unique(Plugin::slug))]
+    pub slug: String,
+    pub version: Option<String>,
+    pub source: Option<String>,
+    pub hook: Option<String>,
+    #[validate(required, max_length(255))]
+    pub description: String,
+    pub config_json: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct UpdatePlugin {
+    pub is_active: Option<bool>,
+    pub config_json: Option<String>,
+}
+
+pub async fn index() -> laravel::Result<Json<Vec<Plugin>>> {
+    let plugins = Plugin::query()
+        .order_by(Plugin::id.desc())
+        .get()
+        .await?;
+
+    Ok(Json(plugins))
+}
+
+pub async fn store(
+    Valid(form): Valid<StorePlugin>,
+) -> Result<(StatusCode, Json<Plugin>), (StatusCode, Json<serde_json::Value>)> {
+    let config_str = form
+        .config_json
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "{}".to_string());
+
+    if serde_json::from_str::<serde_json::Value>(&config_str).is_err() {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "message": "config_json harus berupa JSON yang valid." })),
+        ));
+    }
+
+    let plugin = create!(Plugin {
+        name: form.name,
+        slug: form.slug,
+        version: form.version.unwrap_or_else(|| "1.0.0".to_string()),
+        source: form.source.unwrap_or_else(|| "catalog".to_string()),
+        hook: form.hook.unwrap_or_else(|| "pre_request".to_string()),
+        description: form.description,
+        config_json: config_str,
+        is_active: form.is_active.unwrap_or(true),
+    })
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "message": e.to_string() })),
+        )
+    })?;
+
+    Ok((StatusCode::CREATED, Json(plugin)))
+}
+
+pub async fn update(
+    mut plugin: Plugin,
+    Valid(form): Valid<UpdatePlugin>,
+) -> Result<Json<Plugin>, (StatusCode, Json<serde_json::Value>)> {
+    if let Some(ref cfg) = form.config_json {
+        if serde_json::from_str::<serde_json::Value>(cfg).is_err() {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({ "message": "config_json harus berupa JSON yang valid." })),
+            ));
+        }
+    }
+
+    update!(plugin {
+        is_active: form.is_active.unwrap_or(plugin.is_active),
+        config_json: form.config_json.unwrap_or_else(|| plugin.config_json.clone()),
+    })
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "message": e.to_string() })),
+        )
+    })?;
+
+    Ok(Json(plugin))
+}
+
+pub async fn destroy(plugin: Plugin) -> laravel::Result<StatusCode> {
+    plugin.delete().await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}

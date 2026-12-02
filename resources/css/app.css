@@ -12,3 +12,32 @@
         'Segoe UI Symbol', 'Noto Color Emoji';
     --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
 }
+
+@keyframes amv-dash-flow {
+    to {
+        stroke-dashoffset: -24;
+    }
+}
+
+.amv-flow-active {
+    stroke-dasharray: 6 6;
+    animation: amv-dash-flow 0.75s linear infinite;
+}
+
+@keyframes amv-float {
+    0%, 100% {
+        transform: translateY(0px);
+    }
+    50% {
+        transform: translateY(-8px);
+    }
+}
+
+.amv-float {
+    animation: amv-float 4.2s ease-in-out infinite;
+    will-change: transform;
+}
+
+.amv-float:hover {
+    animation-play-state: paused;
+}

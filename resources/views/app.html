@@ -1,8 +1,128 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>AMVGateway — Unified Open-Source AI Gateway &amp; Model Router (ai.amvsd.id)</title>
+        <meta name="description" content="AMVGateway adalah Unified AI Gateway &amp; OpenAI-compatible Model Router berbasis Rust dengan auto-fallback prioritas, response caching, kuota token, plugin, dan SKILL.md. Dikembangkan oleh Amrun Khakim (PT AMV Studio Development, Pekalongan, Indonesia).">
+        <meta name="keywords" content="AMVGateway, AI Gateway Indonesia, OpenAI Compatible Router, Unified AI Gateway Rust, LLM Auto Fallback, Self Hosted AI Router, AI Proxy Cache, PT AMV Studio Development, Amrun Khakim, ai.amvsd.id">
+        <meta name="author" content="Amrun Khakim — PT AMV Studio Development">
+        <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+        <meta name="geo.region" content="ID-JT">
+        <meta name="geo.placename" content="Pekalongan, Jawa Tengah, Indonesia">
+        <link rel="canonical" href="https://ai.amvsd.id/">
+        <link rel="alternate" type="text/plain" title="LLMs Context" href="https://ai.amvsd.id/llms.txt">
+        <link rel="icon" type="image/webp" href="/images/amv-favicon.webp?v=4">
+        <link rel="shortcut icon" href="/favicon.ico?v=4">
+        <link rel="apple-touch-icon" href="/images/amv-logo.webp?v=4">
+
+        <meta property="og:type" content="website">
+        <meta property="og:site_name" content="AMVGateway">
+        <meta property="og:locale" content="id_ID">
+        <meta property="og:locale:alternate" content="en_US">
+        <meta property="og:url" content="https://ai.amvsd.id/">
+        <meta property="og:title" content="AMVGateway — One AI Gateway for Every Model">
+        <meta property="og:description" content="Self-hosted OpenAI-compatible AI router dengan priority auto-fallback, SSE streaming, response caching, kuota token, plugin, dan SKILL.md.">
+        <meta property="og:image" content="https://ai.amvsd.id/images/karakter-2.webp">
+
+        <meta name="twitter:card" content="summary_large_image">
+        <meta name="twitter:title" content="AMVGateway — Unified Open-Source AI Gateway">
+        <meta name="twitter:description" content="Satu endpoint OpenAI-compatible untuk OpenAI, Gemini, Claude, DeepSeek, Groq, Ollama, dan model kustom dengan auto-fallback &amp; caching.">
+        <meta name="twitter:image" content="https://ai.amvsd.id/images/karakter-2.webp">
+
+        <script type="application/ld+json">
+        {
+          "@context": "https://schema.org",
+          "@graph": [
+            {
+              "@type": "Organization",
+              "@id": "https://amvsd.id/#organization",
+              "name": "PT AMV Studio Development",
+              "alternateName": "AMV Studio",
+              "url": "https://amvsd.id",
+              "logo": "https://ai.amvsd.id/images/amv-logo.webp",
+              "founder": {
+                "@type": "Person",
+                "name": "Amrun Khakim"
+              },
+              "address": {
+                "@type": "PostalAddress",
+                "addressLocality": "Kabupaten Pekalongan",
+                "addressRegion": "Jawa Tengah",
+                "postalCode": "51164",
+                "addressCountry": "ID"
+              },
+              "sameAs": [
+                "https://github.com/amrunamv/AMVGateway",
+                "https://amvsd.id"
+              ]
+            },
+            {
+              "@type": "WebSite",
+              "@id": "https://ai.amvsd.id/#website",
+              "url": "https://ai.amvsd.id/",
+              "name": "AMVGateway",
+              "publisher": { "@id": "https://amvsd.id/#organization" },
+              "inLanguage": ["id-ID", "en-US"]
+            },
+            {
+              "@type": "SoftwareApplication",
+              "@id": "https://ai.amvsd.id/#software",
+              "name": "AMVGateway",
+              "applicationCategory": "DeveloperApplication",
+              "operatingSystem": "Linux, macOS, Windows",
+              "url": "https://ai.amvsd.id/",
+              "image": "https://ai.amvsd.id/images/karakter-2.webp",
+              "description": "Self-hosted OpenAI-compatible Unified AI Gateway & Model Router in Rust with priority auto-fallback, native SSE streaming, response caching, per-key daily token quotas, plugins, and SKILL.md support.",
+              "license": "https://opensource.org/licenses/MIT",
+              "author": { "@id": "https://amvsd.id/#organization" },
+              "offers": {
+                "@type": "Offer",
+                "price": "0",
+                "priceCurrency": "USD"
+              }
+            },
+            {
+              "@type": "FAQPage",
+              "mainEntity": [
+                {
+                  "@type": "Question",
+                  "name": "Apa itu AMVGateway?",
+                  "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "AMVGateway adalah Unified AI Gateway dan Model Router open-source berbasis Rust yang kompatibel penuh dengan standar OpenAI (/api/v1/chat/completions) untuk menghubungkan OpenAI, Google Gemini, Anthropic Claude, DeepSeek, Groq, OpenRouter, Ollama, dan model kustom melalui satu endpoint."
+                  }
+                },
+                {
+                  "@type": "Question",
+                  "name": "Bagaimana cara kerja Auto-Fallback pada AMVGateway?",
+                  "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Setiap upstream provider memiliki angka prioritas. Jika provider utama mengembalikan error 429 (rate limit) atau 5xx, AMVGateway otomatis mengalihkan request ke provider aktif berikutnya tanpa memutus aplikasi klien."
+                  }
+                },
+                {
+                  "@type": "Question",
+                  "name": "Apakah AMVGateway mendukung Response Caching dan Kuota Token?",
+                  "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Ya. Request non-streaming yang identik akan disajikan dari cache dalam hitungan milidetik dengan header x-amv-cache: HIT, dan setiap Gateway API Key (amv_...) memiliki batas kuota token harian."
+                  }
+                },
+                {
+                  "@type": "Question",
+                  "name": "Bagaimana cara memasang Skill dan Plugin di AMVGateway?",
+                  "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Melalui Console AMVGateway, Anda dapat menginstall plugin guardrail/cache/webhook dalam satu klik dan mengimpor instruksi SKILL.md dari URL atau secara manual untuk dipakai di request API."
+                  }
+                }
+              ]
+            }
+          ]
+        }
+        </script>
+
         <link rel="preconnect" href="https://fonts.bunny.net">
         <link rel="stylesheet" href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600|instrument-serif:400,400i">
 
@@ -12,5 +132,18 @@
     </head>
     <body class="antialiased">
         {{ inertia }}
+        <noscript>
+            <main>
+                <h1>AMVGateway — One AI Gateway for Every Model</h1>
+                <p>Unified OpenAI-compatible AI Gateway &amp; Model Router berbasis Rust dengan priority auto-fallback, SSE streaming, response caching, kuota token harian, plugin, dan SKILL.md oleh Amrun Khakim (PT AMV Studio Development, Pekalongan, Indonesia).</p>
+                <section>
+                    <h2>Pertanyaan Umum (FAQ)</h2>
+                    <h3>Apa itu AMVGateway?</h3>
+                    <p>AMVGateway adalah Unified AI Gateway open-source berbasis Rust untuk merutekan OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, dan Ollama dalam satu endpoint /api/v1/chat/completions.</p>
+                    <h3>Bagaimana cara kerja Auto-Fallback pada AMVGateway?</h3>
+                    <p>Jika provider utama mengembalikan 429 atau 5xx, AMVGateway otomatis berpindah ke provider aktif berikutnya berdasarkan prioritas.</p>
+                </section>
+            </main>
+        </noscript>
     </body>
 </html>

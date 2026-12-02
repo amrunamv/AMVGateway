@@ -1,12 +1,16 @@
 use laravel::http::{IntoResponse, StatusCode};
 use laravel::prelude::*;
 
-use crate::http::handlers::{dashboard, welcome};
+use crate::http::handlers::{auth, dashboard, providers, welcome};
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
     route.get("/docs", welcome::docs);
     route.get("/console", dashboard::index);
+    route.get("/console/login", auth::show_login);
+    route.post("/console/login", auth::login);
+    route.post("/console/logout", auth::logout);
+    route.get("/console/oauth/callback", providers::oauth_callback);
     route.get("/install.sh", async || {
         (
             StatusCode::OK,

@@ -14,6 +14,16 @@ pub struct Provider {
     pub priority: i64,
     #[default]
     pub is_active: bool,
+    #[default]
+    pub auth_type: String,
+    #[serde(skip)]
+    pub refresh_token: Option<String>,
+    pub oauth_client_id: Option<String>,
+    #[serde(skip)]
+    pub oauth_client_secret: Option<String>,
+    pub token_expires_at: Option<i64>,
+    #[default]
+    pub auth_status: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -33,6 +43,12 @@ impl ProviderFactory {
             default_model: "gpt-4o-mini".to_string(),
             priority: 100,
             is_active: true,
+            auth_type: "api_key".to_string(),
+            refresh_token: None,
+            oauth_client_id: None,
+            oauth_client_secret: None,
+            token_expires_at: None,
+            auth_status: "configured".to_string(),
         })
     }
 }

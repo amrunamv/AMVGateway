@@ -1,8 +1,90 @@
-use laravel::http::StatusCode;
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use laravel::http::{IntoResponse, StatusCode, client};
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use serde_json::{Value, json};
 
 use crate::models::Provider;
+use crate::support::sha256_hex;
+
+#[derive(Clone)]
+struct PendingOAuth {
+    name: String,
+    slug: String,
+    base_url: String,
+    default_model: String,
+    priority: i64,
+    oauth_client_id: String,
+    oauth_client_secret: String,
+    token_url: String,
+    redirect_uri: String,
+}
+
+static PENDING_OAUTH: OnceLock<RwLock<HashMap<String, PendingOAuth>>> = OnceLock::new();
+
+fn oauth_store() -> &'static RwLock<HashMap<String, PendingOAuth>> {
+    PENDING_OAUTH.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn now_epoch_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn url_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn parse_query_params(query: Option<&str>) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Some(q) = query else { return map };
+    for pair in q.split('&') {
+        let mut kv = pair.splitn(2, '=');
+        if let (Some(k), Some(v)) = (kv.next(), kv.next()) {
+            let decoded = url_decode(v);
+            map.insert(k.to_string(), decoded);
+        }
+    }
+    map
+}
+
+fn url_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
 
 #[laravel::input]
 #[validate(anyone)]
@@ -19,12 +101,38 @@ pub struct StoreProvider {
     #[validate(min_value(1), max_value(1000))]
     pub priority: Option<i64>,
     pub is_active: Option<bool>,
+    pub auth_type: Option<String>,
+    pub refresh_token: Option<String>,
+    pub oauth_client_id: Option<String>,
+    pub oauth_client_secret: Option<String>,
+    pub token_expires_at: Option<i64>,
 }
 
 #[laravel::input(fills = Provider)]
 #[validate(anyone)]
 pub struct ToggleProvider {
     pub is_active: bool,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct OAuthStartInput {
+    #[validate(required)]
+    pub name: String,
+    #[validate(required)]
+    pub slug: String,
+    #[validate(required, url)]
+    pub base_url: String,
+    #[validate(required)]
+    pub default_model: String,
+    pub priority: Option<i64>,
+    #[validate(required)]
+    pub oauth_client_id: String,
+    #[validate(required)]
+    pub oauth_client_secret: String,
+    pub auth_url: Option<String>,
+    pub token_url: Option<String>,
+    pub scope: Option<String>,
 }
 
 pub async fn index() -> laravel::Result<Json<Vec<Provider>>> {
@@ -37,15 +145,29 @@ pub async fn index() -> laravel::Result<Json<Vec<Provider>>> {
     Ok(Json(providers))
 }
 
-pub async fn store(Valid(form): Valid<StoreProvider>) -> laravel::Result<(StatusCode, Json<Provider>)> {
+pub async fn store(
+    Valid(form): Valid<StoreProvider>,
+) -> laravel::Result<(StatusCode, Json<Provider>)> {
+    let auth_type = form
+        .auth_type
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "api_key".to_string());
+
     let provider = create!(Provider {
         name: form.name,
         slug: form.slug,
         base_url: form.base_url,
-        api_key: form.api_key,
+        api_key: form.api_key.filter(|s| !s.trim().is_empty()),
         default_model: form.default_model,
         priority: form.priority.unwrap_or(100),
         is_active: form.is_active.unwrap_or(true),
+        auth_type,
+        refresh_token: form.refresh_token.filter(|s| !s.trim().is_empty()),
+        oauth_client_id: form.oauth_client_id.filter(|s| !s.trim().is_empty()),
+        oauth_client_secret: form.oauth_client_secret.filter(|s| !s.trim().is_empty()),
+        token_expires_at: form.token_expires_at,
+        auth_status: "configured".to_string(),
     })
     .await?;
 
@@ -65,4 +187,211 @@ pub async fn destroy(provider: Provider) -> laravel::Result<StatusCode> {
     provider.delete().await?;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn test_connection(mut provider: Provider) -> laravel::Result<(StatusCode, Json<Value>)> {
+    let models_url = format!("{}/models", provider.base_url.trim_end_matches('/'));
+    let started = Instant::now();
+
+    let mut req = client::get(&models_url);
+    if provider.auth_type == "x_api_key" {
+        if let Some(ref key) = provider.api_key {
+            req = req.header("x-api-key", key).header("anthropic-version", "2023-06-01");
+        }
+    } else if provider.auth_type != "none" {
+        if let Some(ref key) = provider.api_key {
+            req = req.token(key);
+        }
+    }
+
+    match req.send().await {
+        Ok(resp) => {
+            let status_u16 = resp.status().as_u16();
+            let latency_ms = started.elapsed().as_millis() as u64;
+            let ok = resp.status().is_success();
+            let body_val = resp.json::<Value>().unwrap_or_else(|_| json!({}));
+            let models_count = body_val["data"].as_array().map(|a| a.len()).unwrap_or(0);
+
+            let new_status = if ok { "connected" } else { "error" };
+            let _ = update!(provider { auth_status: new_status.to_string() }).await;
+
+            Ok((
+                if ok { StatusCode::OK } else { StatusCode::BAD_GATEWAY },
+                Json(json!({
+                    "ok": ok,
+                    "status": status_u16,
+                    "latency_ms": latency_ms,
+                    "models_count": models_count,
+                    "auth_status": new_status,
+                    "message": if ok {
+                        format!("Terhubung ({latency_ms} ms, {models_count} model terdeteksi)")
+                    } else {
+                        body_val["error"]["message"]
+                            .as_str()
+                            .unwrap_or("Koneksi ditolak oleh upstream provider")
+                            .to_string()
+                    }
+                })),
+            ))
+        }
+        Err(err) => {
+            let _ = update!(provider { auth_status: "error".to_string() }).await;
+            Ok((
+                StatusCode::BAD_GATEWAY,
+                Json(json!({
+                    "ok": false,
+                    "status": 502,
+                    "latency_ms": started.elapsed().as_millis() as u64,
+                    "models_count": 0,
+                    "auth_status": "error",
+                    "message": format!("Gagal menghubungi endpoint: {err}"),
+                })),
+            ))
+        }
+    }
+}
+
+pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Json<Value> {
+    let state = sha256_hex(&format!("{}:{}:{}", form.slug, form.oauth_client_id, now_epoch_secs()));
+    let app_url = std::env::var("APP_URL").unwrap_or_else(|_| "https://ai.amvsd.id".to_string());
+    let redirect_uri = format!("{}/console/oauth/callback", app_url.trim_end_matches('/'));
+
+    let auth_url = form
+        .auth_url
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "https://accounts.google.com/o/oauth2/v2/auth".to_string());
+    let token_url = form
+        .token_url
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "https://oauth2.googleapis.com/token".to_string());
+    let scope = form
+        .scope
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/cloud-platform".to_string());
+
+    if let Ok(mut guard) = oauth_store().write() {
+        guard.insert(
+            state.clone(),
+            PendingOAuth {
+                name: form.name,
+                slug: form.slug,
+                base_url: form.base_url,
+                default_model: form.default_model,
+                priority: form.priority.unwrap_or(10),
+                oauth_client_id: form.oauth_client_id.clone(),
+                oauth_client_secret: form.oauth_client_secret,
+                token_url,
+                redirect_uri: redirect_uri.clone(),
+            },
+        );
+    }
+
+    let authorize_url = format!(
+        "{auth_url}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={}",
+        url_encode(&form.oauth_client_id),
+        url_encode(&redirect_uri),
+        url_encode(&scope),
+        url_encode(&state),
+    );
+
+    Json(json!({ "authorize_url": authorize_url, "redirect_uri": redirect_uri }))
+}
+
+pub async fn oauth_callback(request: Request) -> Response {
+    let params = parse_query_params(request.uri().query());
+    let Some(code) = params.get("code").cloned() else {
+        return (StatusCode::FOUND, "")
+            .with_header("location", "/console?oauth_error=missing_code")
+            .into_response();
+    };
+    let Some(state) = params.get("state").cloned() else {
+        return (StatusCode::FOUND, "")
+            .with_header("location", "/console?oauth_error=missing_state")
+            .into_response();
+    };
+
+    let pending = oauth_store()
+        .write()
+        .ok()
+        .and_then(|mut guard| guard.remove(&state));
+
+    let Some(pending) = pending else {
+        return (StatusCode::FOUND, "")
+            .with_header("location", "/console?oauth_error=invalid_state")
+            .into_response();
+    };
+
+    let form_body = format!(
+        "code={}&client_id={}&client_secret={}&redirect_uri={}&grant_type=authorization_code",
+        url_encode(&code),
+        url_encode(&pending.oauth_client_id),
+        url_encode(&pending.oauth_client_secret),
+        url_encode(&pending.redirect_uri),
+    );
+
+    let resp = client::post(&pending.token_url)
+        .body(form_body, "application/x-www-form-urlencoded")
+        .send()
+        .await;
+
+    let Ok(resp) = resp else {
+        return (StatusCode::FOUND, "")
+            .with_header("location", "/console?oauth_error=token_exchange_failed")
+            .into_response();
+    };
+
+    let Ok(token_json) = resp.json::<Value>() else {
+        return (StatusCode::FOUND, "")
+            .with_header("location", "/console?oauth_error=invalid_token_json")
+            .into_response();
+    };
+
+    let Some(access_token) = token_json["access_token"].as_str().map(ToString::to_string) else {
+        return (StatusCode::FOUND, "")
+            .with_header("location", "/console?oauth_error=no_access_token")
+            .into_response();
+    };
+
+    let refresh_token = token_json["refresh_token"].as_str().map(ToString::to_string);
+    let expires_in = token_json["expires_in"].as_i64().unwrap_or(3600);
+    let expires_at = now_epoch_secs() + expires_in;
+
+    if let Ok(Some(mut existing)) = Provider::query()
+        .filter(Provider::slug.eq(pending.slug.as_str()))
+        .first()
+        .await
+    {
+        let _ = update!(existing {
+            api_key: Some(access_token),
+            refresh_token: refresh_token.or_else(|| existing.refresh_token.clone()),
+            oauth_client_id: Some(pending.oauth_client_id),
+            oauth_client_secret: Some(pending.oauth_client_secret),
+            token_expires_at: Some(expires_at),
+            auth_type: "oauth".to_string(),
+            auth_status: "connected".to_string(),
+            is_active: true,
+        })
+        .await;
+    } else {
+        let _ = create!(Provider {
+            name: pending.name,
+            slug: pending.slug,
+            base_url: pending.base_url,
+            api_key: Some(access_token),
+            default_model: pending.default_model,
+            priority: pending.priority,
+            is_active: true,
+            auth_type: "oauth".to_string(),
+            refresh_token,
+            oauth_client_id: Some(pending.oauth_client_id),
+            oauth_client_secret: Some(pending.oauth_client_secret),
+            token_expires_at: Some(expires_at),
+            auth_status: "connected".to_string(),
+        })
+        .await;
+    }
+
+    (StatusCode::FOUND, "")
+        .with_header("location", "/console?oauth=connected")
+        .into_response()
 }

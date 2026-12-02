@@ -10,7 +10,7 @@ const PROVIDER_ENDPOINTS = [
     { name: 'Mistral AI', slug: 'mistral', icon: '/images/providers/mistral.svg', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest' },
     { name: 'xAI Grok', slug: 'grok', icon: '/images/providers/grok.svg', baseUrl: 'https://api.x.ai/v1', model: 'grok-3-mini' },
     { name: 'Qwen', slug: 'qwen', icon: '/images/providers/qwen.svg', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
-    { name: 'Muse AI', slug: 'muse', icon: '/images/providers/muse.svg', baseUrl: 'https://your-muse-endpoint/v1', model: 'muse-default' },
+    { name: 'Muse AI', slug: 'muse', icon: '/images/providers/muse.svg', baseUrl: 'https://api.meta.ai/v1', model: 'muse-spark-1.3' },
 ];
 
 export default function Docs() {
@@ -20,13 +20,12 @@ export default function Docs() {
 
             <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
                 <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-3.5">
-                    <Link href="/" className="flex items-center gap-2.5">
-                        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-xs font-extrabold text-white">
-                            AMV
-                        </span>
-                        <span className="text-base font-bold tracking-tight text-slate-900">
-                            AMVGateway Docs
-                        </span>
+                    <Link href="/" className="flex items-center">
+                        <img
+                            src="/images/amv-gateway-logo.webp?v=4"
+                            alt="AMVGateway Docs"
+                            className="h-9 w-auto object-contain"
+                        />
                     </Link>
 
                     <nav className="flex items-center gap-5 text-xs font-semibold text-slate-700">

@@ -1,0 +1,20 @@
+# AMVGateway (ai.amvsd.id)
+
+> AMVGateway is a high-performance, self-hosted, OpenAI-compatible Unified AI Gateway and Model Router built in Rust by Amrun Khakim (PT AMV Studio Development, Pekalongan, Indonesia).
+
+## Summary
+AMVGateway provides a single drop-in `/api/v1/chat/completions` endpoint that routes AI requests across multiple upstream LLM providers (OpenAI, Google Gemini, Anthropic Claude, DeepSeek, Groq, OpenRouter, Mistral, Qwen, and local Ollama) with automatic priority failover, native Server-Sent Events (SSE) streaming, response caching, per-key daily token quotas, extensible plugins, and reusable `SKILL.md` AI skills.
+
+## Key Capabilities
+- **Unified OpenAI-Compatible API**: Drop-in replacement for OpenAI Python, Node.js, and cURL clients.
+- **Priority Auto-Fallback**: Automatically fails over to secondary active providers on HTTP 429 or 5xx errors.
+- **Response Caching**: Caches identical non-streaming prompts with `x-amv-cache: HIT` header.
+- **Token Quota Management**: SHA-256 hashed `amv_...` API keys with per-key daily token limits.
+- **Plugins & Skills**: Installable gateway plugins (`system-guard`, `pii-redactor`, `response-cache`, `webhook-alert`) and `SKILL.md` prompt skills.
+- **Realtime Topology Console**: 9router-style AI connectivity tree with live "Thinking" telemetry.
+
+## Links
+- Homepage: https://ai.amvsd.id/
+- Documentation: https://ai.amvsd.id/docs
+- GitHub Repository: https://github.com/amrunamv/AMVGateway.git
+- Developer & Company: https://amvsd.id/ (PT AMV Studio Development, Pekalongan, Jawa Tengah, Indonesia)

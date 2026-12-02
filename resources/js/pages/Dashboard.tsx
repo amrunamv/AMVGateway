@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 
 interface Provider {
     id: number;
@@ -9,6 +9,10 @@ interface Provider {
     default_model: string;
     priority: number;
     is_active: boolean;
+    auth_type?: string;
+    auth_status?: string;
+    oauth_client_id?: string | null;
+    token_expires_at?: number | null;
 }
 
 interface GatewayKey {
@@ -17,6 +21,29 @@ interface GatewayKey {
     key_prefix: string;
     daily_token_limit: number;
     tokens_used_today: number;
+    is_active: boolean;
+}
+
+interface Plugin {
+    id: number;
+    name: string;
+    slug: string;
+    version: string;
+    source: string;
+    hook: string;
+    description: string;
+    config_json: string;
+    is_active: boolean;
+}
+
+interface Skill {
+    id: number;
+    name: string;
+    slug: string;
+    description: string;
+    source_url: string | null;
+    instructions: string;
+    default_model: string | null;
     is_active: boolean;
 }
 
@@ -33,39 +60,272 @@ interface RequestLog {
     error_message: string | null;
 }
 
+interface ActiveThinking {
+    provider_slug: string;
+    model: string;
+    elapsed_ms: number;
+}
+
 interface Stats {
     totalRequests: number;
     cacheHits: number;
     totalTokens: number;
     activeProviders: number;
+    activePlugins: number;
+    activeSkills: number;
 }
 
 interface Props {
     providers: Provider[];
     gatewayKeys: GatewayKey[];
+    plugins: Plugin[];
+    skills: Skill[];
     recentLogs: RequestLog[];
+    consoleToken: string;
     stats: Stats;
 }
 
-export default function Dashboard({ providers, gatewayKeys, recentLogs, stats }: Props) {
+type TabKey = 'overview' | 'providers' | 'keys' | 'plugins' | 'skills' | 'logs';
+
+function getCookie(name: string): string {
+    const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+    return match ? decodeURIComponent(match[1]) : '';
+}
+
+const PROVIDER_PRESETS = [
+    { name: 'Muse AI', slug: 'muse', baseUrl: 'https://api.meta.ai/v1', model: 'muse-spark-1.3' },
+    { name: 'OpenAI', slug: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+    { name: 'Google Gemini', slug: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
+    { name: 'Anthropic Claude', slug: 'claude', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-3-5-sonnet-latest' },
+    { name: 'DeepSeek', slug: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    { name: 'Groq', slug: 'groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+    { name: 'OpenRouter', slug: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+    { name: 'Ollama Local', slug: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.2' },
+    { name: 'Qwen', slug: 'qwen', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+];
+
+const PLUGIN_CATALOG = [
+    {
+        name: 'System Guard',
+        slug: 'system-guard',
+        version: '1.0.0',
+        source: 'catalog',
+        hook: 'pre_request',
+        description: 'Menyisipkan system prompt global ke setiap request chat completions yang masuk.',
+        config_json: JSON.stringify({ system_prompt: 'Jawab dengan ringkas, akurat, dan profesional.' }, null, 2),
+    },
+    {
+        name: 'PII Redactor',
+        slug: 'pii-redactor',
+        version: '1.0.0',
+        source: 'catalog',
+        hook: 'pre_request',
+        description: 'Menyaring email dan nomor telepon sensitif sebelum diteruskan ke upstream provider.',
+        config_json: JSON.stringify({ redact_email: true, redact_phone: true }, null, 2),
+    },
+    {
+        name: 'Response Cache Policy',
+        slug: 'response-cache',
+        version: '1.0.0',
+        source: 'catalog',
+        hook: 'cache',
+        description: 'Mengatur kebijakan TTL cache untuk request non-streaming agar hemat token.',
+        config_json: JSON.stringify({ ttl_seconds: 300 }, null, 2),
+    },
+    {
+        name: 'Webhook Alert',
+        slug: 'webhook-alert',
+        version: '1.0.0',
+        source: 'catalog',
+        hook: 'post_response',
+        description: 'Mengirim notifikasi webhook saat terjadi error 5xx atau kuota token hampir habis.',
+        config_json: JSON.stringify({ webhook_url: '', on_status: [500, 502, 503] }, null, 2),
+    },
+];
+
+export default function Dashboard({
+    providers,
+    gatewayKeys,
+    plugins,
+    skills,
+    recentLogs: initialLogs,
+    consoleToken,
+    stats: initialStats,
+}: Props) {
+    const [activeTab, setActiveTab] = useState<TabKey>('overview');
+    const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [livePolling, setLivePolling] = useState(true);
+    const [liveLogs, setLiveLogs] = useState<RequestLog[]>(initialLogs);
+    const [liveStats, setLiveStats] = useState<Stats>(initialStats);
+    const [activeThinking, setActiveThinking] = useState<ActiveThinking | null>(null);
+
+    const [errorMsg, setErrorMsg] = useState<string | null>(null);
+    const [successMsg, setSuccessMsg] = useState<string | null>(null);
+    const [createdToken, setCreatedToken] = useState<string | null>(null);
+
+    // Provider state
     const [providerName, setProviderName] = useState('');
     const [providerSlug, setProviderSlug] = useState('');
     const [baseUrl, setBaseUrl] = useState('https://api.openai.com/v1');
     const [apiKey, setApiKey] = useState('');
     const [defaultModel, setDefaultModel] = useState('gpt-4o-mini');
     const [priority, setPriority] = useState(100);
+    const [authType, setAuthType] = useState<'api_key' | 'oauth' | 'x_api_key' | 'none'>('api_key');
+    const [refreshToken, setRefreshToken] = useState('');
+    const [oauthClientId, setOauthClientId] = useState('');
+    const [oauthClientSecret, setOauthClientSecret] = useState('');
+    const [oauthLoading, setOauthLoading] = useState(false);
+    const [oauthError, setOauthError] = useState<string | null>(null);
+    const [testingProviderId, setTestingProviderId] = useState<number | null>(null);
 
+    // Gateway Key state
     const [keyName, setKeyName] = useState('');
     const [dailyLimit, setDailyLimit] = useState(100000);
-    const [createdToken, setCreatedToken] = useState<string | null>(null);
-    const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+    // Plugin state
+    const [pluginName, setPluginName] = useState('');
+    const [pluginSlug, setPluginSlug] = useState('');
+    const [pluginVersion, setPluginVersion] = useState('1.0.0');
+    const [pluginSource, setPluginSource] = useState('custom');
+    const [pluginHook, setPluginHook] = useState('pre_request');
+    const [pluginDesc, setPluginDesc] = useState('');
+    const [pluginConfig, setPluginConfig] = useState('{}');
+    const [editingPluginId, setEditingPluginId] = useState<number | null>(null);
+    const [editingPluginConfig, setEditingPluginConfig] = useState('{}');
+
+    // Skill state
+    const [skillMode, setSkillMode] = useState<'url' | 'manual'>('url');
+    const [skillSourceUrl, setSkillSourceUrl] = useState('');
+    const [skillName, setSkillName] = useState('');
+    const [skillSlug, setSkillSlug] = useState('');
+    const [skillDesc, setSkillDesc] = useState('');
+    const [skillModel, setSkillModel] = useState('');
+    const [skillInstructions, setSkillInstructions] = useState('');
+
+    // Playground state
+    const [pgKey, setPgKey] = useState('');
+    const [pgProvider, setPgProvider] = useState('');
+    const [pgSkill, setPgSkill] = useState('');
+    const [pgModel, setPgModel] = useState('');
+    const [pgPrompt, setPgPrompt] = useState('Halo AMVGateway! Perkenalkan dirimu secara singkat.');
+    const [pgLoading, setPgLoading] = useState(false);
+    const [pgResult, setPgResult] = useState<{
+        status: number;
+        provider: string;
+        cache: string;
+        latencyMs: number;
+        body: string;
+    } | null>(null);
+
+    // Log filter state
+    const [logQuery, setLogQuery] = useState('');
+    const [logCacheFilter, setLogCacheFilter] = useState<'all' | 'hit' | 'miss'>('all');
+
+    useEffect(() => {
+        setLiveLogs(initialLogs);
+    }, [initialLogs]);
+
+    useEffect(() => {
+        setLiveStats(initialStats);
+    }, [initialStats]);
+
+    useEffect(() => {
+        if (!livePolling) return;
+        let cancelled = false;
+
+        const poll = async () => {
+            try {
+                const res = await fetch('/api/console/telemetry', {
+                    headers: { Accept: 'application/json', 'X-Console-Token': consoleToken },
+                });
+                if (!res.ok || cancelled) return;
+                const data = await res.json();
+                if (cancelled) return;
+                setActiveThinking(data.activeThinking || null);
+                if (Array.isArray(data.recentLogs)) setLiveLogs(data.recentLogs);
+                if (data.stats) {
+                    setLiveStats((prev) => ({
+                        ...prev,
+                        totalRequests: data.stats.totalRequests ?? prev.totalRequests,
+                        cacheHits: data.stats.cacheHits ?? prev.cacheHits,
+                        totalTokens: data.stats.totalTokens ?? prev.totalTokens,
+                    }));
+                }
+            } catch {
+                // ignore transient network errors during polling
+            }
+        };
+
+        const timer = setInterval(poll, 1800);
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+        };
+    }, [livePolling, consoleToken]);
+
+    const installedPluginSlugs = useMemo(() => new Set(plugins.map((p) => p.slug)), [plugins]);
+
+    const sortedProviders = useMemo(
+        () => [...providers].sort((a, b) => a.priority - b.priority || a.id - b.id),
+        [providers],
+    );
+
+    const effectiveThinking: ActiveThinking | null = useMemo(() => {
+        if (activeThinking) return activeThinking;
+        if (pgLoading) {
+            const target =
+                sortedProviders.find((p) => p.is_active && (!pgProvider || p.slug === pgProvider)) ||
+                sortedProviders[0];
+            if (target) {
+                return {
+                    provider_slug: target.slug,
+                    model: pgModel || target.default_model,
+                    elapsed_ms: 0,
+                };
+            }
+        }
+        return null;
+    }, [activeThinking, pgLoading, pgProvider, pgModel, sortedProviders]);
+
+    const filteredLogs = useMemo(() => {
+        const q = logQuery.trim().toLowerCase();
+        return liveLogs.filter((log) => {
+            if (logCacheFilter === 'hit' && !log.cached) return false;
+            if (logCacheFilter === 'miss' && log.cached) return false;
+            if (!q) return true;
+            return (
+                log.provider_slug.toLowerCase().includes(q) ||
+                log.model.toLowerCase().includes(q) ||
+                String(log.status_code).includes(q)
+            );
+        });
+    }, [liveLogs, logQuery, logCacheFilter]);
+
+    function apiHeaders(withJson = true): Record<string, string> {
+        const headers: Record<string, string> = {
+            Accept: 'application/json',
+            'X-Console-Token': consoleToken,
+        };
+        if (withJson) headers['Content-Type'] = 'application/json';
+        return headers;
+    }
+
+    function notifySuccess(msg: string) {
+        setErrorMsg(null);
+        setSuccessMsg(msg);
+    }
+
+    function notifyError(msg: string) {
+        setSuccessMsg(null);
+        setErrorMsg(msg);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
 
     async function handleAddProvider(e: FormEvent) {
         e.preventDefault();
-        setErrorMsg(null);
         const res = await fetch('/api/providers', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            headers: apiHeaders(),
             body: JSON.stringify({
                 name: providerName,
                 slug: providerSlug,
@@ -74,39 +334,106 @@ export default function Dashboard({ providers, gatewayKeys, recentLogs, stats }:
                 default_model: defaultModel,
                 priority: Number(priority),
                 is_active: true,
+                auth_type: authType,
+                refresh_token: refreshToken || null,
+                oauth_client_id: oauthClientId || null,
+                oauth_client_secret: oauthClientSecret || null,
             }),
         });
         if (!res.ok) {
             const data = await res.json().catch(() => ({}));
-            setErrorMsg(data.message || 'Gagal menambah provider.');
+            notifyError(data.message || 'Gagal menambah provider.');
             return;
         }
         setProviderName('');
         setProviderSlug('');
         setApiKey('');
+        setRefreshToken('');
+        notifySuccess('Provider berhasil ditambahkan.');
         router.reload();
+    }
+
+    async function handleStartOAuth() {
+        setOauthError(null);
+        const nameToUse = providerName.trim() || 'Google Gemini';
+        const slugToUse = providerSlug.trim() || 'gemini';
+        const baseToUse = baseUrl.trim() || 'https://generativelanguage.googleapis.com/v1beta/openai';
+        const modelToUse = defaultModel.trim() || 'gemini-2.5-flash';
+
+        if (!oauthClientId.trim() || !oauthClientSecret.trim()) {
+            const msg = 'Masukkan OAuth Client ID dan OAuth Client Secret terlebih dahulu (atau gunakan Access Token manual di bawah).';
+            setOauthError(msg);
+            notifyError(msg);
+            return;
+        }
+
+        setOauthLoading(true);
+        try {
+            const res = await fetch('/api/providers/oauth/start', {
+                method: 'POST',
+                headers: apiHeaders(),
+                body: JSON.stringify({
+                    name: nameToUse,
+                    slug: slugToUse,
+                    base_url: baseToUse,
+                    default_model: modelToUse,
+                    priority: Number(priority),
+                    oauth_client_id: oauthClientId.trim(),
+                    oauth_client_secret: oauthClientSecret.trim(),
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.authorize_url) {
+                const msg = data.message || 'Gagal memulai alur OAuth.';
+                setOauthError(msg);
+                notifyError(msg);
+                return;
+            }
+            window.location.href = data.authorize_url;
+        } finally {
+            setOauthLoading(false);
+        }
+    }
+
+    async function testProviderConnection(provider: Provider) {
+        setTestingProviderId(provider.id);
+        try {
+            const res = await fetch(`/api/providers/${provider.id}/test`, {
+                method: 'POST',
+                headers: apiHeaders(),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.ok) {
+                notifySuccess(`${provider.name}: ${data.message}`);
+            } else {
+                notifyError(`${provider.name}: ${data.message || 'Koneksi gagal.'}`);
+            }
+            router.reload();
+        } finally {
+            setTestingProviderId(null);
+        }
     }
 
     async function toggleProvider(provider: Provider) {
         await fetch(`/api/providers/${provider.id}`, {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            headers: apiHeaders(),
             body: JSON.stringify({ is_active: !provider.is_active }),
         });
         router.reload();
     }
 
     async function deleteProvider(id: number) {
-        await fetch(`/api/providers/${id}`, { method: 'DELETE' });
+        await fetch(`/api/providers/${id}`, { method: 'DELETE', headers: apiHeaders(false) });
+        notifySuccess('Provider dihapus.');
         router.reload();
     }
 
     async function handleCreateKey(e: FormEvent) {
         e.preventDefault();
-        setErrorMsg(null);
         const res = await fetch('/api/keys', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            headers: apiHeaders(),
             body: JSON.stringify({
                 name: keyName,
                 daily_token_limit: Number(dailyLimit),
@@ -114,318 +441,1543 @@ export default function Dashboard({ providers, gatewayKeys, recentLogs, stats }:
         });
         if (!res.ok) {
             const data = await res.json().catch(() => ({}));
-            setErrorMsg(data.message || 'Gagal membuat API key.');
+            notifyError(data.message || 'Gagal membuat API key.');
             return;
         }
         const data = await res.json();
         setCreatedToken(data.plain_token);
+        setPgKey(data.plain_token);
         setKeyName('');
+        notifySuccess('Gateway API Key berhasil dibuat.');
         router.reload();
     }
 
     async function deleteKey(id: number) {
-        await fetch(`/api/keys/${id}`, { method: 'DELETE' });
+        await fetch(`/api/keys/${id}`, { method: 'DELETE', headers: apiHeaders(false) });
+        notifySuccess('Gateway API Key dicabut.');
         router.reload();
     }
 
+    async function installCatalogPlugin(item: (typeof PLUGIN_CATALOG)[number]) {
+        const res = await fetch('/api/plugins', {
+            method: 'POST',
+            headers: apiHeaders(),
+            body: JSON.stringify({ ...item, is_active: true }),
+        });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            notifyError(data.message || 'Gagal menginstall plugin.');
+            return;
+        }
+        notifySuccess(`Plugin "${item.name}" berhasil diinstall.`);
+        router.reload();
+    }
+
+    async function handleInstallCustomPlugin(e: FormEvent) {
+        e.preventDefault();
+        const res = await fetch('/api/plugins', {
+            method: 'POST',
+            headers: apiHeaders(),
+            body: JSON.stringify({
+                name: pluginName,
+                slug: pluginSlug,
+                version: pluginVersion,
+                source: pluginSource,
+                hook: pluginHook,
+                description: pluginDesc,
+                config_json: pluginConfig,
+                is_active: true,
+            }),
+        });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            notifyError(data.message || 'Gagal menginstall custom plugin.');
+            return;
+        }
+        setPluginName('');
+        setPluginSlug('');
+        setPluginDesc('');
+        setPluginConfig('{}');
+        notifySuccess('Custom plugin berhasil diinstall.');
+        router.reload();
+    }
+
+    async function togglePlugin(plugin: Plugin) {
+        await fetch(`/api/plugins/${plugin.id}`, {
+            method: 'PATCH',
+            headers: apiHeaders(),
+            body: JSON.stringify({ is_active: !plugin.is_active }),
+        });
+        router.reload();
+    }
+
+    async function savePluginConfig(id: number) {
+        const res = await fetch(`/api/plugins/${id}`, {
+            method: 'PATCH',
+            headers: apiHeaders(),
+            body: JSON.stringify({ config_json: editingPluginConfig }),
+        });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            notifyError(data.message || 'Gagal menyimpan konfigurasi plugin.');
+            return;
+        }
+        setEditingPluginId(null);
+        notifySuccess('Konfigurasi plugin disimpan.');
+        router.reload();
+    }
+
+    async function uninstallPlugin(id: number) {
+        await fetch(`/api/plugins/${id}`, { method: 'DELETE', headers: apiHeaders(false) });
+        notifySuccess('Plugin berhasil di-uninstall.');
+        router.reload();
+    }
+
+    async function handleInstallSkill(e: FormEvent) {
+        e.preventDefault();
+        const payload =
+            skillMode === 'url'
+                ? {
+                      source_url: skillSourceUrl,
+                      name: skillName || undefined,
+                      slug: skillSlug || undefined,
+                      default_model: skillModel || undefined,
+                      is_active: true,
+                  }
+                : {
+                      name: skillName,
+                      slug: skillSlug || undefined,
+                      description: skillDesc || undefined,
+                      default_model: skillModel || undefined,
+                      instructions: skillInstructions,
+                      is_active: true,
+                  };
+
+        const res = await fetch('/api/skills', {
+            method: 'POST',
+            headers: apiHeaders(),
+            body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            notifyError(data.message || 'Gagal menginstall skill.');
+            return;
+        }
+        setSkillSourceUrl('');
+        setSkillName('');
+        setSkillSlug('');
+        setSkillDesc('');
+        setSkillModel('');
+        setSkillInstructions('');
+        notifySuccess('Skill berhasil diinstall dan siap digunakan.');
+        router.reload();
+    }
+
+    async function toggleSkill(skill: Skill) {
+        await fetch(`/api/skills/${skill.id}`, {
+            method: 'PATCH',
+            headers: apiHeaders(),
+            body: JSON.stringify({ is_active: !skill.is_active }),
+        });
+        router.reload();
+    }
+
+    async function deleteSkill(id: number) {
+        await fetch(`/api/skills/${id}`, { method: 'DELETE', headers: apiHeaders(false) });
+        notifySuccess('Skill dihapus.');
+        router.reload();
+    }
+
+    async function handlePlaygroundSubmit(e: FormEvent) {
+        e.preventDefault();
+        if (!pgKey.trim()) {
+            notifyError('Masukkan Gateway API Key (amv-...) untuk menguji playground.');
+            return;
+        }
+        setPgLoading(true);
+        setErrorMsg(null);
+        const started = performance.now();
+        try {
+            const res = await fetch('/api/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${pgKey.trim()}`,
+                },
+                body: JSON.stringify({
+                    provider: pgProvider || undefined,
+                    skill: pgSkill || undefined,
+                    model: pgModel || undefined,
+                    messages: [{ role: 'user', content: pgPrompt }],
+                }),
+            });
+            const latencyMs = Math.round(performance.now() - started);
+            const text = await res.text();
+            let formatted = text;
+            try {
+                formatted = JSON.stringify(JSON.parse(text), null, 2);
+            } catch {
+                // keep raw text
+            }
+            setPgResult({
+                status: res.status,
+                provider: res.headers.get('x-amv-provider') || '-',
+                cache: res.headers.get('x-amv-cache') || '-',
+                latencyMs,
+                body: formatted,
+            });
+            router.reload({ only: ['recentLogs', 'stats', 'gatewayKeys'] });
+        } catch (err) {
+            notifyError(`Gagal menghubungi gateway: ${String(err)}`);
+        } finally {
+            setPgLoading(false);
+        }
+    }
+
+    async function handleLogout() {
+        await fetch('/console/logout', {
+            method: 'POST',
+            headers: { 'X-XSRF-TOKEN': getCookie('XSRF-TOKEN') },
+        });
+        window.location.href = '/console/login';
+    }
+
+    const navItems: { key: TabKey; label: string; count?: number; icon: string }[] = [
+        { key: 'overview', label: 'Overview & Topology', icon: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z' },
+        { key: 'providers', label: 'AI Providers', count: providers.length, icon: 'M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5' },
+        { key: 'keys', label: 'Gateway Keys', count: gatewayKeys.length, icon: 'M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4' },
+        { key: 'plugins', label: 'Plugins', count: plugins.length, icon: 'M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83' },
+        { key: 'skills', label: 'Skills', count: skills.length, icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8' },
+        { key: 'logs', label: 'Request Logs', count: liveLogs.length, icon: 'M3 5h18M3 12h18M3 19h18' },
+    ];
+
+    const activeTitle = navItems.find((n) => n.key === activeTab)?.label ?? 'Console';
+
     return (
-        <div className="min-h-screen bg-slate-50 text-slate-900">
+        <div className="flex min-h-screen bg-slate-50 text-slate-900">
             <Head title="AMVGateway — AI Gateway Console" />
 
-            <header className="border-b border-slate-200 bg-white">
-                <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-                    <div>
-                        <h1 className="text-xl font-bold tracking-tight text-slate-900">
-                            AMVGateway Console
-                        </h1>
-                        <p className="text-xs font-medium text-slate-600">
-                            Unified AI Gateway · Auto-Fallback · Response Cache · Token Quota
-                        </p>
+            {sidebarOpen && (
+                <div
+                    onClick={() => setSidebarOpen(false)}
+                    className="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-xs lg:hidden"
+                />
+            )}
+
+            <aside
+                className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:translate-x-0 ${
+                    sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+                }`}
+            >
+                <div className="flex items-center justify-between border-b border-indigo-100 px-5 py-4">
+                    <Link href="/" className="flex items-center gap-3">
+                        <img
+                            src="/images/amv-logo.webp?v=4"
+                            alt="AMVGateway Logo"
+                            className="h-9 w-9 object-contain"
+                        />
+                        <div>
+                            <p className="text-sm font-extrabold tracking-tight text-slate-950">
+                                <span className="bg-gradient-to-r from-indigo-600 to-pink-600 bg-clip-text text-transparent">
+                                    AMV
+                                </span>
+                                Gateway
+                            </p>
+                            <p className="text-[11px] font-medium text-slate-500">ai.amvsd.id</p>
+                        </div>
+                    </Link>
+                    <button
+                        type="button"
+                        onClick={() => setSidebarOpen(false)}
+                        className="rounded-md p-1 text-slate-500 hover:bg-slate-100 lg:hidden"
+                    >
+                        ✕
+                    </button>
+                </div>
+
+                <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+                    <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Control Plane
+                    </p>
+                    {navItems.map((item) => {
+                        const active = activeTab === item.key;
+                        return (
+                            <button
+                                key={item.key}
+                                type="button"
+                                onClick={() => {
+                                    setActiveTab(item.key);
+                                    setSidebarOpen(false);
+                                }}
+                                className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-semibold transition ${
+                                    active
+                                        ? 'bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 text-white shadow-xs'
+                                        : 'text-slate-700 hover:bg-indigo-50/70 hover:text-slate-950'
+                                }`}
+                            >
+                                <span className="flex items-center gap-2.5">
+                                    <svg
+                                        className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-indigo-500'}`}
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                    >
+                                        <path d={item.icon} />
+                                    </svg>
+                                    <span>{item.label}</span>
+                                </span>
+                                {typeof item.count === 'number' && (
+                                    <span
+                                        className={`rounded-md px-1.5 py-0.5 text-[11px] tabular-nums ${
+                                            active ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-600'
+                                        }`}
+                                    >
+                                        {item.count}
+                                    </span>
+                                )}
+                            </button>
+                        );
+                    })}
+                </nav>
+
+                <div className="space-y-3 border-t border-slate-200 p-4">
+                    <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                        <div className="flex items-center gap-2">
+                            <span
+                                className={`h-2 w-2 rounded-full ${
+                                    effectiveThinking
+                                        ? 'animate-ping bg-sky-500'
+                                        : livePolling
+                                          ? 'bg-emerald-500'
+                                          : 'bg-slate-400'
+                                }`}
+                            />
+                            <span className="text-[11px] font-semibold text-slate-700">
+                                {effectiveThinking ? 'AI Thinking...' : livePolling ? 'Realtime ON' : 'Paused'}
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setLivePolling((v) => !v)}
+                            className="text-[11px] font-bold text-slate-600 underline hover:text-slate-900"
+                        >
+                            {livePolling ? 'Pause' : 'Resume'}
+                        </button>
                     </div>
+
+                    <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-950"
+                    >
+                        Logout Console
+                    </button>
+                </div>
+            </aside>
+
+            <div className="flex min-w-0 flex-1 flex-col">
+                <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-6 py-3.5 backdrop-blur">
+                    <div className="flex items-center gap-3">
+                        <button
+                            type="button"
+                            onClick={() => setSidebarOpen(true)}
+                            className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 lg:hidden"
+                        >
+                            Menu
+                        </button>
+                        <div>
+                            <h1 className="text-base font-bold tracking-tight text-slate-900">
+                                {activeTitle}
+                            </h1>
+                            <p className="text-[11px] font-medium text-slate-500">
+                                Unified AI Router · Auto-Fallback · Realtime Telemetry
+                            </p>
+                        </div>
+                    </div>
+
                     <div className="flex flex-wrap items-center gap-4">
-                        <nav className="flex items-center gap-4 text-xs font-semibold text-slate-700">
+                        <nav className="hidden items-center gap-4 text-xs font-semibold text-slate-700 sm:flex">
                             <Link href="/" className="hover:text-slate-950">
                                 Home
                             </Link>
                             <Link href="/docs" className="hover:text-slate-950">
                                 Docs
                             </Link>
+                            <a
+                                href="https://amvsd.id"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="hover:text-slate-950"
+                            >
+                                amvsd.id
+                            </a>
                         </nav>
                         <code className="rounded-md border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800">
                             POST /api/v1/chat/completions
                         </code>
                     </div>
-                </div>
-            </header>
+                </header>
 
-            <main className="mx-auto max-w-6xl space-y-6 px-6 py-6">
-                {errorMsg && (
-                    <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
-                        {errorMsg}
-                    </div>
-                )}
-
-                {createdToken && (
-                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
-                            Gateway API Key Baru (simpan sekarang, tidak ditampilkan lagi)
-                        </p>
-                        <code className="mt-1 block break-all text-sm font-bold text-emerald-950">
-                            {createdToken}
-                        </code>
-                    </div>
-                )}
-
-                <section className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                    <StatCard label="Total Requests" value={stats.totalRequests.toLocaleString()} />
-                    <StatCard label="Total Tokens" value={stats.totalTokens.toLocaleString()} />
-                    <StatCard label="Cache Hits" value={stats.cacheHits.toLocaleString()} />
-                    <StatCard label="Active Providers" value={String(stats.activeProviders)} />
-                </section>
-
-                <div className="grid gap-6 lg:grid-cols-2">
-                    <section className="rounded-xl border border-slate-200 bg-white p-5">
-                        <h2 className="text-base font-bold text-slate-900">Upstream Providers</h2>
-                        <p className="mb-4 text-xs text-slate-600">
-                            Diurutkan berdasarkan prioritas terkecil untuk auto-fallback.
-                        </p>
-
-                        <div className="mb-5 space-y-2">
-                            {providers.length === 0 ? (
-                                <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-                                    Belum ada provider terdaftar.
-                                </p>
-                            ) : (
-                                providers.map((p) => (
-                                    <div
-                                        key={p.id}
-                                        className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5"
-                                    >
-                                        <div className="min-w-0 flex-1">
-                                            <div className="flex items-center gap-2">
-                                                <img
-                                                    src={`/images/providers/${p.slug}.svg`}
-                                                    alt=""
-                                                    onError={(e) => {
-                                                        e.currentTarget.style.display = 'none';
-                                                    }}
-                                                    className="h-4 w-4 shrink-0 object-contain"
-                                                />
-                                                <span className="truncate text-sm font-semibold text-slate-900">
-                                                    {p.name}
-                                                </span>
-                                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                                                    #{p.priority} · {p.slug}
-                                                </span>
-                                            </div>
-                                            <p className="truncate text-xs text-slate-600">
-                                                {p.default_model} · {p.base_url}
-                                            </p>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => toggleProvider(p)}
-                                                className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
-                                                    p.is_active
-                                                        ? 'bg-emerald-100 text-emerald-800'
-                                                        : 'bg-slate-100 text-slate-600'
-                                                }`}
-                                            >
-                                                {p.is_active ? 'Aktif' : 'Nonaktif'}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => deleteProvider(p.id)}
-                                                className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
-                                            >
-                                                Hapus
-                                            </button>
-                                        </div>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-
-                        <form onSubmit={handleAddProvider} className="grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-4">
-                            <input
-                                required
-                                placeholder="Nama (e.g. OpenAI)"
-                                value={providerName}
-                                onChange={(e) => setProviderName(e.target.value)}
-                                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
-                            />
-                            <input
-                                required
-                                placeholder="Slug (e.g. openai)"
-                                value={providerSlug}
-                                onChange={(e) => setProviderSlug(e.target.value)}
-                                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
-                            />
-                            <input
-                                required
-                                placeholder="Base URL"
-                                value={baseUrl}
-                                onChange={(e) => setBaseUrl(e.target.value)}
-                                className="col-span-2 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
-                            />
-                            <input
-                                required
-                                placeholder="Default Model"
-                                value={defaultModel}
-                                onChange={(e) => setDefaultModel(e.target.value)}
-                                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
-                            />
-                            <input
-                                type="number"
-                                min={1}
-                                placeholder="Priority"
-                                value={priority}
-                                onChange={(e) => setPriority(Number(e.target.value))}
-                                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
-                            />
-                            <input
-                                type="password"
-                                placeholder="Upstream API Key (opsional untuk Ollama)"
-                                value={apiKey}
-                                onChange={(e) => setApiKey(e.target.value)}
-                                className="col-span-2 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
-                            />
-                            <button
-                                type="submit"
-                                className="col-span-2 rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-                            >
-                                Tambah Provider
+                <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-6">
+                    {errorMsg && (
+                        <div className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800">
+                            <span>{errorMsg}</span>
+                            <button type="button" onClick={() => setErrorMsg(null)} className="underline">
+                                Tutup
                             </button>
-                        </form>
+                        </div>
+                    )}
+
+                    {successMsg && (
+                        <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+                            <span>{successMsg}</span>
+                            <button type="button" onClick={() => setSuccessMsg(null)} className="underline">
+                                Tutup
+                            </button>
+                        </div>
+                    )}
+
+                    {createdToken && (
+                        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+                                Gateway API Key Baru (simpan sekarang, tidak ditampilkan lagi)
+                            </p>
+                            <code className="mt-1 block break-all text-sm font-bold text-emerald-950">
+                                {createdToken}
+                            </code>
+                        </div>
+                    )}
+
+                    <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                        <StatCard label="Total Requests" value={liveStats.totalRequests.toLocaleString()} />
+                        <StatCard label="Total Tokens" value={liveStats.totalTokens.toLocaleString()} />
+                        <StatCard label="Cache Hits" value={liveStats.cacheHits.toLocaleString()} />
+                        <StatCard label="Active Providers" value={String(liveStats.activeProviders)} />
+                        <StatCard label="Active Plugins" value={String(liveStats.activePlugins)} />
+                        <StatCard label="Active Skills" value={String(liveStats.activeSkills)} />
                     </section>
 
-                    <section className="rounded-xl border border-slate-200 bg-white p-5">
-                        <h2 className="text-base font-bold text-slate-900">Gateway API Keys</h2>
-                        <p className="mb-4 text-xs text-slate-600">
-                            Token klien untuk mengakses endpoint AMVGateway dengan kuota harian.
-                        </p>
+                    {activeTab === 'overview' && (
+                        <div className="space-y-6">
+                            <section className="rounded-2xl border border-slate-200 bg-white p-5">
+                                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                                    <div>
+                                        <h2 className="text-base font-bold text-slate-900">
+                                            AI Connectivity & Routing Tree
+                                        </h2>
+                                        <p className="text-xs text-slate-600">
+                                            Visualisasi rantai koneksi 9router-style dari Client Keys melalui AMVGateway ke Upstream AI Providers.
+                                        </p>
+                                    </div>
+                                    {effectiveThinking ? (
+                                        <span className="inline-flex items-center gap-2 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-bold text-sky-800">
+                                            <span className="h-2 w-2 animate-ping rounded-full bg-sky-500" />
+                                            Thinking: {effectiveThinking.provider_slug} ({effectiveThinking.model})
+                                        </span>
+                                    ) : (
+                                        <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
+                                            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                                            Router Idle · Siap Menerima Request
+                                        </span>
+                                    )}
+                                </div>
 
-                        <div className="mb-5 space-y-2">
-                            {gatewayKeys.length === 0 ? (
-                                <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-                                    Belum ada Gateway API Key.
-                                </p>
-                            ) : (
-                                gatewayKeys.map((k) => (
-                                    <div
-                                        key={k.id}
-                                        className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5"
-                                    >
-                                        <div className="min-w-0 flex-1">
-                                            <div className="flex items-center gap-2">
-                                                <span className="truncate text-sm font-semibold text-slate-900">
-                                                    {k.name}
+                                <div className="grid items-center gap-6 rounded-xl border border-slate-200 bg-slate-950 p-6 text-slate-100 lg:grid-cols-11">
+                                    {/* Left Node: Client & Gateway Keys */}
+                                    <div className="lg:col-span-3">
+                                        <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-4">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                                                    Ingress Clients
                                                 </span>
-                                                <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
-                                                    {k.key_prefix}...
-                                                </code>
+                                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-slate-300">
+                                                    {gatewayKeys.length} Keys
+                                                </span>
                                             </div>
-                                            <p className="text-xs tabular-nums text-slate-600">
-                                                Kuota: {k.tokens_used_today.toLocaleString()} /{' '}
-                                                {k.daily_token_limit.toLocaleString()} token
+                                            <p className="mt-1.5 text-sm font-bold text-white">
+                                                Aplikasi & Agent
                                             </p>
+                                            <p className="mt-0.5 text-xs text-slate-400">
+                                                OpenAI SDK · cURL · Playground
+                                            </p>
+                                            <div className="mt-3 flex flex-wrap gap-1.5">
+                                                {gatewayKeys.slice(0, 3).map((k) => (
+                                                    <span
+                                                        key={k.id}
+                                                        className="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-200"
+                                                    >
+                                                        {k.name}
+                                                    </span>
+                                                ))}
+                                                {gatewayKeys.length === 0 && (
+                                                    <span className="text-[11px] text-slate-500">
+                                                        Belum ada key aktif
+                                                    </span>
+                                                )}
+                                            </div>
                                         </div>
+                                    </div>
+
+                                    {/* Connector 1 */}
+                                    <div className="hidden items-center justify-center lg:col-span-1 lg:flex">
+                                        <svg className="h-10 w-full" viewBox="0 0 80 40" fill="none">
+                                            <path
+                                                d="M0 20 H80"
+                                                stroke={effectiveThinking ? '#38bdf8' : '#334155'}
+                                                strokeWidth="2.5"
+                                                className={effectiveThinking ? 'amv-flow-active' : ''}
+                                            />
+                                        </svg>
+                                    </div>
+
+                                    {/* Center Hub: AMVGateway Core */}
+                                    <div className="lg:col-span-3">
+                                        <div
+                                            className={`relative rounded-2xl border p-4 transition ${
+                                                effectiveThinking
+                                                    ? 'border-sky-400 bg-slate-900 shadow-lg shadow-sky-500/20'
+                                                    : 'border-slate-700 bg-slate-900'
+                                            }`}
+                                        >
+                                            <div className="flex items-center gap-3">
+                                                <img
+                                                    src="/images/amv-logo.webp?v=4"
+                                                    alt="AMVGateway"
+                                                    className="h-11 w-11 rounded-full bg-white p-1 object-contain"
+                                                />
+                                                <div>
+                                                    <p className="text-sm font-bold text-white">AMVGateway Hub</p>
+                                                    <p className="text-[11px] text-sky-400">
+                                                        {effectiveThinking
+                                                            ? 'Sedang merutekan & berpikir...'
+                                                            : 'Auto-Fallback & Cache'}
+                                                    </p>
+                                                </div>
+                                            </div>
+
+                                            <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
+                                                <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1.5">
+                                                    <span className="text-slate-400">Plugins</span>
+                                                    <p className="font-bold tabular-nums text-white">
+                                                        {liveStats.activePlugins} Aktif
+                                                    </p>
+                                                </div>
+                                                <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1.5">
+                                                    <span className="text-slate-400">Skills</span>
+                                                    <p className="font-bold tabular-nums text-white">
+                                                        {liveStats.activeSkills} Aktif
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Connector 2 (Tree Branching) */}
+                                    <div className="hidden items-center justify-center lg:col-span-1 lg:flex">
+                                        <svg className="h-32 w-full" viewBox="0 0 80 120" fill="none">
+                                            <path
+                                                d="M0 60 C35 60, 40 20, 80 20"
+                                                stroke={effectiveThinking ? '#38bdf8' : '#334155'}
+                                                strokeWidth="2"
+                                                className={effectiveThinking ? 'amv-flow-active' : ''}
+                                            />
+                                            <path
+                                                d="M0 60 H80"
+                                                stroke={effectiveThinking ? '#38bdf8' : '#334155'}
+                                                strokeWidth="2"
+                                                className={effectiveThinking ? 'amv-flow-active' : ''}
+                                            />
+                                            <path
+                                                d="M0 60 C35 60, 40 100, 80 100"
+                                                stroke="#334155"
+                                                strokeWidth="2"
+                                                strokeDasharray="4 4"
+                                            />
+                                        </svg>
+                                    </div>
+
+                                    {/* Right Nodes: Upstream AI Providers Tree */}
+                                    <div className="space-y-2.5 lg:col-span-3">
+                                        {sortedProviders.length === 0 ? (
+                                            <div className="rounded-xl border border-dashed border-slate-700 p-4 text-center text-xs text-slate-400">
+                                                Belum ada AI Provider terhubung. Tambahkan di menu AI Providers.
+                                            </div>
+                                        ) : (
+                                            sortedProviders.map((p, idx) => {
+                                                const isThinking = effectiveThinking?.provider_slug === p.slug;
+                                                return (
+                                                    <div
+                                                        key={p.id}
+                                                        className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition ${
+                                                            isThinking
+                                                                ? 'border-sky-400 bg-sky-950/50 shadow-md shadow-sky-500/20'
+                                                                : p.is_active
+                                                                  ? 'border-slate-700 bg-slate-900/90'
+                                                                  : 'border-slate-800 bg-slate-900/40 opacity-55'
+                                                        }`}
+                                                    >
+                                                        <div className="flex min-w-0 items-center gap-2.5">
+                                                            <img
+                                                                src={`/images/providers/${p.slug}.svg`}
+                                                                alt=""
+                                                                onError={(e) => {
+                                                                    e.currentTarget.style.display = 'none';
+                                                                }}
+                                                                className="h-5 w-5 shrink-0 rounded bg-white/90 p-0.5 object-contain"
+                                                            />
+                                                            <div className="min-w-0">
+                                                                <div className="flex items-center gap-1.5">
+                                                                    <span className="truncate text-xs font-bold text-white">
+                                                                        {p.name}
+                                                                    </span>
+                                                                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                                                                        {idx === 0 ? 'Primary' : `Fallback #${p.priority}`}
+                                                                    </span>
+                                                                </div>
+                                                                <p className="truncate text-[11px] text-slate-400">
+                                                                    {isThinking ? effectiveThinking.model : p.default_model}
+                                                                </p>
+                                                            </div>
+                                                        </div>
+
+                                                        {isThinking ? (
+                                                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-sky-500/20 px-2 py-1 text-[10px] font-bold text-sky-300">
+                                                                <span className="h-1.5 w-1.5 animate-ping rounded-full bg-sky-400" />
+                                                                Thinking
+                                                            </span>
+                                                        ) : (
+                                                            <span
+                                                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                                                    p.is_active
+                                                                        ? 'bg-emerald-500/15 text-emerald-300'
+                                                                        : 'bg-slate-800 text-slate-400'
+                                                                }`}
+                                                            >
+                                                                {p.is_active ? 'Ready' : 'Off'}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })
+                                        )}
+                                    </div>
+                                </div>
+                            </section>
+
+                            <div className="grid gap-6 lg:grid-cols-5">
+                                <section className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-3">
+                                    <h2 className="text-base font-bold text-slate-900">Live API Playground</h2>
+                                    <p className="mb-4 text-xs text-slate-600">
+                                        Uji endpoint <code>/api/v1/chat/completions</code> dan lihat animasi AI Thinking secara langsung di pohon konektivitas di atas.
+                                    </p>
+
+                                    <form onSubmit={handlePlaygroundSubmit} className="space-y-3">
+                                        <div className="grid gap-2.5 sm:grid-cols-2">
+                                            <input
+                                                type="password"
+                                                placeholder="Gateway API Key (amv-...)"
+                                                value={pgKey}
+                                                onChange={(e) => setPgKey(e.target.value)}
+                                                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                            />
+                                            <input
+                                                placeholder="Model override (opsional)"
+                                                value={pgModel}
+                                                onChange={(e) => setPgModel(e.target.value)}
+                                                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                            />
+                                            <select
+                                                value={pgProvider}
+                                                onChange={(e) => setPgProvider(e.target.value)}
+                                                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                            >
+                                                <option value="">Provider: Auto-Fallback (Priority)</option>
+                                                {sortedProviders
+                                                    .filter((p) => p.is_active)
+                                                    .map((p) => (
+                                                        <option key={p.id} value={p.slug}>
+                                                            {p.name} ({p.slug})
+                                                        </option>
+                                                    ))}
+                                            </select>
+                                            <select
+                                                value={pgSkill}
+                                                onChange={(e) => setPgSkill(e.target.value)}
+                                                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                            >
+                                                <option value="">Skill: Tanpa Skill</option>
+                                                {skills
+                                                    .filter((s) => s.is_active)
+                                                    .map((s) => (
+                                                        <option key={s.id} value={s.slug}>
+                                                            {s.name} ({s.slug})
+                                                        </option>
+                                                    ))}
+                                            </select>
+                                        </div>
+                                        <textarea
+                                            required
+                                            rows={3}
+                                            value={pgPrompt}
+                                            onChange={(e) => setPgPrompt(e.target.value)}
+                                            placeholder="Tulis prompt untuk diuji..."
+                                            className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs"
+                                        />
+                                        <button
+                                            type="submit"
+                                            disabled={pgLoading}
+                                            className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                                        >
+                                            {pgLoading ? 'AI Sedang Berpikir...' : 'Kirim Request'}
+                                        </button>
+                                    </form>
+
+                                    {pgResult && (
+                                        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-950 p-3 text-slate-100">
+                                            <div className="mb-2 flex flex-wrap gap-3 text-[11px] font-semibold text-slate-300">
+                                                <span>HTTP {pgResult.status}</span>
+                                                <span>Provider: {pgResult.provider}</span>
+                                                <span>Cache: {pgResult.cache}</span>
+                                                <span>Latency: {pgResult.latencyMs} ms</span>
+                                            </div>
+                                            <pre className="max-h-64 overflow-auto text-xs leading-relaxed">
+                                                <code>{pgResult.body}</code>
+                                            </pre>
+                                        </div>
+                                    )}
+                                </section>
+
+                                <section className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-2">
+                                    <div className="mb-3 flex items-center justify-between">
+                                        <h2 className="text-base font-bold text-slate-900">Aktivitas Terbaru</h2>
                                         <button
                                             type="button"
-                                            onClick={() => deleteKey(k.id)}
-                                            className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                            onClick={() => setActiveTab('logs')}
+                                            className="text-xs font-semibold text-slate-700 underline"
                                         >
-                                            Cabut
+                                            Semua Log
                                         </button>
                                     </div>
-                                ))
-                            )}
+                                    <div className="space-y-2">
+                                        {liveLogs.length === 0 ? (
+                                            <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                                                Belum ada request tercatat.
+                                            </p>
+                                        ) : (
+                                            liveLogs.slice(0, 6).map((log) => (
+                                                <div
+                                                    key={log.id}
+                                                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                                                >
+                                                    <div className="min-w-0">
+                                                        <p className="truncate font-semibold text-slate-900">
+                                                            {log.provider_slug} · {log.model}
+                                                        </p>
+                                                        <p className="tabular-nums text-[11px] text-slate-600">
+                                                            {log.total_tokens.toLocaleString()} tok · {log.latency_ms} ms
+                                                        </p>
+                                                    </div>
+                                                    <span
+                                                        className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                                                            log.status_code >= 400
+                                                                ? 'bg-red-100 text-red-800'
+                                                                : 'bg-emerald-100 text-emerald-800'
+                                                        }`}
+                                                    >
+                                                        {log.status_code}
+                                                    </span>
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+                                </section>
+                            </div>
                         </div>
+                    )}
 
-                        <form onSubmit={handleCreateKey} className="grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-4">
-                            <input
-                                required
-                                placeholder="Nama Aplikasi (e.g. Mobile App)"
-                                value={keyName}
-                                onChange={(e) => setKeyName(e.target.value)}
-                                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
-                            />
-                            <input
-                                required
-                                type="number"
-                                min={100}
-                                placeholder="Limit Token/Hari"
-                                value={dailyLimit}
-                                onChange={(e) => setDailyLimit(Number(e.target.value))}
-                                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
-                            />
-                            <button
-                                type="submit"
-                                className="col-span-2 rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-                            >
-                                Buat Gateway Key
-                            </button>
-                        </form>
-                    </section>
-                </div>
+                    {activeTab === 'providers' && (
+                        <section className="rounded-xl border border-slate-200 bg-white p-5">
+                            <h2 className="text-base font-bold text-slate-900">Upstream Providers</h2>
+                            <p className="mb-4 text-xs text-slate-600">
+                                Diurutkan berdasarkan prioritas terkecil untuk auto-fallback. Klik preset untuk isi otomatis.
+                            </p>
 
-                <section className="rounded-xl border border-slate-200 bg-white p-5">
-                    <h2 className="mb-3 text-base font-bold text-slate-900">Recent Request Logs</h2>
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs">
-                            <thead>
-                                <tr className="border-b border-slate-200 text-slate-600">
-                                    <th className="py-2 pr-3 font-semibold">Provider</th>
-                                    <th className="py-2 pr-3 font-semibold">Model</th>
-                                    <th className="py-2 pr-3 font-semibold">Tokens</th>
-                                    <th className="py-2 pr-3 font-semibold">Latency</th>
-                                    <th className="py-2 pr-3 font-semibold">Cache</th>
-                                    <th className="py-2 font-semibold">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                                {recentLogs.length === 0 ? (
-                                    <tr>
-                                        <td colSpan={6} className="py-6 text-center text-slate-500">
-                                            Belum ada request tercatat.
-                                        </td>
-                                    </tr>
+                            <div className="mb-4 flex flex-wrap gap-2">
+                                {PROVIDER_PRESETS.map((preset) => (
+                                    <button
+                                        key={preset.slug}
+                                        type="button"
+                                        onClick={() => {
+                                            setProviderName(preset.name);
+                                            setProviderSlug(preset.slug);
+                                            setBaseUrl(preset.baseUrl);
+                                            setDefaultModel(preset.model);
+                                            if (preset.slug === 'ollama') setAuthType('none');
+                                            else if (preset.slug === 'claude') setAuthType('x_api_key');
+                                            else setAuthType('api_key');
+                                        }}
+                                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                                    >
+                                        <img
+                                            src={`/images/providers/${preset.slug}.svg`}
+                                            alt=""
+                                            className="h-3.5 w-3.5 object-contain"
+                                        />
+                                        {preset.name}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className="mb-5 space-y-2">
+                                {sortedProviders.length === 0 ? (
+                                    <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                                        Belum ada provider terdaftar.
+                                    </p>
                                 ) : (
-                                    recentLogs.map((log) => (
-                                        <tr key={log.id}>
-                                            <td className="py-2 pr-3 font-semibold text-slate-900">
-                                                {log.provider_slug}
-                                            </td>
-                                            <td className="py-2 pr-3 text-slate-700">{log.model}</td>
-                                            <td className="py-2 pr-3 tabular-nums text-slate-700">
-                                                {log.total_tokens.toLocaleString()}
-                                            </td>
-                                            <td className="py-2 pr-3 tabular-nums text-slate-700">
-                                                {log.latency_ms} ms
-                                            </td>
-                                            <td className="py-2 pr-3">
-                                                <span
-                                                    className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                                                        log.cached
-                                                            ? 'bg-sky-100 text-sky-800'
+                                    sortedProviders.map((p) => (
+                                        <div
+                                            key={p.id}
+                                            className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5"
+                                        >
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex items-center gap-2">
+                                                    <img
+                                                        src={`/images/providers/${p.slug}.svg`}
+                                                        alt=""
+                                                        onError={(e) => {
+                                                            e.currentTarget.style.display = 'none';
+                                                        }}
+                                                        className="h-4 w-4 shrink-0 object-contain"
+                                                    />
+                                                    <span className="truncate text-sm font-semibold text-slate-900">
+                                                        {p.name}
+                                                    </span>
+                                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                                                        #{p.priority} · {p.slug}
+                                                    </span>
+                                                    <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                                                        {p.auth_type === 'oauth'
+                                                            ? 'OAuth 2.0'
+                                                            : p.auth_type === 'x_api_key'
+                                                              ? 'x-api-key'
+                                                              : p.auth_type === 'none'
+                                                                ? 'No Auth'
+                                                                : 'API Key'}
+                                                    </span>
+                                                    {p.auth_status && (
+                                                        <span
+                                                            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                                                                p.auth_status === 'connected'
+                                                                    ? 'bg-emerald-50 text-emerald-700'
+                                                                    : p.auth_status === 'error'
+                                                                      ? 'bg-red-50 text-red-700'
+                                                                      : 'bg-slate-100 text-slate-600'
+                                                            }`}
+                                                        >
+                                                            {p.auth_status}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="truncate text-xs text-slate-600">
+                                                    {p.default_model} · {p.base_url}
+                                                </p>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <button
+                                                    type="button"
+                                                    disabled={testingProviderId === p.id}
+                                                    onClick={() => testProviderConnection(p)}
+                                                    className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                                                >
+                                                    {testingProviderId === p.id ? 'Testing...' : 'Test Koneksi'}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleProvider(p)}
+                                                    className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
+                                                        p.is_active
+                                                            ? 'bg-emerald-100 text-emerald-800'
                                                             : 'bg-slate-100 text-slate-600'
                                                     }`}
                                                 >
-                                                    {log.cached ? 'HIT' : 'MISS'}
-                                                </span>
-                                            </td>
-                                            <td className="py-2 font-semibold tabular-nums">
-                                                {log.status_code}
-                                            </td>
-                                        </tr>
+                                                    {p.is_active ? 'Aktif' : 'Nonaktif'}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => deleteProvider(p.id)}
+                                                    className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                                >
+                                                    Hapus
+                                                </button>
+                                            </div>
+                                        </div>
                                     ))
                                 )}
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
-            </main>
+                            </div>
+
+                            <form onSubmit={handleAddProvider} className="grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-4">
+                                <div className="col-span-2 flex flex-wrap items-center gap-2">
+                                    <span className="text-xs font-semibold text-slate-700">Metode Auth:</span>
+                                    {(
+                                        [
+                                            { id: 'api_key', label: 'API Key (Bearer)' },
+                                            { id: 'oauth', label: 'OAuth 2.0 (Google Gemini / Custom)' },
+                                            { id: 'x_api_key', label: 'x-api-key (Anthropic)' },
+                                            { id: 'none', label: 'Tanpa Auth (Ollama)' },
+                                        ] as const
+                                    ).map((m) => (
+                                        <button
+                                            key={m.id}
+                                            type="button"
+                                            onClick={() => setAuthType(m.id)}
+                                            className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
+                                                authType === m.id
+                                                    ? 'bg-indigo-600 text-white'
+                                                    : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                                            }`}
+                                        >
+                                            {m.label}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                <input
+                                    required
+                                    placeholder="Nama (e.g. Google Gemini)"
+                                    value={providerName}
+                                    onChange={(e) => setProviderName(e.target.value)}
+                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                />
+                                <input
+                                    required
+                                    placeholder="Slug (e.g. gemini)"
+                                    value={providerSlug}
+                                    onChange={(e) => setProviderSlug(e.target.value)}
+                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                />
+                                <input
+                                    required
+                                    placeholder="Base URL"
+                                    value={baseUrl}
+                                    onChange={(e) => setBaseUrl(e.target.value)}
+                                    className="col-span-2 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                />
+                                <input
+                                    required
+                                    placeholder="Default Model"
+                                    value={defaultModel}
+                                    onChange={(e) => setDefaultModel(e.target.value)}
+                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                />
+                                <input
+                                    type="number"
+                                    min={1}
+                                    placeholder="Priority"
+                                    value={priority}
+                                    onChange={(e) => setPriority(Number(e.target.value))}
+                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                />
+
+                                {authType === 'oauth' ? (
+                                    <div className="col-span-2 space-y-2.5 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
+                                        <p className="text-[11px] font-semibold text-indigo-900">
+                                            OAuth 2.0 Redirect URI: <code>https://ai.amvsd.id/console/oauth/callback</code>
+                                        </p>
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <input
+                                                placeholder="OAuth Client ID (untuk 1-klik Google OAuth)"
+                                                value={oauthClientId}
+                                                onChange={(e) => setOauthClientId(e.target.value)}
+                                                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                            />
+                                            <input
+                                                type="password"
+                                                placeholder="OAuth Client Secret"
+                                                value={oauthClientSecret}
+                                                onChange={(e) => setOauthClientSecret(e.target.value)}
+                                                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                            />
+                                        </div>
+                                        <button
+                                            type="button"
+                                            disabled={oauthLoading}
+                                            onClick={handleStartOAuth}
+                                            className="w-full cursor-pointer rounded-md bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 px-3 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50"
+                                        >
+                                            {oauthLoading ? 'Mengarahkan ke OAuth...' : 'Hubungkan via Google / OAuth 2.0'}
+                                        </button>
+                                        {oauthError && (
+                                            <p className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-700">
+                                                {oauthError}
+                                            </p>
+                                        )}
+                                        <p className="text-center text-[11px] text-slate-500">
+                                            — atau tempel OAuth Access Token &amp; Refresh Token secara manual di bawah —
+                                        </p>
+                                        <input
+                                            type="password"
+                                            placeholder="OAuth Access Token (opsional jika pakai flow OAuth di atas)"
+                                            value={apiKey}
+                                            onChange={(e) => setApiKey(e.target.value)}
+                                            className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                        />
+                                        <input
+                                            type="password"
+                                            placeholder="OAuth Refresh Token (opsional)"
+                                            value={refreshToken}
+                                            onChange={(e) => setRefreshToken(e.target.value)}
+                                            className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                        />
+                                    </div>
+                                ) : authType !== 'none' ? (
+                                    <input
+                                        type="password"
+                                        placeholder={
+                                            authType === 'x_api_key'
+                                                ? 'Anthropic x-api-key (sk-ant-...)'
+                                                : 'Upstream API Key / Bearer Token'
+                                        }
+                                        value={apiKey}
+                                        onChange={(e) => setApiKey(e.target.value)}
+                                        className="col-span-2 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                    />
+                                ) : null}
+
+                                <button
+                                    type="submit"
+                                    className="col-span-2 rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                                >
+                                    Simpan Provider
+                                </button>
+                            </form>
+                        </section>
+                    )}
+
+                    {activeTab === 'keys' && (
+                        <section className="rounded-xl border border-slate-200 bg-white p-5">
+                            <h2 className="text-base font-bold text-slate-900">Gateway API Keys</h2>
+                            <p className="mb-4 text-xs text-slate-600">
+                                Token klien untuk mengakses endpoint AMVGateway dengan kuota harian.
+                            </p>
+
+                            <div className="mb-5 space-y-2.5">
+                                {gatewayKeys.length === 0 ? (
+                                    <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                                        Belum ada Gateway API Key.
+                                    </p>
+                                ) : (
+                                    gatewayKeys.map((k) => {
+                                        const pct = Math.min(
+                                            100,
+                                            k.daily_token_limit > 0
+                                                ? Math.round((k.tokens_used_today / k.daily_token_limit) * 100)
+                                                : 0,
+                                        );
+                                        return (
+                                            <div key={k.id} className="rounded-lg border border-slate-200 px-3 py-2.5">
+                                                <div className="flex items-center justify-between gap-3">
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="truncate text-sm font-semibold text-slate-900">
+                                                                {k.name}
+                                                            </span>
+                                                            <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
+                                                                {k.key_prefix}...
+                                                            </code>
+                                                        </div>
+                                                        <p className="text-xs tabular-nums text-slate-600">
+                                                            Kuota: {k.tokens_used_today.toLocaleString()} /{' '}
+                                                            {k.daily_token_limit.toLocaleString()} token ({pct}%)
+                                                        </p>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => deleteKey(k.id)}
+                                                        className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                                    >
+                                                        Cabut
+                                                    </button>
+                                                </div>
+                                                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                                                    <div className="h-full bg-slate-900" style={{ width: `${pct}%` }} />
+                                                </div>
+                                            </div>
+                                        );
+                                    })
+                                )}
+                            </div>
+
+                            <form onSubmit={handleCreateKey} className="grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-4">
+                                <input
+                                    required
+                                    placeholder="Nama Aplikasi (e.g. Mobile App)"
+                                    value={keyName}
+                                    onChange={(e) => setKeyName(e.target.value)}
+                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                />
+                                <input
+                                    required
+                                    type="number"
+                                    min={100}
+                                    placeholder="Limit Token/Hari"
+                                    value={dailyLimit}
+                                    onChange={(e) => setDailyLimit(Number(e.target.value))}
+                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                />
+                                <button
+                                    type="submit"
+                                    className="col-span-2 rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                                >
+                                    Buat Gateway Key
+                                </button>
+                            </form>
+                        </section>
+                    )}
+
+                    {activeTab === 'plugins' && (
+                        <div className="space-y-6">
+                            <section className="rounded-xl border border-slate-200 bg-white p-5">
+                                <h2 className="text-base font-bold text-slate-900">Katalog Plugin Gateway</h2>
+                                <p className="mb-4 text-xs text-slate-600">
+                                    Install plugin siap pakai dalam satu klik untuk guardrail, redaksi PII, cache, atau webhook.
+                                </p>
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                    {PLUGIN_CATALOG.map((item) => {
+                                        const installed = installedPluginSlugs.has(item.slug);
+                                        return (
+                                            <div
+                                                key={item.slug}
+                                                className="flex flex-col justify-between rounded-lg border border-slate-200 p-4"
+                                            >
+                                                <div>
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <h3 className="text-sm font-bold text-slate-900">{item.name}</h3>
+                                                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                                                            {item.hook}
+                                                        </span>
+                                                    </div>
+                                                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                                                        {item.description}
+                                                    </p>
+                                                </div>
+                                                <div className="mt-3">
+                                                    <button
+                                                        type="button"
+                                                        disabled={installed}
+                                                        onClick={() => installCatalogPlugin(item)}
+                                                        className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-600"
+                                                    >
+                                                        {installed ? 'Sudah Terinstall' : 'Install Plugin'}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </section>
+
+                            <div className="grid gap-6 lg:grid-cols-2">
+                                <section className="rounded-xl border border-slate-200 bg-white p-5">
+                                    <h2 className="mb-3 text-base font-bold text-slate-900">Plugin Terinstall</h2>
+                                    <div className="space-y-2.5">
+                                        {plugins.length === 0 ? (
+                                            <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                                                Belum ada plugin terinstall.
+                                            </p>
+                                        ) : (
+                                            plugins.map((pl) => (
+                                                <div key={pl.id} className="rounded-lg border border-slate-200 p-3">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="min-w-0">
+                                                            <div className="flex items-center gap-2">
+                                                                <span className="truncate text-sm font-semibold text-slate-900">
+                                                                    {pl.name}
+                                                                </span>
+                                                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                                                                    v{pl.version} · {pl.hook}
+                                                                </span>
+                                                            </div>
+                                                            <p className="text-xs text-slate-600">{pl.description}</p>
+                                                        </div>
+                                                        <div className="flex shrink-0 items-center gap-1.5">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => togglePlugin(pl)}
+                                                                className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
+                                                                    pl.is_active
+                                                                        ? 'bg-emerald-100 text-emerald-800'
+                                                                        : 'bg-slate-100 text-slate-600'
+                                                                }`}
+                                                            >
+                                                                {pl.is_active ? 'Aktif' : 'Nonaktif'}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setEditingPluginId(
+                                                                        editingPluginId === pl.id ? null : pl.id,
+                                                                    );
+                                                                    setEditingPluginConfig(pl.config_json);
+                                                                }}
+                                                                className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                                            >
+                                                                Config
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => uninstallPlugin(pl.id)}
+                                                                className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                                            >
+                                                                Uninstall
+                                                            </button>
+                                                        </div>
+                                                    </div>
+
+                                                    {editingPluginId === pl.id && (
+                                                        <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
+                                                            <textarea
+                                                                rows={4}
+                                                                value={editingPluginConfig}
+                                                                onChange={(e) => setEditingPluginConfig(e.target.value)}
+                                                                className="w-full rounded-md border border-slate-300 p-2 font-mono text-xs"
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => savePluginConfig(pl.id)}
+                                                                className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                                                            >
+                                                                Simpan Config
+                                                            </button>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+                                </section>
+
+                                <section className="rounded-xl border border-slate-200 bg-white p-5">
+                                    <h2 className="mb-3 text-base font-bold text-slate-900">Install Custom Plugin</h2>
+                                    <form onSubmit={handleInstallCustomPlugin} className="grid grid-cols-2 gap-2.5">
+                                        <input
+                                            required
+                                            placeholder="Nama Plugin"
+                                            value={pluginName}
+                                            onChange={(e) => setPluginName(e.target.value)}
+                                            className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                        />
+                                        <input
+                                            required
+                                            placeholder="Slug (e.g. token-audit)"
+                                            value={pluginSlug}
+                                            onChange={(e) => setPluginSlug(e.target.value)}
+                                            className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                        />
+                                        <input
+                                            placeholder="Versi (e.g. 1.0.0)"
+                                            value={pluginVersion}
+                                            onChange={(e) => setPluginVersion(e.target.value)}
+                                            className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                        />
+                                        <select
+                                            value={pluginHook}
+                                            onChange={(e) => setPluginHook(e.target.value)}
+                                            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                        >
+                                            <option value="pre_request">Hook: pre_request</option>
+                                            <option value="post_response">Hook: post_response</option>
+                                            <option value="cache">Hook: cache</option>
+                                            <option value="webhook">Hook: webhook</option>
+                                        </select>
+                                        <input
+                                            placeholder="Source (e.g. github:user/repo)"
+                                            value={pluginSource}
+                                            onChange={(e) => setPluginSource(e.target.value)}
+                                            className="col-span-2 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                        />
+                                        <input
+                                            required
+                                            placeholder="Deskripsi singkat"
+                                            value={pluginDesc}
+                                            onChange={(e) => setPluginDesc(e.target.value)}
+                                            className="col-span-2 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                        />
+                                        <textarea
+                                            rows={3}
+                                            placeholder='Config JSON (e.g. {"enabled": true})'
+                                            value={pluginConfig}
+                                            onChange={(e) => setPluginConfig(e.target.value)}
+                                            className="col-span-2 rounded-md border border-slate-300 p-2 font-mono text-xs"
+                                        />
+                                        <button
+                                            type="submit"
+                                            className="col-span-2 rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                                        >
+                                            Install Custom Plugin
+                                        </button>
+                                    </form>
+                                </section>
+                            </div>
+                        </div>
+                    )}
+
+                    {activeTab === 'skills' && (
+                        <div className="grid gap-6 lg:grid-cols-2">
+                            <section className="rounded-xl border border-slate-200 bg-white p-5">
+                                <h2 className="text-base font-bold text-slate-900">Installed Skills</h2>
+                                <p className="mb-4 text-xs text-slate-600">
+                                    Gunakan skill di API dengan parameter <code>{'"skill": "<slug>"'}</code> pada <code>/api/v1/chat/completions</code>.
+                                </p>
+
+                                <div className="space-y-2.5">
+                                    {skills.length === 0 ? (
+                                        <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                                            Belum ada skill terinstall.
+                                        </p>
+                                    ) : (
+                                        skills.map((s) => (
+                                            <div key={s.id} className="rounded-lg border border-slate-200 p-3">
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="flex flex-wrap items-center gap-2">
+                                                            <span className="text-sm font-semibold text-slate-900">
+                                                                {s.name}
+                                                            </span>
+                                                            <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
+                                                                {s.slug}
+                                                            </code>
+                                                            {s.default_model && (
+                                                                <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-800">
+                                                                    {s.default_model}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <p className="mt-1 text-xs text-slate-600">{s.description}</p>
+                                                        <p className="mt-1.5 line-clamp-2 rounded bg-slate-50 p-2 font-mono text-[11px] text-slate-700">
+                                                            {s.instructions}
+                                                        </p>
+                                                    </div>
+                                                    <div className="flex shrink-0 items-center gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => toggleSkill(s)}
+                                                            className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
+                                                                s.is_active
+                                                                    ? 'bg-emerald-100 text-emerald-800'
+                                                                    : 'bg-slate-100 text-slate-600'
+                                                            }`}
+                                                        >
+                                                            {s.is_active ? 'Aktif' : 'Nonaktif'}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => deleteSkill(s.id)}
+                                                            className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                                        >
+                                                            Hapus
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            </section>
+
+                            <section className="rounded-xl border border-slate-200 bg-white p-5">
+                                <div className="mb-4 flex items-center justify-between">
+                                    <h2 className="text-base font-bold text-slate-900">Install Skill Baru</h2>
+                                    <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
+                                        <button
+                                            type="button"
+                                            onClick={() => setSkillMode('url')}
+                                            className={`rounded px-2.5 py-1 ${
+                                                skillMode === 'url' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                                            }`}
+                                        >
+                                            Dari URL SKILL.md
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setSkillMode('manual')}
+                                            className={`rounded px-2.5 py-1 ${
+                                                skillMode === 'manual' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                                            }`}
+                                        >
+                                            Buat Manual
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <form onSubmit={handleInstallSkill} className="space-y-2.5">
+                                    {skillMode === 'url' ? (
+                                        <>
+                                            <input
+                                                required
+                                                type="url"
+                                                placeholder="Raw URL SKILL.md (e.g. https://raw.githubusercontent.com/.../SKILL.md)"
+                                                value={skillSourceUrl}
+                                                onChange={(e) => setSkillSourceUrl(e.target.value)}
+                                                className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                            />
+                                            <div className="grid grid-cols-2 gap-2.5">
+                                                <input
+                                                    placeholder="Override Nama (opsional)"
+                                                    value={skillName}
+                                                    onChange={(e) => setSkillName(e.target.value)}
+                                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                                />
+                                                <input
+                                                    placeholder="Override Slug (opsional)"
+                                                    value={skillSlug}
+                                                    onChange={(e) => setSkillSlug(e.target.value)}
+                                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                                />
+                                            </div>
+                                            <input
+                                                placeholder="Default Model (opsional)"
+                                                value={skillModel}
+                                                onChange={(e) => setSkillModel(e.target.value)}
+                                                className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                            />
+                                        </>
+                                    ) : (
+                                        <>
+                                            <div className="grid grid-cols-2 gap-2.5">
+                                                <input
+                                                    required
+                                                    placeholder="Nama Skill (e.g. Rust Reviewer)"
+                                                    value={skillName}
+                                                    onChange={(e) => setSkillName(e.target.value)}
+                                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                                />
+                                                <input
+                                                    placeholder="Slug (e.g. rust-reviewer)"
+                                                    value={skillSlug}
+                                                    onChange={(e) => setSkillSlug(e.target.value)}
+                                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                                />
+                                            </div>
+                                            <input
+                                                placeholder="Deskripsi singkat"
+                                                value={skillDesc}
+                                                onChange={(e) => setSkillDesc(e.target.value)}
+                                                className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                            />
+                                            <input
+                                                placeholder="Default Model (opsional)"
+                                                value={skillModel}
+                                                onChange={(e) => setSkillModel(e.target.value)}
+                                                className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                            />
+                                            <textarea
+                                                required
+                                                rows={5}
+                                                placeholder="Instruksi / System Prompt Skill..."
+                                                value={skillInstructions}
+                                                onChange={(e) => setSkillInstructions(e.target.value)}
+                                                className="w-full rounded-md border border-slate-300 p-2 font-mono text-xs"
+                                            />
+                                        </>
+                                    )}
+
+                                    <button
+                                        type="submit"
+                                        className="w-full rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                                    >
+                                        {skillMode === 'url' ? 'Fetch & Install Skill' : 'Simpan Skill'}
+                                    </button>
+                                </form>
+                            </section>
+                        </div>
+                    )}
+
+                    {activeTab === 'logs' && (
+                        <section className="rounded-xl border border-slate-200 bg-white p-5">
+                            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                                <h2 className="text-base font-bold text-slate-900">Request Logs</h2>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <input
+                                        placeholder="Cari provider, model, status..."
+                                        value={logQuery}
+                                        onChange={(e) => setLogQuery(e.target.value)}
+                                        className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                    />
+                                    <select
+                                        value={logCacheFilter}
+                                        onChange={(e) => setLogCacheFilter(e.target.value as 'all' | 'hit' | 'miss')}
+                                        className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                                    >
+                                        <option value="all">Cache: Semua</option>
+                                        <option value="hit">Cache: HIT</option>
+                                        <option value="miss">Cache: MISS</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs">
+                                    <thead>
+                                        <tr className="border-b border-slate-200 text-slate-600">
+                                            <th className="py-2 pr-3 font-semibold">Provider</th>
+                                            <th className="py-2 pr-3 font-semibold">Model</th>
+                                            <th className="py-2 pr-3 font-semibold">Tokens</th>
+                                            <th className="py-2 pr-3 font-semibold">Latency</th>
+                                            <th className="py-2 pr-3 font-semibold">Cache</th>
+                                            <th className="py-2 pr-3 font-semibold">Status</th>
+                                            <th className="py-2 font-semibold">Error</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {filteredLogs.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={7} className="py-6 text-center text-slate-500">
+                                                    Tidak ada log yang cocok.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            filteredLogs.map((log) => (
+                                                <tr key={log.id}>
+                                                    <td className="py-2 pr-3 font-semibold text-slate-900">
+                                                        {log.provider_slug}
+                                                    </td>
+                                                    <td className="py-2 pr-3 text-slate-700">{log.model}</td>
+                                                    <td className="py-2 pr-3 tabular-nums text-slate-700">
+                                                        {log.total_tokens.toLocaleString()}
+                                                    </td>
+                                                    <td className="py-2 pr-3 tabular-nums text-slate-700">
+                                                        {log.latency_ms} ms
+                                                    </td>
+                                                    <td className="py-2 pr-3">
+                                                        <span
+                                                            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                                                                log.cached
+                                                                    ? 'bg-sky-100 text-sky-800'
+                                                                    : 'bg-slate-100 text-slate-600'
+                                                            }`}
+                                                        >
+                                                            {log.cached ? 'HIT' : 'MISS'}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-2 pr-3 font-semibold tabular-nums">
+                                                        {log.status_code}
+                                                    </td>
+                                                    <td className="max-w-xs truncate py-2 text-red-700">
+                                                        {log.error_message || '-'}
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </section>
+                    )}
+                </main>
+            </div>
         </div>
     );
 }

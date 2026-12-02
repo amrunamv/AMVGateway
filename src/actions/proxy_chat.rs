@@ -1,3 +1,4 @@
+use std::sync::{OnceLock, RwLock};
 use std::time::Instant;
 
 use laravel::cache;
@@ -10,8 +11,54 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::jobs::LogGatewayRequest;
-use crate::models::{GatewayKey, Provider};
+use crate::models::{GatewayKey, Plugin, Provider, Skill};
 use crate::support::sha256_hex;
+
+#[derive(Clone)]
+struct ActiveThinkingState {
+    provider_slug: String,
+    model: String,
+    started: Instant,
+}
+
+static ACTIVE_THINKING: OnceLock<RwLock<Option<ActiveThinkingState>>> = OnceLock::new();
+
+struct ThinkingGuard;
+
+impl ThinkingGuard {
+    fn start(provider_slug: &str, model: &str) -> Self {
+        let lock = ACTIVE_THINKING.get_or_init(|| RwLock::new(None));
+        if let Ok(mut guard) = lock.write() {
+            *guard = Some(ActiveThinkingState {
+                provider_slug: provider_slug.to_string(),
+                model: model.to_string(),
+                started: Instant::now(),
+            });
+        }
+        Self
+    }
+}
+
+impl Drop for ThinkingGuard {
+    fn drop(&mut self) {
+        if let Some(lock) = ACTIVE_THINKING.get() {
+            if let Ok(mut guard) = lock.write() {
+                *guard = None;
+            }
+        }
+    }
+}
+
+pub fn current_thinking() -> Option<Value> {
+    let lock = ACTIVE_THINKING.get()?;
+    let guard = lock.read().ok()?;
+    let state = guard.as_ref()?;
+    Some(json!({
+        "provider_slug": state.provider_slug,
+        "model": state.model,
+        "elapsed_ms": state.started.elapsed().as_millis() as u64,
+    }))
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[laravel::input]
@@ -27,6 +74,7 @@ pub struct ChatMessage {
 pub struct ChatCompletionInput {
     pub model: Option<String>,
     pub provider: Option<String>,
+    pub skill: Option<String>,
     #[validate(required)]
     pub messages: Vec<ChatMessage>,
     pub temperature: Option<f64>,
@@ -83,12 +131,52 @@ pub async fn authenticate_key(bearer: Option<&str>) -> laravel::Result<Option<Ga
         .await
 }
 
-pub async fn proxy_chat(key: GatewayKey, input: ChatCompletionInput) -> laravel::Result<ProxyOutcome> {
+pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> laravel::Result<ProxyOutcome> {
     if !key.has_quota_remaining() {
         return Ok(ProxyOutcome::Error {
             status: StatusCode::TOO_MANY_REQUESTS,
             message: "Daily token quota exceeded for this gateway key.".to_string(),
         });
+    }
+
+    if let Some(ref skill_slug) = input.skill.clone().filter(|s| !s.trim().is_empty()) {
+        if let Some(skill) = Skill::query()
+            .filter(Skill::slug.eq(skill_slug.as_str()) & Skill::is_active.eq(true))
+            .first()
+            .await?
+        {
+            input.messages.insert(
+                0,
+                ChatMessage {
+                    role: "system".to_string(),
+                    content: skill.instructions,
+                },
+            );
+            if input.model.is_none() {
+                input.model = skill.default_model;
+            }
+        }
+    }
+
+    let active_plugins = Plugin::query()
+        .filter(Plugin::is_active.eq(true))
+        .get()
+        .await?;
+
+    for plugin in active_plugins {
+        if plugin.slug == "system-guard" {
+            if let Ok(cfg) = serde_json::from_str::<Value>(&plugin.config_json) {
+                if let Some(prompt) = cfg.get("system_prompt").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    input.messages.insert(
+                        0,
+                        ChatMessage {
+                            role: "system".to_string(),
+                            content: prompt.to_string(),
+                        },
+                    );
+                }
+            }
+        }
     }
 
     let providers = resolve_providers(input.provider.as_deref()).await?;
@@ -141,6 +229,7 @@ pub async fn proxy_chat(key: GatewayKey, input: ChatCompletionInput) -> laravel:
         let model = requested_model
             .clone()
             .unwrap_or_else(|| provider.default_model.clone());
+        let _thinking = ThinkingGuard::start(&provider.slug, &model);
         let endpoint = format!(
             "{}/chat/completions",
             provider.base_url.trim_end_matches('/')
@@ -161,8 +250,14 @@ pub async fn proxy_chat(key: GatewayKey, input: ChatCompletionInput) -> laravel:
 
         if is_stream {
             let mut req = client::post(&endpoint).json(payload);
-            if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
-                req = req.token(api_key);
+            if provider.auth_type == "x_api_key" {
+                if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
+                    req = req.header("x-api-key", api_key).header("anthropic-version", "2023-06-01");
+                }
+            } else if provider.auth_type != "none" {
+                if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
+                    req = req.token(api_key);
+                }
             }
 
             match req.ensure_successful().stream().await {
@@ -207,8 +302,14 @@ pub async fn proxy_chat(key: GatewayKey, input: ChatCompletionInput) -> laravel:
             }
         } else {
             let mut req = client::post(&endpoint).json(payload);
-            if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
-                req = req.token(api_key);
+            if provider.auth_type == "x_api_key" {
+                if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
+                    req = req.header("x-api-key", api_key).header("anthropic-version", "2023-06-01");
+                }
+            } else if provider.auth_type != "none" {
+                if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
+                    req = req.token(api_key);
+                }
             }
 
             match req.await {
