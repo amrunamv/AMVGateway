@@ -3670,9 +3670,15 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
             lines.append("")
         if not lines:
             lines.extend([
-                f"{INDIGO}{BOLD}◆ AMVGateway TUI v{CLI_VERSION}{RESET}",
-                f"{DIM}Workspace: {ACTIVE_DIR}{RESET}",
-                f"{DIM}Tips: gunakan @file, @image.png, !shell, /mode, /jobs, /lsp, /checkpoint{RESET}",
+                "",
+                f"  {INDIGO}{BOLD}    ▄▄▄       ███▄ ▄███▓ ██▒   █▓{RESET}   {BOLD}AMV{PINK}Gateway{RESET} {DIM}TUI v{CLI_VERSION}{RESET}",
+                f"  {INDIGO}{BOLD}   ▒████▄    ▓██▒▀█▀ ██▒▓██░   █▒{RESET}   {CYAN}One AI Gateway for Every Model{RESET}",
+                f"  {VIOLET}{BOLD}   ▒██  ▀█▄  ▓██    ▓██░ ▓██  █▒░{RESET}   {DIM}Endpoint: {BASE_URL}{RESET}",
+                f"  {VIOLET}{BOLD}   ░██▄▄▄▄██ ▒██    ▒██   ▒██ █░░{RESET}   {DIM}Workspace: {ACTIVE_DIR}{RESET}",
+                f"  {PINK}{BOLD}    ▓█   ▓██▒▒██▒   ░██▒   ▒▀█░  {RESET}",
+                f"  {PINK}{BOLD}    ▒▒   ▓▒█░░ ▒░   ░  ░   ░ ▐░  {RESET}",
+                "",
+                f"  {DIM}Tips: @file · @image.png · !shell · /swarm · /cost · /lsp · /checkpoint{RESET}",
                 "",
             ])
         return lines
