@@ -125,6 +125,7 @@ READ_FILES_CACHE: set[str] = set()
 SERVER_MODELS = []
 BACKGROUND_JOBS: dict[str, dict] = {}
 NEXT_JOB_NUM = 1
+_SUBAGENT_DEPTH = 0
 
 
 def push_undo_snapshot(entry: dict) -> None:
@@ -319,6 +320,75 @@ def kill_background_job(job_id: str) -> str:
         except Exception:
             pass
     return f"Job {job_id} (pid={entry['pid']}) dihentikan (exit={proc.poll()})."
+
+
+def expand_at_mentions(text: str, root: str) -> str:
+    tokens = re.findall(r"(?<!\S)@([A-Za-z0-9_.\-/]+)", text)
+    if not tokens:
+        return text
+    attachments = []
+    seen = set()
+    for rel in tokens:
+        rel_clean = rel.rstrip(".,;:!?)")
+        if not rel_clean or rel_clean in seen:
+            continue
+        seen.add(rel_clean)
+        try:
+            fp = safe_workspace_path(rel_clean)
+        except ValueError:
+            continue
+        if os.path.isfile(fp):
+            try:
+                with open(fp, "r", encoding="utf-8", errors="replace") as fh:
+                    data = fh.read(12000)
+                READ_FILES_CACHE.add(fp)
+                attachments.append(f'<attached_file path="{rel_clean}">\n{data}\n</attached_file>')
+            except Exception:
+                pass
+        elif os.path.isdir(fp):
+            try:
+                entries = sorted(os.listdir(fp))[:80]
+                attachments.append(f'<attached_dir path="{rel_clean}">\n' + "\n".join(entries) + "\n</attached_dir>")
+            except Exception:
+                pass
+    if not attachments:
+        return text
+    return text + "\n\n" + "\n\n".join(attachments)
+
+
+def generate_amv_md(root: str) -> str:
+    ctx = detect_workspace_context(root)
+    stacks = ", ".join(ctx["stacks"])
+    entries = []
+    try:
+        for name in sorted(os.listdir(root))[:30]:
+            if name.startswith(".") and name not in (".env.example", ".amv"):
+                continue
+            kind = "dir" if os.path.isdir(os.path.join(root, name)) else "file"
+            entries.append(f"- `{name}` ({kind})")
+    except Exception:
+        pass
+    cmds = []
+    if os.path.isfile(os.path.join(root, "Cargo.toml")):
+        cmds.append("- Rust: `cargo test`, `cargo build --release`")
+    if os.path.isfile(os.path.join(root, "package.json")):
+        cmds.append("- Node/Frontend: `npm run build`, `npm test`")
+    if os.path.isfile(os.path.join(root, "pyproject.toml")) or os.path.isfile(os.path.join(root, "requirements.txt")):
+        cmds.append("- Python: `python3 -m unittest` / `pytest`")
+    if os.path.isfile(os.path.join(root, "composer.json")):
+        cmds.append("- PHP/Laravel: `php artisan test`")
+    if os.path.isfile(os.path.join(root, "pubspec.yaml")):
+        cmds.append("- Flutter: `flutter analyze`, `flutter test`")
+
+    return (
+        f"# {os.path.basename(root)} — AMV Project Guide\n\n"
+        f"## Tech Stack\n- {stacks}\n\n"
+        f"## Build & Test Commands\n" + ("\n".join(cmds) if cmds else "- (tambahkan perintah build/test proyek di sini)") + "\n\n"
+        f"## Top-Level Structure\n" + ("\n".join(entries) if entries else "- (kosong)") + "\n\n"
+        "## Agent Guidelines\n"
+        "- Selalu baca file terkait sebelum mengedit.\n"
+        "- Jalankan test/linter yang relevan setelah melakukan perubahan.\n"
+    )
 
 
 def sessions_dir_for(root: str) -> str:
@@ -860,6 +930,21 @@ READ_TOOLS = [
                     "job_id": {"type": "string", "description": "Target job ID (required for status/logs/kill)"},
                 },
                 "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delegate_task",
+            "description": "Delegate an isolated sub-task or research query to a sub-agent with a clean context.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "prompt": {"type": "string", "description": "Clear task description for the sub-agent"},
+                    "mode": {"type": "string", "enum": ["plan", "agent"], "description": "Sub-agent mode (default 'plan')"},
+                },
+                "required": ["prompt"],
             },
         },
     },
@@ -1650,6 +1735,31 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 print(f"  {DIM}{msg_post}{RESET}")
             return f"Berhasil menghapus {args['path']}.", auto_approve
 
+        if name == "delegate_task":
+            global _SUBAGENT_DEPTH
+            if _SUBAGENT_DEPTH >= 2:
+                return "Ditolak: batas kedalaman sub-agent (maksimal 2) tercapai.", auto_approve
+            sub_prompt = str(args.get("prompt") or "").strip()
+            if not sub_prompt:
+                return "Error: prompt sub-agent kosong.", auto_approve
+            sub_mode = str(args.get("mode") or "plan").lower()
+            if mode == "plan" or sub_mode not in ("plan", "agent"):
+                sub_mode = "plan"
+            print(f"  {INDIGO}🤖 delegate_task ({sub_mode}): {sub_prompt[:70]}{RESET}")
+            _SUBAGENT_DEPTH += 1
+            try:
+                sub_content, *_ = run_agent_turn(
+                    [{"role": "user", "content": sub_prompt}],
+                    _cfg.get("model") or "auto",
+                    _cfg.get("provider") or "",
+                    "",
+                    sub_mode,
+                    auto_approve,
+                )
+                return sub_content[:6000], auto_approve
+            finally:
+                _SUBAGENT_DEPTH -= 1
+
         if name == "manage_jobs":
             act = str(args.get("action") or "list").lower()
             jid = str(args.get("job_id") or "").strip()
@@ -1712,6 +1822,7 @@ SLASH_COMMANDS = [
     "/tree",
     "/pwd",
     "/index",
+    "/init",
     "/memory",
     "/artifacts",
     "/web",
@@ -2514,6 +2625,11 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("-C", "--dir", dest="target_dir", default=None)
+    parser.add_argument("-m", "--model", dest="cli_model", default=None)
+    parser.add_argument("-p", "--provider", dest="cli_provider", default=None)
+    parser.add_argument("--mode", dest="cli_mode", choices=["agent", "plan", "chat"], default=None)
+    parser.add_argument("--skill", dest="cli_skill", default=None)
+    parser.add_argument("--auto", dest="cli_auto", action="store_true")
     parser.add_argument("--json", dest="json_out", action="store_true")
     parser.add_argument("-q", "--quiet", dest="quiet", action="store_true")
     known, remaining = parser.parse_known_args()
@@ -2528,11 +2644,11 @@ def main() -> int:
 
     record_recent_dir(ACTIVE_DIR)
 
-    model = os.environ.get("AMV_MODEL") or _cfg.get("model") or "auto"
-    provider = os.environ.get("AMV_PROVIDER") or _cfg.get("provider") or ""
-    skill = os.environ.get("AMV_SKILL") or _cfg.get("skill") or ""
-    mode = _cfg.get("mode") or "agent"
-    auto_approve = bool(_cfg.get("auto_approve", False))
+    model = known.cli_model or os.environ.get("AMV_MODEL") or _cfg.get("model") or "auto"
+    provider = known.cli_provider or os.environ.get("AMV_PROVIDER") or _cfg.get("provider") or ""
+    skill = known.cli_skill or os.environ.get("AMV_SKILL") or _cfg.get("skill") or ""
+    mode = known.cli_mode or _cfg.get("mode") or "agent"
+    auto_approve = bool(known.cli_auto or _cfg.get("auto_approve", False))
 
     stdin_payload = ""
     if not sys.stdin.isatty():
@@ -2549,16 +2665,16 @@ def main() -> int:
             print(
                 f"AMVGateway CLI v{CLI_VERSION}\n"
                 "Penggunaan:\n"
-                "  amv [-C <dir>]                       Masuk ke mode interaktif\n"
-                "  amv [-C <dir>] [--json] \"<prompt>\"   Jalankan satu prompt langsung\n"
-                "  git diff | amv \"review diff\"         Mode pipe stdin untuk CI/CD\n"
-                "  amv update                           Perbarui AMV CLI dari server gateway\n"
-                "  amv --version                        Tampilkan versi CLI"
+                "  amv [-C <dir>] [-m <model>] [-p <provider>] [--mode <agent|plan|chat>] [--auto]\n"
+                "  amv [-C <dir>] [--json] [-q] \"<prompt>\"   Jalankan satu prompt langsung\n"
+                "  git diff | amv \"review diff\"             Mode pipe stdin untuk CI/CD\n"
+                "  amv update                               Perbarui AMV CLI dari server gateway\n"
+                "  amv --version                            Tampilkan versi CLI"
             )
             return 0
         if remaining and remaining[0] == "update":
             return perform_self_update()
-        prompt = " ".join(remaining).strip()
+        prompt = expand_at_mentions(" ".join(remaining).strip(), ACTIVE_DIR)
         if stdin_payload:
             prompt = f"{prompt}\n\n---\n{stdin_payload}" if prompt else f"Analisis input berikut:\n\n{stdin_payload}"
         try:
@@ -2652,6 +2768,21 @@ def main() -> int:
             continue
         if not cmd_history or cmd_history[-1] != user_input:
             cmd_history.append(user_input)
+
+        if user_input.startswith("!"):
+            shell_cmd = user_input[1:].strip()
+            if not shell_cmd:
+                continue
+            danger = _is_dangerous_command(shell_cmd)
+            if danger:
+                print(f"  {RED}Diblokir:{RESET} {danger}\n")
+                continue
+            try:
+                proc = subprocess.run(shell_cmd, shell=True, cwd=ACTIVE_DIR)
+                print(f"  {DIM}[exit={proc.returncode}]{RESET}\n")
+            except Exception as exc:
+                print(f"  {RED}Error shell:{RESET} {exc}\n")
+            continue
 
         if user_input.strip().lower() == "/retry":
             last_user = next(
@@ -2822,6 +2953,16 @@ def main() -> int:
                     print(f"{GREEN}✓ Auto-Approve: OFF{RESET}\n")
                 else:
                     print_recommendations("/auto", "on" if auto_approve else "off")
+                continue
+            if cmd == "/init":
+                amv_md_path = os.path.join(ACTIVE_DIR, "AMV.md")
+                if os.path.exists(amv_md_path) and arg.lower() not in ("--force", "-f", "force"):
+                    print(f"  {YELLOW}AMV.md sudah ada.{RESET} Gunakan {CYAN}/init --force{RESET} untuk menimpa.\n")
+                    continue
+                md_content = generate_amv_md(ACTIVE_DIR)
+                with open(amv_md_path, "w", encoding="utf-8") as fh:
+                    fh.write(md_content)
+                print(f"  {GREEN}✓ AMV.md berhasil dibuat di {amv_md_path}{RESET}\n")
                 continue
             if cmd == "/index":
                 idx_data = run_with_spinner(
@@ -3329,7 +3470,8 @@ def main() -> int:
                 print(f"  {YELLOW}Perintah tidak dikenal. Ketik /help.{RESET}\n")
             continue
 
-        history.append({"role": "user", "content": user_input})
+        expanded_input = expand_at_mentions(user_input, ACTIVE_DIR)
+        history.append({"role": "user", "content": expanded_input})
         try:
             content, used_prov, used_model, cache, ms, tokens, auto_approve = run_agent_turn(
                 history, model, provider, skill, mode, auto_approve

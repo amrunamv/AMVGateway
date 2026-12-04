@@ -141,6 +141,33 @@ class AmvCliTests(unittest.TestCase):
             finally:
                 self.cli.ACTIVE_DIR = old_dir
 
+    def test_expand_at_mentions_and_generate_amv_md(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = self.cli.ACTIVE_DIR
+            self.cli.ACTIVE_DIR = tmp
+            try:
+                with open(os.path.join(tmp, "Cargo.toml"), "w", encoding="utf-8") as fh:
+                    fh.write('[package]\nname = "demo"\n')
+                expanded = self.cli.expand_at_mentions("cek @Cargo.toml dan email user@example.com", tmp)
+                self.assertIn('<attached_file path="Cargo.toml">', expanded)
+                self.assertIn('name = "demo"', expanded)
+                self.assertNotIn("user@example.com", expanded.split("<attached_file")[1])
+
+                md = self.cli.generate_amv_md(tmp)
+                self.assertIn("Rust", md)
+                self.assertIn("cargo test", md)
+            finally:
+                self.cli.ACTIVE_DIR = old_dir
+
+    def test_delegate_task_depth_guard(self):
+        old_depth = self.cli._SUBAGENT_DEPTH
+        self.cli._SUBAGENT_DEPTH = 2
+        try:
+            out, _ = self.cli.execute_tool("delegate_task", {"prompt": "check"}, "agent", True)
+            self.assertIn("maksimal 2", out)
+        finally:
+            self.cli._SUBAGENT_DEPTH = old_depth
+
 
 if __name__ == "__main__":
     unittest.main()
