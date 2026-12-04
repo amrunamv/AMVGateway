@@ -1132,7 +1132,7 @@ export default function Home() {
                         <div className="mt-4 flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 p-4">
                             <div className="rounded-xl border border-slate-200 bg-white p-2.5">
                                 <img
-                                    src="/images/qris-amvsd.png"
+                                    src="/images/qris-amvsd.png?v=2"
                                     alt="QRIS AMVSD (NMID: ID1026520211099)"
                                     width={220}
                                     height={220}
@@ -1142,7 +1142,7 @@ export default function Home() {
                             <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 text-[11px]">
                                 <span className="font-bold text-slate-800">QRIS AMVSD · NMID ID1026520211099</span>
                                 <a
-                                    href="/images/qris-amvsd.png"
+                                    href="/images/qris-amvsd.png?v=2"
                                     download="QRIS-AMVSD-ID1026520211099.png"
                                     className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-bold text-slate-800 hover:bg-slate-100"
                                 >
