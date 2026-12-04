@@ -30,4 +30,5 @@ esac
 
 echo ""
 echo "Jalankan mode interaktif : amv"
+echo "Jalankan mode TUI        : amv --tui"
 echo "Jalankan mode cepat      : amv \"pertanyaan anda\""

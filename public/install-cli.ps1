@@ -38,4 +38,5 @@ Write-Host "[OK] AMVGateway CLI terinstall di $CmdPath" -ForegroundColor Green
 Write-Host ""
 Write-Host "Buka PowerShell/CMD baru lalu jalankan:"
 Write-Host "  amv                  (mode interaktif)"
+Write-Host "  amv --tui            (mode full-screen TUI)"
 Write-Host "  amv `"pertanyaan`"     (mode cepat)"

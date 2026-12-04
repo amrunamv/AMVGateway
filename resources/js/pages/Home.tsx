@@ -321,13 +321,22 @@ export default function Home() {
                                 <span className="text-xs font-bold uppercase tracking-wide text-indigo-700">
                                     {t.hero.cliCardTitle}
                                 </span>
-                                <button
-                                    type="button"
-                                    onClick={copyCli}
-                                    className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                                >
-                                    {copiedCli ? t.hero.copied : t.hero.copy}
-                                </button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <a
+                                        href="/amv"
+                                        download="amv"
+                                        className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                                    >
+                                        Download CLI + TUI
+                                    </a>
+                                    <button
+                                        type="button"
+                                        onClick={copyCli}
+                                        className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                    >
+                                        {copiedCli ? t.hero.copied : t.hero.copy}
+                                    </button>
+                                </div>
                             </div>
                             <div className="mb-3 flex flex-wrap gap-2">
                                 <button
@@ -358,6 +367,9 @@ export default function Home() {
                             <pre className="overflow-x-auto rounded-lg bg-slate-950 px-4 py-3 text-xs font-medium text-emerald-300">
                                 <code>{cliCmd}</code>
                             </pre>
+                            <p className="mt-2 text-xs text-slate-600">
+                                Full-Screen TUI: <code className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-900">amv --tui</code> · Auto-update: <code className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-900">amv update</code>
+                            </p>
                         </div>
 
                         <div className="mt-6 flex flex-wrap items-center gap-3">
