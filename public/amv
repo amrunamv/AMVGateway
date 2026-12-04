@@ -3289,6 +3289,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
     input_buf: list[str] = []
     cursor = 0
     scroll_offset = 0
+    slash_sel = 0
     status_msg = "Siap · ketik pesan atau /help"
     ws_ctx = detect_workspace_context(ACTIVE_DIR)
     lines_cache: dict = {"key": None, "lines": []}
@@ -3421,18 +3422,27 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
 
         raw_input = "".join(input_buf)
         if raw_input.startswith("/") and " " not in raw_input and not status_override:
-            matches = [c for c in SLASH_COMMANDS if c.startswith(raw_input.lower())][:6]
+            matches = [c for c in SLASH_COMMANDS if c.startswith(raw_input.lower())]
             if matches:
+                nonlocal slash_sel
+                slash_sel = max(0, min(slash_sel, len(matches) - 1))
+                max_s = min(8, len(matches))
+                start_s = min(max(0, len(matches) - max_s), max(0, slash_sel - max_s // 2))
+                vis_m_list = matches[start_s : start_s + max_s]
                 box_w = min(w - 4, 48)
-                top_r = max(2, h - 3 - len(matches) - 1)
-                out.append(f"\033[{top_r};3H{INDIGO}┌─ Commands (Tab lengkapi) {'─' * max(1, box_w - 27)}┐{RESET}")
-                for idx_m, mc in enumerate(matches):
+                top_r = max(2, h - 3 - len(vis_m_list) - 1)
+                hdr_s = f" Commands ({slash_sel + 1}/{len(matches)} · ↑/↓ · Tab) "
+                out.append(f"\033[{top_r};3H{INDIGO}┌─{hdr_s}{'─' * max(1, box_w - len(hdr_s) - 3)}┐{RESET}")
+                for idx_m, mc in enumerate(vis_m_list):
+                    real_idx = start_s + idx_m
                     row_r = top_r + 1 + idx_m
-                    label_m = f" {CYAN}{BOLD}{mc}{RESET}" if idx_m == 0 else f" {mc}"
-                    vis_m = len(mc) + 1
+                    is_sel = real_idx == slash_sel
+                    mark_m = f"{GREEN}▸ {RESET}" if is_sel else "  "
+                    label_m = f"{CYAN}{BOLD}{mc}{RESET}" if is_sel else mc
+                    vis_m = len(mc) + 3
                     pad_m = " " * max(0, box_w - 2 - vis_m)
-                    out.append(f"\033[{row_r};3H{INDIGO}│{RESET}{label_m}{pad_m}{INDIGO}│{RESET}")
-                out.append(f"\033[{top_r + 1 + len(matches)};3H{INDIGO}└{'─' * (box_w - 2)}┘{RESET}")
+                    out.append(f"\033[{row_r};3H{INDIGO}│{RESET} {mark_m}{label_m}{pad_m}{INDIGO}│{RESET}")
+                out.append(f"\033[{top_r + 1 + len(vis_m_list)};3H{INDIGO}└{'─' * (box_w - 2)}┘{RESET}")
 
         prompt_prefix = f"{INDIGO}{BOLD}› {RESET}"
         avail = max(10, w - 3)
@@ -3488,7 +3498,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
             p_out.append(f"\033[{top_r};{left_c}H{INDIGO}{BOLD}┌─{hdr_txt}{'─' * max(1, box_w - len(hdr_txt) - 3)}┐{RESET}")
             flt = f" Filter: {''.join(q_buf)}"
             p_out.append(f"\033[{top_r + 1};{left_c}H{INDIGO}│{RESET}{CYAN}{flt[:box_w - 2].ljust(box_w - 2)}{RESET}{INDIGO}│{RESET}")
-            start_i = max(0, sel_idx - max_vis // 2)
+            start_i = min(max(0, len(cur_items) - max_vis), max(0, sel_idx - max_vis // 2))
             for row_o in range(max_vis):
                 r_pos = top_r + 2 + row_o
                 item_i = start_i + row_o
@@ -3501,7 +3511,8 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     p_out.append(f"\033[{r_pos};{left_c}H{INDIGO}│{RESET} {mark}{styled}{INDIGO}│{RESET}")
                 else:
                     p_out.append(f"\033[{r_pos};{left_c}H{INDIGO}│{RESET}{' ' * (box_w - 2)}{INDIGO}│{RESET}")
-            p_out.append(f"\033[{top_r + 2 + max_vis};{left_c}H{INDIGO}└{'─' * (box_w - 2)}┘{RESET}")
+            foot_txt = f" {sel_idx + 1}/{len(cur_items)} · ↑/↓/PgUp/PgDn · Enter pilih " if cur_items else " 0/0 "
+            p_out.append(f"\033[{top_r + 2 + max_vis};{left_c}H{INDIGO}└{'─' * max(1, box_w - len(foot_txt) - 2)}{DIM}{foot_txt}{RESET}{INDIGO}┘{RESET}")
             sys.stdout.write("".join(p_out))
             sys.stdout.flush()
 
@@ -3514,6 +3525,10 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 sel_idx = (sel_idx - 1) % len(cur_items)
             elif pk == "DOWN" and cur_items:
                 sel_idx = (sel_idx + 1) % len(cur_items)
+            elif pk == "PGUP" and cur_items:
+                sel_idx = max(0, sel_idx - max_vis)
+            elif pk == "PGDN" and cur_items:
+                sel_idx = min(len(cur_items) - 1, sel_idx + max_vis)
             elif pk == "BACKSPACE":
                 if q_buf:
                     q_buf.pop()
@@ -3569,8 +3584,10 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 if raw_cur.startswith("/") and " " not in raw_cur:
                     matches = [c for c in SLASH_COMMANDS if c.startswith(raw_cur.lower())]
                     if matches:
-                        input_buf = list(matches[0])
+                        chosen = matches[max(0, min(slash_sel, len(matches) - 1))]
+                        input_buf = list(chosen)
                         cursor = len(input_buf)
+                        slash_sel = 0
                         need_full_render = True
                 continue
             if key == "ENTER":
@@ -3744,21 +3761,44 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 if cursor < len(input_buf):
                     cursor += 1
             elif key == "PGUP":
-                scroll_offset = min(max_scroll, scroll_offset + max(1, pane_h // 2))
+                raw_cur = "".join(input_buf)
+                if raw_cur.startswith("/") and " " not in raw_cur:
+                    slash_sel = max(0, slash_sel - 6)
+                else:
+                    scroll_offset = min(max_scroll, scroll_offset + max(1, pane_h // 2))
                 need_full_render = True
             elif key == "PGDN":
-                scroll_offset = max(0, scroll_offset - max(1, pane_h // 2))
+                raw_cur = "".join(input_buf)
+                if raw_cur.startswith("/") and " " not in raw_cur:
+                    matches = [c for c in SLASH_COMMANDS if c.startswith(raw_cur.lower())]
+                    if matches:
+                        slash_sel = min(len(matches) - 1, slash_sel + 6)
+                else:
+                    scroll_offset = max(0, scroll_offset - max(1, pane_h // 2))
                 need_full_render = True
             elif key == "UP":
-                scroll_offset = min(max_scroll, scroll_offset + 1)
+                raw_cur = "".join(input_buf)
+                if raw_cur.startswith("/") and " " not in raw_cur:
+                    matches = [c for c in SLASH_COMMANDS if c.startswith(raw_cur.lower())]
+                    if matches:
+                        slash_sel = (slash_sel - 1) % len(matches)
+                else:
+                    scroll_offset = min(max_scroll, scroll_offset + 1)
                 need_full_render = True
             elif key == "DOWN":
-                scroll_offset = max(0, scroll_offset - 1)
+                raw_cur = "".join(input_buf)
+                if raw_cur.startswith("/") and " " not in raw_cur:
+                    matches = [c for c in SLASH_COMMANDS if c.startswith(raw_cur.lower())]
+                    if matches:
+                        slash_sel = (slash_sel + 1) % len(matches)
+                else:
+                    scroll_offset = max(0, scroll_offset - 1)
                 need_full_render = True
             elif len(key) == 1 and key >= " ":
                 input_buf.insert(cursor, key)
                 cursor += 1
                 if input_buf and input_buf[0] == "/":
+                    slash_sel = 0
                     need_full_render = True
     finally:
         if old_attrs is not None and termios is not None:
