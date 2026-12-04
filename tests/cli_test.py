@@ -406,6 +406,12 @@ class AmvCliTests(unittest.TestCase):
                     True,
                 )
                 self.assertIn("ditolak", out_br)
+
+                bin_p = os.path.join(tmp, "blob.bin")
+                with open(bin_p, "wb") as bf:
+                    bf.write(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+                out_bin, _ = self.cli.execute_tool("read_file", {"path": "blob.bin"}, "plan", True)
+                self.assertIn("File biner", out_bin)
             finally:
                 self.cli.ACTIVE_DIR = old_dir
 

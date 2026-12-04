@@ -2363,14 +2363,22 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             return text[:6000] + ("\n...(truncated)" if len(text) > 6000 else ""), auto_approve
 
         if name == "read_file":
-            fp = safe_workspace_path(args["path"])
+            fp = safe_workspace_path(str(args.get("path") or ""))
+            if not os.path.isfile(fp):
+                return f"File tidak ditemukan: {args.get('path', '')}", auto_approve
+            with open(fp, "rb") as bf:
+                head_b = bf.read(4096)
+            if b"\x00" in head_b:
+                sz = os.path.getsize(fp)
+                print(f"  {DIM}• read_file({args.get('path')} -> binary {sz} bytes){RESET}")
+                return f"[File biner: {args.get('path')} ({sz:,} bytes) — tidak dapat dibaca sebagai teks]", auto_approve
             READ_FILES_CACHE.add(fp)
             with open(fp, "r", encoding="utf-8", errors="replace") as fh:
                 lines = fh.readlines()
             start = max(1, int(args.get("start_line", 1)))
             end = min(len(lines), int(args.get("end_line", min(len(lines), start + 249))))
             snippet = "".join(f"{i}: {lines[i - 1]}" for i in range(start, end + 1))
-            print(f"  {DIM}• read_file({args['path']} L{start}-{end}){RESET}")
+            print(f"  {DIM}• read_file({args.get('path')} L{start}-{end}){RESET}")
             return snippet or "(file kosong)", auto_approve
 
         if name == "write_file":
@@ -3607,6 +3615,11 @@ def manage_worktree(action: str, name: str, root: str) -> tuple[bool, str]:
     return False, f"Aksi worktree tidak dikenal: {act}"
 
 
+def get_all_slash_commands(root: str) -> list[str]:
+    custom = sorted(load_custom_commands(root).keys())
+    return list(dict.fromkeys(list(SLASH_COMMANDS) + custom))
+
+
 def _load_all_subagents(root: str) -> dict[str, dict]:
     merged: dict[str, dict] = {}
     for p in (
@@ -3785,11 +3798,13 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
             raw_args = fn.get("arguments", "{}")
             try:
                 args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
-            except Exception:
-                args = {}
+                if not isinstance(args, dict):
+                    args = {"__json_error__": f"Expected JSON object, got {type(args).__name__}"}
+            except Exception as exc:
+                args = {"__json_error__": f"{exc}: {str(raw_args)[:120]}"}
             parsed_calls.append((tc, tname, args))
 
-        if len(parsed_calls) > 1 and all(tn in read_only_tools for _, tn, _ in parsed_calls):
+        if len(parsed_calls) > 1 and all(tn in read_only_tools and "__json_error__" not in a for _, tn, a in parsed_calls):
             import concurrent.futures
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(parsed_calls))) as pool:
                 futures = [pool.submit(execute_tool, tn, args, mode, auto_approve) for _, tn, args in parsed_calls]
@@ -3803,7 +3818,10 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
                 })
         else:
             for tc, tname, args in parsed_calls:
-                result_str, auto_approve = execute_tool(tname, args, mode, auto_approve)
+                if "__json_error__" in args:
+                    result_str = f"Error: Argumen JSON untuk tool '{tname}' tidak valid ({args['__json_error__']}). Kirim JSON objek yang valid."
+                else:
+                    result_str, auto_approve = execute_tool(tname, args, mode, auto_approve)
                 history.append({
                     "role": "tool",
                     "tool_call_id": tc.get("id", f"call_{uuid.uuid4().hex[:8]}"),
@@ -3875,7 +3893,7 @@ def read_interactive_input(prompt_str: str, cmd_history: list) -> tuple[str, str
             if b == 9:  # Tab autocomplete for slash commands
                 current = "".join(buf)
                 if current.startswith("/") and " " not in current:
-                    matches = [c for c in SLASH_COMMANDS if c.startswith(current)]
+                    matches = [c for c in get_all_slash_commands(ACTIVE_DIR) if c.startswith(current)]
                     if len(matches) == 1:
                         buf = list(matches[0] + " ")
                         cursor = len(buf)
@@ -4638,6 +4656,28 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         continue
                     f_out = compress_tool_output_rtk((f_proc.stdout + "\n" + f_proc.stderr).strip(), max_lines=100, max_chars=4500)
                     text = f"Perintah `{t_cmd}` gagal (exit={f_proc.returncode}). Diagnosa akar masalah, perbaiki kode, lalu verifikasi ulang hingga lulus:\n\n{f_out}"
+                elif text == "/cost":
+                    est_usd = (session_tokens / 1_000_000) * 0.60
+                    history.append({
+                        "role": "assistant",
+                        "content": f"Estimasi Biaya Sesi: {session_tokens:,} token (~${est_usd:.4f} USD) · RTK Token Saver: Aktif",
+                    })
+                    history_ver += 1
+                    scroll_offset = 0
+                    continue
+                elif text.startswith("/swarm "):
+                    s_parts = [p.strip() for p in text[7:].split("|") if p.strip()][:4]
+                    if s_parts:
+                        out_sw, auto_approve = execute_tool(
+                            "delegate_parallel",
+                            {"tasks": [{"prompt": p, "mode": mode} for p in s_parts]},
+                            mode,
+                            auto_approve,
+                        )
+                        history.append({"role": "assistant", "content": out_sw})
+                        history_ver += 1
+                        scroll_offset = 0
+                    continue
                 elif text.startswith("/benchmark ") or text.startswith("/bench "):
                     b_raw = text.split(None, 1)[1].strip()
                     b_models, b_prompt = _parse_benchmark_arg(b_raw, model)
