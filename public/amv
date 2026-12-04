@@ -3195,6 +3195,8 @@ def _tui_read_key() -> str:
             return "ESC"
         if ch in ("\r", "\n"):
             return "ENTER"
+        if ch == "\t":
+            return "TAB"
         if ch in ("\x08", "\x7f"):
             return "BACKSPACE"
         if ch == "\x18":
@@ -3231,6 +3233,8 @@ def _tui_read_key() -> str:
         return "ESC"
     if b in (b"\r", b"\n"):
         return "ENTER"
+    if b == b"\t":
+        return "TAB"
     if b in (b"\x7f", b"\x08"):
         return "BACKSPACE"
     if b == b"\x18":
@@ -3404,17 +3408,88 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
         s_line = f" {DIM}{s_txt}{RESET}  {DIM}│  {scroll_hint}  │  tok:{session_tokens:,}{RESET}"
         out.append(_tui_clip_ansi(s_line, w) + "\033[K\n")
 
-        prompt_prefix = f"{INDIGO}{BOLD}› {RESET}"
         raw_input = "".join(input_buf)
+        if raw_input.startswith("/") and " " not in raw_input and not status_override:
+            matches = [c for c in SLASH_COMMANDS if c.startswith(raw_input.lower())][:6]
+            if matches:
+                box_w = min(w - 4, 48)
+                top_r = max(2, h - 3 - len(matches) - 1)
+                out.append(f"\033[{top_r};3H{INDIGO}┌─ Commands (Tab lengkapi) {'─' * max(1, box_w - 27)}┐{RESET}")
+                for idx_m, mc in enumerate(matches):
+                    row_r = top_r + 1 + idx_m
+                    label_m = f" {CYAN}{BOLD}{mc}{RESET}" if idx_m == 0 else f" {mc}"
+                    vis_m = len(mc) + 1
+                    pad_m = " " * max(0, box_w - 2 - vis_m)
+                    out.append(f"\033[{row_r};3H{INDIGO}│{RESET}{label_m}{pad_m}{INDIGO}│{RESET}")
+                out.append(f"\033[{top_r + 1 + len(matches)};3H{INDIGO}└{'─' * (box_w - 2)}┘{RESET}")
+
+        prompt_prefix = f"{INDIGO}{BOLD}› {RESET}"
         avail = max(10, w - 3)
         start_c = max(0, cursor - avail + 1)
         shown = raw_input[start_c : start_c + avail]
         cur_col = (cursor - start_c) + 3
-        out.append(f"{prompt_prefix}{shown}\033[K")
+        out.append(f"\033[{h};1H{prompt_prefix}{shown}\033[K")
         out.append(f"\033[{h};{min(w, cur_col)}H")
         sys.stdout.write("".join(out))
         sys.stdout.flush()
         return pane_h, max_scroll
+
+    def tui_popup_select(title: str, items: list[tuple[str, str]]) -> str | None:
+        if not items:
+            return None
+        q_buf: list[str] = []
+        sel_idx = 0
+        while True:
+            tsize = shutil.get_terminal_size((80, 24))
+            w, h = max(48, tsize.columns), max(12, tsize.lines)
+            q = "".join(q_buf).lower()
+            cur_items = [(k, d) for k, d in items if not q or q in k.lower() or q in d.lower()]
+            if cur_items:
+                sel_idx = max(0, min(sel_idx, len(cur_items) - 1))
+            box_w = min(w - 6, 72)
+            max_vis = min(8, max(3, h - 8))
+            box_h = max_vis + 4
+            top_r = max(2, (h - box_h) // 2)
+            left_c = max(2, (w - box_w) // 2)
+            render_screen(f"Pilih {title} · Esc batal")
+            p_out = []
+            hdr_txt = f" {title} "
+            p_out.append(f"\033[{top_r};{left_c}H{INDIGO}{BOLD}┌─{hdr_txt}{'─' * max(1, box_w - len(hdr_txt) - 3)}┐{RESET}")
+            flt = f" Filter: {''.join(q_buf)}"
+            p_out.append(f"\033[{top_r + 1};{left_c}H{INDIGO}│{RESET}{CYAN}{flt[:box_w - 2].ljust(box_w - 2)}{RESET}{INDIGO}│{RESET}")
+            start_i = max(0, sel_idx - max_vis // 2)
+            for row_o in range(max_vis):
+                r_pos = top_r + 2 + row_o
+                item_i = start_i + row_o
+                if item_i < len(cur_items):
+                    k, d = cur_items[item_i]
+                    mark = f"{GREEN}▸ {RESET}" if item_i == sel_idx else "  "
+                    line_txt = f"{k}  {d}".strip()
+                    clipped = line_txt[: box_w - 5].ljust(box_w - 5)
+                    styled = f"{BOLD}{CYAN}{clipped}{RESET}" if item_i == sel_idx else clipped
+                    p_out.append(f"\033[{r_pos};{left_c}H{INDIGO}│{RESET} {mark}{styled}{INDIGO}│{RESET}")
+                else:
+                    p_out.append(f"\033[{r_pos};{left_c}H{INDIGO}│{RESET}{' ' * (box_w - 2)}{INDIGO}│{RESET}")
+            p_out.append(f"\033[{top_r + 2 + max_vis};{left_c}H{INDIGO}└{'─' * (box_w - 2)}┘{RESET}")
+            sys.stdout.write("".join(p_out))
+            sys.stdout.flush()
+
+            pk = _tui_read_key()
+            if pk == "ESC":
+                return None
+            if pk == "ENTER":
+                return cur_items[sel_idx][0] if cur_items else None
+            if pk == "UP" and cur_items:
+                sel_idx = (sel_idx - 1) % len(cur_items)
+            elif pk == "DOWN" and cur_items:
+                sel_idx = (sel_idx + 1) % len(cur_items)
+            elif pk == "BACKSPACE":
+                if q_buf:
+                    q_buf.pop()
+                    sel_idx = 0
+            elif len(pk) == 1 and pk >= " ":
+                q_buf.append(pk)
+                sel_idx = 0
 
     old_attrs = None
     if os.name != "nt" and termios is not None and tty is not None:
@@ -3448,6 +3523,14 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 scroll_offset = 0
                 status_msg = "Riwayat dibersihkan."
                 continue
+            if key == "TAB":
+                raw_cur = "".join(input_buf)
+                if raw_cur.startswith("/") and " " not in raw_cur:
+                    matches = [c for c in SLASH_COMMANDS if c.startswith(raw_cur.lower())]
+                    if matches:
+                        input_buf = list(matches[0])
+                        cursor = len(input_buf)
+                continue
             if key == "ENTER":
                 text = "".join(input_buf).strip()
                 input_buf.clear()
@@ -3462,8 +3545,16 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     status_msg = "Riwayat dibersihkan."
                     continue
                 if text == "/help":
-                    history.append({"role": "assistant", "content": "Perintah TUI: /mode <agent|plan|chat>, /auto <on|off>, /model <id>, /provider <slug|auto>, /clear, /exit\nShortcut: Alt+M (mode), Ctrl+X (auto), Ctrl+L (clear), PgUp/PgDn (scroll), Esc (keluar)."})
+                    history.append({"role": "assistant", "content": "Perintah TUI: /mode, /auto, /model, /provider, /restore, /jobs, /usage, /clear, /exit\nShortcut: Tab (autocomplete), Alt+M (mode), Ctrl+X (auto), Ctrl+L (clear), PgUp/PgDn (scroll), Esc (keluar)."})
                     scroll_offset = 0
+                    continue
+                if text == "/mode":
+                    picked = tui_popup_select("Mode", SUB_RECOMMENDATIONS["/mode"])
+                    if picked in ("agent", "plan", "chat"):
+                        mode = picked
+                        _cfg["mode"] = mode
+                        save_config(_cfg)
+                        status_msg = f"Mode diubah ke {mode.upper()}"
                     continue
                 if text.startswith("/mode "):
                     nm = text.split(None, 1)[1].strip().lower()
@@ -3473,6 +3564,14 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         save_config(_cfg)
                         status_msg = f"Mode diubah ke {mode.upper()}"
                     continue
+                if text == "/auto":
+                    picked = tui_popup_select("Auto-Approve", SUB_RECOMMENDATIONS["/auto"])
+                    if picked in ("on", "off"):
+                        auto_approve = picked == "on"
+                        _cfg["auto_approve"] = auto_approve
+                        save_config(_cfg)
+                        status_msg = f"Auto-Approve: {'ON' if auto_approve else 'OFF'}"
+                    continue
                 if text.startswith("/auto "):
                     na = text.split(None, 1)[1].strip().lower()
                     auto_approve = na in ("on", "true", "1")
@@ -3480,11 +3579,30 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     save_config(_cfg)
                     status_msg = f"Auto-Approve: {'ON' if auto_approve else 'OFF'}"
                     continue
+                if text == "/model":
+                    render_screen("Memuat daftar model dari server...")
+                    srv_models = fetch_server_models()
+                    m_items = [(m["id"], str(m.get("owned_by") or "")) for m in srv_models] if srv_models else SUB_RECOMMENDATIONS["/model"]
+                    picked = tui_popup_select("Model AMVGateway", m_items)
+                    if picked:
+                        model = picked
+                        _cfg["model"] = model
+                        save_config(_cfg)
+                        status_msg = f"Model diubah ke {model}"
+                    continue
                 if text.startswith("/model "):
                     model = text.split(None, 1)[1].strip()
                     _cfg["model"] = model
                     save_config(_cfg)
                     status_msg = f"Model diubah ke {model}"
+                    continue
+                if text == "/provider":
+                    picked = tui_popup_select("Provider", SUB_RECOMMENDATIONS["/provider"])
+                    if picked:
+                        provider = "" if picked == "auto" else picked
+                        _cfg["provider"] = provider
+                        save_config(_cfg)
+                        status_msg = f"Provider diubah ke {provider or 'auto'}"
                     continue
                 if text.startswith("/provider "):
                     np = text.split(None, 1)[1].strip()
@@ -3492,6 +3610,40 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     _cfg["provider"] = provider
                     save_config(_cfg)
                     status_msg = f"Provider diubah ke {provider or 'auto'}"
+                    continue
+                if text == "/restore":
+                    cps = list_checkpoints(ACTIVE_DIR)
+                    if not cps:
+                        status_msg = "Belum ada checkpoint."
+                        continue
+                    picked = tui_popup_select("Restore Checkpoint", [(c["id"], f"{c['created_at']} · {c['label']}") for c in cps])
+                    if picked:
+                        try:
+                            meta = restore_checkpoint(ACTIVE_DIR, picked)
+                            status_msg = f"Dipulihkan ke {meta['id']}"
+                        except Exception as exc:
+                            status_msg = f"Gagal restore: {str(exc)[:50]}"
+                    continue
+                if text == "/jobs":
+                    if not BACKGROUND_JOBS:
+                        history.append({"role": "assistant", "content": "Belum ada background job."})
+                    else:
+                        jlines = []
+                        for k in list(BACKGROUND_JOBS.keys()):
+                            st = get_job_status(k, 0)
+                            if st:
+                                lbl = "RUNNING" if st["running"] else f"exit={st['exit_code']}"
+                                jlines.append(f"- {st['id']} [{lbl}] pid={st['pid']} — {st['command']}")
+                        history.append({"role": "assistant", "content": "Background Jobs:\n" + "\n".join(jlines)})
+                    scroll_offset = 0
+                    continue
+                if text == "/usage":
+                    try:
+                        info = fetch_gateway_json("usage")
+                        history.append({"role": "assistant", "content": f"Kuota Key ({info.get('name', '-')}): {info.get('tokens_used_today', 0):,} / {info.get('daily_token_limit', 0):,} token (sisa {info.get('remaining_tokens', 0):,}, RPM {info.get('rpm_limit', 60)})"})
+                    except Exception as exc:
+                        history.append({"role": "assistant", "content": f"Gagal memuat kuota: {exc}"})
+                    scroll_offset = 0
                     continue
 
                 expanded = expand_at_mentions(text, ACTIVE_DIR)
