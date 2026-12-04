@@ -1,7 +1,9 @@
-use laravel::http::StatusCode;
+use laravel::http::{IntoResponse, StatusCode};
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::validation::ValidRequest;
 
+use crate::http::middleware::console_auth::resolve_api_actor;
 use crate::models::Plugin;
 
 #[laravel::input]
@@ -9,7 +11,7 @@ use crate::models::Plugin;
 pub struct StorePlugin {
     #[validate(required, max_length(100))]
     pub name: String,
-    #[validate(required, max_length(60), unique(Plugin::slug))]
+    #[validate(required, max_length(60))]
     pub slug: String,
     pub version: Option<String>,
     pub source: Option<String>,
@@ -27,15 +29,36 @@ pub struct UpdatePlugin {
     pub config_json: Option<String>,
 }
 
-pub async fn index() -> laravel::Result<Json<Vec<Plugin>>> {
-    let plugins = Plugin::query().order_by(Plugin::id.desc()).get().await?;
+pub async fn index(request: Request) -> laravel::Result<Json<Vec<Plugin>>> {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    let plugins = Plugin::query()
+        .filter(Plugin::user_id.eq(uid))
+        .order_by(Plugin::id.desc())
+        .get()
+        .await?;
 
     Ok(Json(plugins))
 }
 
 pub async fn store(
-    Valid(form): Valid<StorePlugin>,
+    input: ValidRequest<StorePlugin>,
 ) -> Result<(StatusCode, Json<Plugin>), (StatusCode, Json<serde_json::Value>)> {
+    let (form, request) = input.into_parts();
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if Plugin::query()
+        .filter(Plugin::user_id.eq(uid))
+        .filter(Plugin::slug.eq(form.slug.as_str()))
+        .first()
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "message": "Slug plugin sudah digunakan di akun Anda." })),
+        ));
+    }
     let config_str = form
         .config_json
         .filter(|s| !s.trim().is_empty())
@@ -49,6 +72,7 @@ pub async fn store(
     }
 
     let plugin = create!(Plugin {
+        user_id: uid,
         name: form.name,
         slug: form.slug,
         version: form.version.unwrap_or_else(|| "1.0.0".to_string()),
@@ -71,8 +95,13 @@ pub async fn store(
 
 pub async fn update(
     mut plugin: Plugin,
-    Valid(form): Valid<UpdatePlugin>,
-) -> Result<Json<Plugin>, (StatusCode, Json<serde_json::Value>)> {
+    input: ValidRequest<UpdatePlugin>,
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
+    let (form, request) = input.into_parts();
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if plugin.user_id != uid {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
     if let Some(ref cfg) = form.config_json
         && serde_json::from_str::<serde_json::Value>(cfg).is_err()
     {
@@ -94,11 +123,11 @@ pub async fn update(
         )
     })?;
 
-    Ok(Json(plugin))
+    Ok(Json(plugin).into_response())
 }
 
 pub async fn v1_index(request: Request) -> laravel::Result<Response> {
-    let Some(_) = crate::actions::proxy_chat::authenticate_key(request.bearer_token()).await? else {
+    let Some(key) = crate::actions::proxy_chat::authenticate_key(request.bearer_token()).await? else {
         return Ok((
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "error": { "message": "Invalid or inactive AMVGateway API key." } })),
@@ -107,6 +136,7 @@ pub async fn v1_index(request: Request) -> laravel::Result<Response> {
     };
 
     let plugins = Plugin::query()
+        .filter(Plugin::user_id.eq(key.user_id))
         .filter(Plugin::is_active.eq(true))
         .order_by(Plugin::id.desc())
         .get()
@@ -130,7 +160,11 @@ pub async fn v1_index(request: Request) -> laravel::Result<Response> {
     Ok(Json(items).into_response())
 }
 
-pub async fn destroy(plugin: Plugin) -> laravel::Result<StatusCode> {
+pub async fn destroy(plugin: Plugin, request: Request) -> laravel::Result<StatusCode> {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if plugin.user_id != uid {
+        return Ok(StatusCode::NOT_FOUND);
+    }
     plugin.delete().await?;
 
     Ok(StatusCode::NO_CONTENT)

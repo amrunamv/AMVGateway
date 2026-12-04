@@ -55,7 +55,7 @@ pub async fn embeddings(input: ValidRequest<EmbeddingInput>) -> laravel::Result<
 }
 
 pub async fn models(request: Request) -> laravel::Result<Response> {
-    let Some(_key) = authenticate_key(request.bearer_token()).await? else {
+    let Some(key) = authenticate_key(request.bearer_token()).await? else {
         return Ok((
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": { "message": "Invalid or inactive AMVGateway API key." } })),
@@ -64,6 +64,7 @@ pub async fn models(request: Request) -> laravel::Result<Response> {
     };
 
     let providers = Provider::query()
+        .filter(Provider::user_id.eq(key.user_id))
         .filter(Provider::is_active.eq(true))
         .order_by(Provider::priority.asc())
         .order_by(Provider::id.asc())

@@ -1,7 +1,9 @@
-use laravel::http::{StatusCode, client};
+use laravel::http::{IntoResponse, StatusCode, client};
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::validation::ValidRequest;
 
+use crate::http::middleware::console_auth::resolve_api_actor;
 use crate::models::Skill;
 use crate::support::validate_external_url;
 
@@ -65,15 +67,22 @@ fn parse_skill_markdown(raw: &str) -> (Option<String>, Option<String>, String) {
     (None, None, trimmed.to_string())
 }
 
-pub async fn index() -> laravel::Result<Json<Vec<Skill>>> {
-    let skills = Skill::query().order_by(Skill::id.desc()).get().await?;
+pub async fn index(request: Request) -> laravel::Result<Json<Vec<Skill>>> {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    let skills = Skill::query()
+        .filter(Skill::user_id.eq(uid))
+        .order_by(Skill::id.desc())
+        .get()
+        .await?;
 
     Ok(Json(skills))
 }
 
 pub async fn store(
-    Valid(form): Valid<StoreSkill>,
+    input: ValidRequest<StoreSkill>,
 ) -> Result<(StatusCode, Json<Skill>), (StatusCode, Json<serde_json::Value>)> {
+    let (form, request) = input.into_parts();
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
     let mut name = form.name.unwrap_or_default().trim().to_string();
     let mut description = form.description.unwrap_or_default().trim().to_string();
     let mut instructions = form.instructions.unwrap_or_default().trim().to_string();
@@ -145,6 +154,7 @@ pub async fn store(
     }
 
     let skill = create!(Skill {
+        user_id: uid,
         name,
         slug,
         description,
@@ -167,7 +177,15 @@ pub async fn store(
     Ok((StatusCode::CREATED, Json(skill)))
 }
 
-pub async fn update(mut skill: Skill, Valid(form): Valid<UpdateSkill>) -> laravel::Result<Json<Skill>> {
+pub async fn update(
+    mut skill: Skill,
+    input: ValidRequest<UpdateSkill>,
+) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if skill.user_id != uid {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
     update!(skill {
         is_active: form.is_active.unwrap_or(skill.is_active),
         instructions: form.instructions.unwrap_or_else(|| skill.instructions.clone()),
@@ -175,11 +193,11 @@ pub async fn update(mut skill: Skill, Valid(form): Valid<UpdateSkill>) -> larave
     })
     .await?;
 
-    Ok(Json(skill))
+    Ok(Json(skill).into_response())
 }
 
 pub async fn v1_index(request: Request) -> laravel::Result<Response> {
-    let Some(_) = crate::actions::proxy_chat::authenticate_key(request.bearer_token()).await? else {
+    let Some(key) = crate::actions::proxy_chat::authenticate_key(request.bearer_token()).await? else {
         return Ok((
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "error": { "message": "Invalid or inactive AMVGateway API key." } })),
@@ -188,6 +206,7 @@ pub async fn v1_index(request: Request) -> laravel::Result<Response> {
     };
 
     let skills = Skill::query()
+        .filter(Skill::user_id.eq(key.user_id))
         .filter(Skill::is_active.eq(true))
         .order_by(Skill::id.desc())
         .get()
@@ -196,7 +215,11 @@ pub async fn v1_index(request: Request) -> laravel::Result<Response> {
     Ok(Json(skills).into_response())
 }
 
-pub async fn destroy(skill: Skill) -> laravel::Result<StatusCode> {
+pub async fn destroy(skill: Skill, request: Request) -> laravel::Result<StatusCode> {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if skill.user_id != uid {
+        return Ok(StatusCode::NOT_FOUND);
+    }
     skill.delete().await?;
 
     Ok(StatusCode::NO_CONTENT)

@@ -10,6 +10,13 @@ pub struct User {
     pub name: String,
     pub email: String,
     pub email_verified_at: Option<Timestamp>,
+    pub google_id: Option<String>,
+    pub avatar_url: Option<String>,
+    #[default]
+    pub role: String,
+    #[default]
+    pub plan: String,
+    pub plan_expires_at: Option<Timestamp>,
     #[serde(skip)]
     pub password: PasswordHash,
     #[serde(skip)]

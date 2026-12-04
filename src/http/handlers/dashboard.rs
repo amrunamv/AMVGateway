@@ -2,32 +2,69 @@ use laravel::http::{IntoResponse, StatusCode};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
-use crate::http::middleware::console_auth::{configured_password, expected_api_token};
-use crate::models::{GatewayKey, Plugin, Provider, RequestLog, Skill};
+use crate::http::middleware::console_auth::{
+    ConsoleActor, console_token_for_actor, resolve_api_actor, resolve_web_actor,
+};
+use crate::models::{GatewayKey, Plugin, Provider, RequestLog, Skill, User};
 
-pub async fn index() -> laravel::Result<Page> {
+pub async fn index(request: Request) -> laravel::Result<Page> {
+    let actor = resolve_web_actor(&request).unwrap_or(ConsoleActor {
+        user_id: 0,
+        is_admin: true,
+    });
+    let uid = actor.user_id;
+
     let providers = Provider::query()
+        .filter(Provider::user_id.eq(uid))
         .order_by(Provider::priority.asc())
         .order_by(Provider::id.asc())
         .get()
         .await?;
 
-    let gateway_keys = GatewayKey::query().order_by(GatewayKey::id.desc()).get().await?;
+    let gateway_keys = GatewayKey::query()
+        .filter(GatewayKey::user_id.eq(uid))
+        .order_by(GatewayKey::id.desc())
+        .get()
+        .await?;
 
-    let plugins = Plugin::query().order_by(Plugin::id.desc()).get().await?;
+    let plugins = Plugin::query()
+        .filter(Plugin::user_id.eq(uid))
+        .order_by(Plugin::id.desc())
+        .get()
+        .await?;
 
-    let skills = Skill::query().order_by(Skill::id.desc()).get().await?;
+    let skills = Skill::query()
+        .filter(Skill::user_id.eq(uid))
+        .order_by(Skill::id.desc())
+        .get()
+        .await?;
 
     let recent_logs = RequestLog::query()
+        .filter(RequestLog::user_id.eq(uid))
         .order_by(RequestLog::id.desc())
         .limit(50)
         .get()
         .await?;
 
-    let total_requests = RequestLog::query().count().await?;
-    let cache_hits = RequestLog::query().filter(RequestLog::cached.eq(true)).count().await?;
-    let total_tokens: i64 = RequestLog::query().sum(RequestLog::total_tokens).await?.unwrap_or(0);
-    let total_cost_micros: i64 = RequestLog::query().sum(RequestLog::cost_usd_micros).await?.unwrap_or(0);
+    let total_requests = RequestLog::query()
+        .filter(RequestLog::user_id.eq(uid))
+        .count()
+        .await?;
+    let cache_hits = RequestLog::query()
+        .filter(RequestLog::user_id.eq(uid))
+        .filter(RequestLog::cached.eq(true))
+        .count()
+        .await?;
+    let total_tokens: i64 = RequestLog::query()
+        .filter(RequestLog::user_id.eq(uid))
+        .sum(RequestLog::total_tokens)
+        .await?
+        .unwrap_or(0);
+    let total_cost_micros: i64 = RequestLog::query()
+        .filter(RequestLog::user_id.eq(uid))
+        .sum(RequestLog::cost_usd_micros)
+        .await?
+        .unwrap_or(0);
     let total_cost_usd = (total_cost_micros as f64) / 1_000_000.0;
 
     let provider_slugs: Vec<String> = providers.iter().map(|p| p.slug.clone()).collect();
@@ -38,9 +75,32 @@ pub async fn index() -> laravel::Result<Page> {
         provider_key_counts.insert(p.id.to_string(), serde_json::json!(cnt));
     }
 
-    let console_token = configured_password()
-        .map(|pw| expected_api_token(&pw))
-        .unwrap_or_default();
+    let console_token = console_token_for_actor(actor);
+    let current_user = if uid > 0 {
+        User::find(uid).await?.map(|u| {
+            serde_json::json!({
+                "id": u.id,
+                "name": u.name,
+                "email": u.email,
+                "avatarUrl": u.avatar_url,
+                "role": u.role,
+                "plan": u.plan,
+                "planExpiresAt": u.plan_expires_at,
+                "isAdmin": actor.is_admin,
+            })
+        })
+    } else {
+        Some(serde_json::json!({
+            "id": 0,
+            "name": "System Admin",
+            "email": "admin@ai.amvsd.id",
+            "avatarUrl": serde_json::Value::Null,
+            "role": "admin",
+            "plan": "byok_pro",
+            "planExpiresAt": serde_json::Value::Null,
+            "isAdmin": true,
+        }))
+    };
 
     Ok(inertia::render(
         "Dashboard",
@@ -51,6 +111,7 @@ pub async fn index() -> laravel::Result<Page> {
             skills,
             recentLogs => recent_logs,
             consoleToken => console_token,
+            currentUser => current_user,
             providerHealth => provider_health,
             providerKeyCounts => serde_json::Value::Object(provider_key_counts),
             stats => serde_json::json!({
@@ -66,17 +127,34 @@ pub async fn index() -> laravel::Result<Page> {
     ))
 }
 
-pub async fn telemetry() -> laravel::Result<Json<serde_json::Value>> {
+pub async fn telemetry(request: Request) -> laravel::Result<Json<serde_json::Value>> {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
     let recent_logs = RequestLog::query()
+        .filter(RequestLog::user_id.eq(uid))
         .order_by(RequestLog::id.desc())
         .limit(20)
         .get()
         .await?;
 
-    let total_requests = RequestLog::query().count().await?;
-    let cache_hits = RequestLog::query().filter(RequestLog::cached.eq(true)).count().await?;
-    let total_tokens: i64 = RequestLog::query().sum(RequestLog::total_tokens).await?.unwrap_or(0);
-    let total_cost_micros: i64 = RequestLog::query().sum(RequestLog::cost_usd_micros).await?.unwrap_or(0);
+    let total_requests = RequestLog::query()
+        .filter(RequestLog::user_id.eq(uid))
+        .count()
+        .await?;
+    let cache_hits = RequestLog::query()
+        .filter(RequestLog::user_id.eq(uid))
+        .filter(RequestLog::cached.eq(true))
+        .count()
+        .await?;
+    let total_tokens: i64 = RequestLog::query()
+        .filter(RequestLog::user_id.eq(uid))
+        .sum(RequestLog::total_tokens)
+        .await?
+        .unwrap_or(0);
+    let total_cost_micros: i64 = RequestLog::query()
+        .filter(RequestLog::user_id.eq(uid))
+        .sum(RequestLog::cost_usd_micros)
+        .await?
+        .unwrap_or(0);
     let total_cost_usd = (total_cost_micros as f64) / 1_000_000.0;
 
     Ok(Json(serde_json::json!({

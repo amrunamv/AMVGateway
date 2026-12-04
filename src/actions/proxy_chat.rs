@@ -234,7 +234,11 @@ pub async fn proxy_chat_with_format(
 
     if let Some(ref skill_slug) = input.skill.clone().filter(|s| !s.trim().is_empty())
         && let Some(skill) = Skill::query()
-            .filter(Skill::slug.eq(skill_slug.as_str()) & Skill::is_active.eq(true))
+            .filter(
+                Skill::user_id.eq(key.user_id)
+                    & Skill::slug.eq(skill_slug.as_str())
+                    & Skill::is_active.eq(true),
+            )
             .first()
             .await?
     {
@@ -253,7 +257,11 @@ pub async fn proxy_chat_with_format(
         }
     }
 
-    let active_plugins = Plugin::query().filter(Plugin::is_active.eq(true)).get().await?;
+    let active_plugins = Plugin::query()
+        .filter(Plugin::user_id.eq(key.user_id))
+        .filter(Plugin::is_active.eq(true))
+        .get()
+        .await?;
 
     let mut cache_ttl_secs: u64 = 300;
     let mut webhook_alerts: Vec<(String, Vec<i64>)> = Vec::new();
@@ -360,7 +368,7 @@ pub async fn proxy_chat_with_format(
     if let Some(ref mut m) = input.model {
         let key_alias = m.trim().to_ascii_lowercase();
         if let Some(chain) = combo_chains.get(&key_alias) {
-            let all_active = resolve_providers(input.provider.as_deref()).await?;
+            let all_active = resolve_providers(key.user_id, input.provider.as_deref()).await?;
             for (step_idx, (pslug, pmodel)) in chain.iter().enumerate() {
                 if let Some(found) = all_active.iter().find(|p| p.slug.eq_ignore_ascii_case(pslug))
                     && key.is_provider_allowed(&found.slug)
@@ -375,7 +383,7 @@ pub async fn proxy_chat_with_format(
         }
     }
 
-    let mut providers = resolve_providers(input.provider.as_deref()).await?;
+    let mut providers = resolve_providers(key.user_id, input.provider.as_deref()).await?;
     providers.retain(|p| key.is_provider_allowed(&p.slug));
     if !combo_order.is_empty() {
         providers.sort_by_key(|p| {
@@ -426,7 +434,7 @@ pub async fn proxy_chat_with_format(
     let has_tools = input.tools.as_ref().is_some_and(|t| !t.is_empty());
 
     if !is_stream && !has_tools {
-        let cache_key = build_cache_key(&input, &providers[0]);
+        let cache_key = build_cache_key(key.user_id, &input, &providers[0]);
         if let Some(cached_body) = cache::get::<Value>(&cache_key).await? {
             let model_name = cached_body["model"]
                 .as_str()
@@ -461,7 +469,7 @@ pub async fn proxy_chat_with_format(
     let mut last_error = String::from("All upstream providers failed.");
     let primary_slug = providers[0].slug.clone();
     let primary_default_model = providers[0].default_model.clone();
-    let cache_key = build_cache_key(&input, &providers[0]);
+    let cache_key = build_cache_key(key.user_id, &input, &providers[0]);
     let all_open = providers.iter().all(|p| is_circuit_open(&p.slug));
     let total_providers = providers.len();
 
@@ -993,8 +1001,9 @@ async fn fallback_models_for_provider(provider: &mut Provider, tried: &[String])
     candidates
 }
 
-async fn resolve_providers(preferred_slug: Option<&str>) -> laravel::Result<Vec<Provider>> {
+async fn resolve_providers(user_id: i64, preferred_slug: Option<&str>) -> laravel::Result<Vec<Provider>> {
     let mut providers = Provider::query()
+        .filter(Provider::user_id.eq(user_id))
         .filter(Provider::is_active.eq(true))
         .order_by(Provider::priority.asc())
         .order_by(Provider::id.asc())
@@ -1011,9 +1020,10 @@ async fn resolve_providers(preferred_slug: Option<&str>) -> laravel::Result<Vec<
     Ok(providers)
 }
 
-fn build_cache_key(input: &ChatCompletionInput, primary: &Provider) -> String {
+fn build_cache_key(user_id: i64, input: &ChatCompletionInput, primary: &Provider) -> String {
     let model = input.model.as_deref().unwrap_or(&primary.default_model);
     let raw = json!({
+        "user_id": user_id,
         "model": model,
         "provider": input.provider,
         "messages": input.messages,
@@ -1321,7 +1331,7 @@ pub async fn proxy_embeddings(key: GatewayKey, mut payload: Value) -> laravel::R
             .into_response());
     }
 
-    let mut providers = resolve_providers(payload["provider"].as_str()).await?;
+    let mut providers = resolve_providers(key.user_id, payload["provider"].as_str()).await?;
     providers.retain(|p| key.is_provider_allowed(&p.slug));
     if let Some(m) = payload.get("model").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty())
         && !key.is_model_allowed(m)

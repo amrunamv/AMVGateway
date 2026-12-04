@@ -13,7 +13,11 @@ pub fn routes(route: &mut Router) {
     route.get("/console", dashboard::index);
     route.get("/console/login", auth::show_login);
     route.post("/console/login", auth::login);
+    route.get("/console/register", auth::show_register);
+    route.post("/console/register", auth::register);
     route.post("/console/logout", auth::logout);
+    route.get("/console/auth/google", auth::google_redirect);
+    route.get("/console/auth/google/callback", auth::google_callback);
     route.get("/console/oauth/callback", providers::oauth_callback);
     route.get("/install.sh", async || {
         (StatusCode::OK, include_str!("../../public/install.sh"))

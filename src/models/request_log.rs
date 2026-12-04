@@ -6,6 +6,8 @@ use crate::models::GatewayKey;
 #[model]
 pub struct RequestLog {
     pub id: i64,
+    #[default]
+    pub user_id: i64,
     pub gateway_key_id: i64,
     pub provider_slug: String,
     pub model: String,

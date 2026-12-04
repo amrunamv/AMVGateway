@@ -1,7 +1,7 @@
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::http::handlers::{chat_completions, dashboard, gateway_keys, plugins, providers, skills};
+use crate::http::handlers::{auth, chat_completions, dashboard, gateway_keys, plugins, providers, skills};
 
 pub fn routes(route: &mut Router) {
     route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
@@ -41,4 +41,7 @@ pub fn routes(route: &mut Router) {
     route.post("/skills", skills::store);
     route.patch("/skills/{skill}", skills::update);
     route.delete("/skills/{skill}", skills::destroy);
+
+    route.get("/admin/users", auth::admin_list_users);
+    route.post("/admin/users/{user}/plan", auth::admin_update_user_plan);
 }

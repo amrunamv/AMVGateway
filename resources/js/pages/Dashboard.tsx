@@ -15,6 +15,26 @@ import {
     getCookie,
 } from '../types/gateway';
 
+interface CurrentUser {
+    id: number;
+    name: string;
+    email: string;
+    avatarUrl?: string | null;
+    role: string;
+    plan: string;
+    planExpiresAt?: string | null;
+    isAdmin: boolean;
+}
+
+interface AdminUserRow {
+    id: number;
+    name: string;
+    email: string;
+    role: string;
+    plan: string;
+    plan_expires_at?: string | null;
+}
+
 interface Props {
     providers: Provider[];
     gatewayKeys: GatewayKey[];
@@ -22,6 +42,7 @@ interface Props {
     skills: Skill[];
     recentLogs: RequestLog[];
     consoleToken: string;
+    currentUser?: CurrentUser | null;
     providerHealth?: Record<string, { circuitOpen: boolean; avgLatencyMs: number | null }>;
     providerKeyCounts?: Record<string, number>;
     stats: Stats;
@@ -34,6 +55,7 @@ export default function Dashboard({
     skills,
     recentLogs: initialLogs,
     consoleToken,
+    currentUser = null,
     providerHealth = {},
     providerKeyCounts = {},
     stats: initialStats,
@@ -43,6 +65,42 @@ export default function Dashboard({
     const [livePolling, setLivePolling] = useState(true);
     const [liveLogs, setLiveLogs] = useState<RequestLog[]>(initialLogs);
     const [liveStats, setLiveStats] = useState<Stats>(initialStats);
+    const [adminUsersOpen, setAdminUsersOpen] = useState(false);
+    const [adminUsers, setAdminUsers] = useState<AdminUserRow[]>([]);
+    const [adminBusyId, setAdminBusyId] = useState<number | null>(null);
+
+    async function loadAdminUsers() {
+        setAdminUsersOpen(true);
+        const res = await fetch('/api/admin/users', {
+            headers: { Accept: 'application/json', 'X-Console-Token': consoleToken },
+        });
+        if (res.ok) {
+            const body = await res.json();
+            setAdminUsers(body.data || []);
+        }
+    }
+
+    async function updateUserPlan(userId: number, plan: 'byok_pro' | 'free') {
+        setAdminBusyId(userId);
+        try {
+            const res = await fetch(`/api/admin/users/${userId}/plan`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-Console-Token': consoleToken,
+                    'X-XSRF-TOKEN': getCookie('XSRF-TOKEN'),
+                },
+                body: JSON.stringify({ plan, days: 30 }),
+            });
+            if (res.ok) {
+                const body = await res.json();
+                setAdminUsers((prev) => prev.map((u) => (u.id === userId ? body.data : u)));
+            }
+        } finally {
+            setAdminBusyId(null);
+        }
+    }
     const [activeThinking, setActiveThinking] = useState<ActiveThinking | null>(null);
 
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -931,6 +989,42 @@ export default function Dashboard({
                 </nav>
 
                 <div className="space-y-3 border-t border-slate-200 p-4">
+                    {currentUser && (
+                        <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                    <p className="truncate text-xs font-bold text-slate-900">{currentUser.name}</p>
+                                    <p className="truncate text-[11px] text-slate-500">{currentUser.email}</p>
+                                </div>
+                                <span
+                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                        currentUser.plan === 'byok_pro'
+                                            ? 'bg-indigo-100 text-indigo-700'
+                                            : 'bg-slate-100 text-slate-700'
+                                    }`}
+                                >
+                                    {currentUser.plan === 'byok_pro' ? 'BYOK Pro' : 'Free'}
+                                </span>
+                            </div>
+                            {currentUser.plan !== 'byok_pro' && !currentUser.isAdmin && (
+                                <Link
+                                    href="/#pricing"
+                                    className="mt-2 block rounded-md bg-indigo-50 px-2 py-1 text-center text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
+                                >
+                                    Upgrade Hosted BYOK (QRIS)
+                                </Link>
+                            )}
+                            {currentUser.isAdmin && (
+                                <button
+                                    type="button"
+                                    onClick={() => void loadAdminUsers()}
+                                    className="mt-2 w-full cursor-pointer rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
+                                >
+                                    Admin: Aktivasi QRIS User
+                                </button>
+                            )}
+                        </div>
+                    )}
                     <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
                         <div className="flex items-center gap-2">
                             <span
@@ -2813,6 +2907,96 @@ export default function Dashboard({
                     )}
                 </main>
             </div>
+
+            {adminUsersOpen && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+                    role="dialog"
+                    aria-modal="true"
+                >
+                    <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+                        <div className="flex items-center justify-between gap-4">
+                            <div>
+                                <h2 className="text-base font-bold text-slate-950">
+                                    Admin — Aktivasi Paket Hosted BYOK Pro (QRIS)
+                                </h2>
+                                <p className="mt-0.5 text-xs text-slate-600">
+                                    Aktifkan paket 30 hari setelah memverifikasi bukti QRIS di WhatsApp 0813-9178-2567.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setAdminUsersOpen(false)}
+                                className="cursor-pointer rounded-lg border border-slate-200 px-3 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                            >
+                                Tutup
+                            </button>
+                        </div>
+
+                        <div className="mt-4 overflow-x-auto">
+                            <table className="w-full text-left text-xs">
+                                <thead>
+                                    <tr className="border-b border-slate-200 text-slate-600">
+                                        <th className="py-2 pr-3 font-semibold">User</th>
+                                        <th className="py-2 pr-3 font-semibold">Paket</th>
+                                        <th className="py-2 text-right font-semibold">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {adminUsers.length === 0 ? (
+                                        <tr>
+                                            <td colSpan={3} className="py-6 text-center text-slate-500">
+                                                Belum ada pengguna terdaftar.
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        adminUsers.map((u) => (
+                                            <tr key={u.id} className="border-b border-slate-100">
+                                                <td className="py-2.5 pr-3">
+                                                    <p className="font-bold text-slate-900">{u.name}</p>
+                                                    <p className="text-[11px] text-slate-500">{u.email}</p>
+                                                </td>
+                                                <td className="py-2.5 pr-3">
+                                                    <span
+                                                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                                            u.plan === 'byok_pro'
+                                                                ? 'bg-emerald-100 text-emerald-800'
+                                                                : 'bg-slate-100 text-slate-700'
+                                                        }`}
+                                                    >
+                                                        {u.plan}
+                                                    </span>
+                                                </td>
+                                                <td className="py-2.5 text-right">
+                                                    {u.plan === 'byok_pro' ? (
+                                                        <button
+                                                            type="button"
+                                                            disabled={adminBusyId === u.id}
+                                                            onClick={() => void updateUserPlan(u.id, 'free')}
+                                                            className="cursor-pointer rounded-md border border-slate-300 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                                        >
+                                                            Set Free
+                                                        </button>
+                                                    ) : (
+                                                        <button
+                                                            type="button"
+                                                            disabled={adminBusyId === u.id}
+                                                            onClick={() => void updateUserPlan(u.id, 'byok_pro')}
+                                                            className="cursor-pointer rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                                                        >
+                                                            Aktifkan Pro (30 Hari)
+                                                        </button>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

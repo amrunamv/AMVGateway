@@ -1,10 +1,12 @@
-use laravel::http::StatusCode;
+use laravel::http::{IntoResponse, StatusCode};
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::validation::ValidRequest;
 use serde::Serialize;
 use serde_json::json;
 
 use crate::actions::proxy_chat::authenticate_key;
+use crate::http::middleware::console_auth::resolve_api_actor;
 use crate::models::GatewayKey;
 use crate::support::generate_gateway_token;
 
@@ -41,13 +43,20 @@ pub struct CreatedGatewayKey {
     pub plain_token: String,
 }
 
-pub async fn index() -> laravel::Result<Json<Vec<GatewayKey>>> {
-    let keys = GatewayKey::query().order_by(GatewayKey::id.desc()).get().await?;
+pub async fn index(request: Request) -> laravel::Result<Json<Vec<GatewayKey>>> {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    let keys = GatewayKey::query()
+        .filter(GatewayKey::user_id.eq(uid))
+        .order_by(GatewayKey::id.desc())
+        .get()
+        .await?;
 
     Ok(Json(keys))
 }
 
-pub async fn store(Valid(form): Valid<StoreGatewayKey>) -> laravel::Result<(StatusCode, Json<CreatedGatewayKey>)> {
+pub async fn store(input: ValidRequest<StoreGatewayKey>) -> laravel::Result<(StatusCode, Json<CreatedGatewayKey>)> {
+    let (form, request) = input.into_parts();
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
     let (plain_token, key_prefix, key_hash) = generate_gateway_token();
     let allowed_providers = form
         .allowed_providers
@@ -59,6 +68,7 @@ pub async fn store(Valid(form): Valid<StoreGatewayKey>) -> laravel::Result<(Stat
         .filter(|s| !s.is_empty());
 
     let key = create!(GatewayKey {
+        user_id: uid,
         name: form.name,
         key_prefix,
         key_hash,
@@ -74,7 +84,15 @@ pub async fn store(Valid(form): Valid<StoreGatewayKey>) -> laravel::Result<(Stat
     Ok((StatusCode::CREATED, Json(CreatedGatewayKey { key, plain_token })))
 }
 
-pub async fn update(mut key: GatewayKey, Valid(form): Valid<UpdateGatewayKey>) -> laravel::Result<Json<GatewayKey>> {
+pub async fn update(
+    mut key: GatewayKey,
+    input: ValidRequest<UpdateGatewayKey>,
+) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if key.user_id != uid {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
     let name = form.name.unwrap_or_else(|| key.name.clone());
     let daily_token_limit = form.daily_token_limit.unwrap_or(key.daily_token_limit);
     let rpm_limit = form.rpm_limit.unwrap_or(key.rpm_limit);
@@ -104,7 +122,7 @@ pub async fn update(mut key: GatewayKey, Valid(form): Valid<UpdateGatewayKey>) -
     })
     .await?;
 
-    Ok(Json(key))
+    Ok(Json(key).into_response())
 }
 
 pub async fn usage(request: Request) -> laravel::Result<Response> {
@@ -138,7 +156,11 @@ pub async fn usage(request: Request) -> laravel::Result<Response> {
     .into_response())
 }
 
-pub async fn destroy(key: GatewayKey) -> laravel::Result<StatusCode> {
+pub async fn destroy(key: GatewayKey, request: Request) -> laravel::Result<StatusCode> {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if key.user_id != uid {
+        return Ok(StatusCode::NOT_FOUND);
+    }
     key.delete().await?;
 
     Ok(StatusCode::NO_CONTENT)

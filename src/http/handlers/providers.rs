@@ -7,9 +7,11 @@ use laravel::http::{IntoResponse, StatusCode, client};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::ToSpan;
+use laravel::validation::ValidRequest;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::http::middleware::console_auth::resolve_api_actor;
 use crate::models::Provider;
 use crate::support::{sha256_hex, validate_external_url};
 
@@ -35,6 +37,7 @@ fn pkce_challenge_s256(verifier: &str) -> String {
 
 #[derive(Clone)]
 struct PendingOAuth {
+    user_id: i64,
     name: String,
     slug: String,
     base_url: String,
@@ -117,7 +120,7 @@ fn url_decode(input: &str) -> String {
 pub struct StoreProvider {
     #[validate(required, max_length(100))]
     pub name: String,
-    #[validate(required, max_length(60), unique(Provider::slug))]
+    #[validate(required, max_length(60))]
     pub slug: String,
     #[validate(required, url)]
     pub base_url: String,
@@ -161,8 +164,10 @@ pub struct OAuthStartInput {
     pub scope: Option<String>,
 }
 
-pub async fn index() -> laravel::Result<Json<Vec<Provider>>> {
+pub async fn index(request: Request) -> laravel::Result<Json<Vec<Provider>>> {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
     let providers = Provider::query()
+        .filter(Provider::user_id.eq(uid))
         .order_by(Provider::priority.asc())
         .order_by(Provider::id.asc())
         .get()
@@ -172,8 +177,24 @@ pub async fn index() -> laravel::Result<Json<Vec<Provider>>> {
 }
 
 pub async fn store(
-    Valid(form): Valid<StoreProvider>,
+    input: ValidRequest<StoreProvider>,
 ) -> Result<(StatusCode, Json<Provider>), (StatusCode, Json<Value>)> {
+    let (form, request) = input.into_parts();
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if Provider::query()
+        .filter(Provider::user_id.eq(uid))
+        .filter(Provider::slug.eq(form.slug.as_str()))
+        .first()
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "message": "Slug provider sudah digunakan di akun Anda." })),
+        ));
+    }
     if let Err(msg) = validate_external_url(&form.base_url, true) {
         return Err((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": msg }))));
     }
@@ -185,6 +206,7 @@ pub async fn store(
         .unwrap_or_else(|| "api_key".to_string());
 
     let provider = create!(Provider {
+        user_id: uid,
         name: form.name,
         slug: form.slug,
         base_url: form.base_url,
@@ -210,7 +232,16 @@ pub async fn store(
     Ok((StatusCode::CREATED, Json(provider)))
 }
 
-pub async fn update(mut provider: Provider, Valid(form): Valid<ToggleProvider>) -> laravel::Result<Json<Provider>> {
+pub async fn update(
+    mut provider: Provider,
+    input: ValidRequest<ToggleProvider>,
+) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if provider.user_id != uid {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
+
     let is_active = form.is_active.unwrap_or(provider.is_active);
     let name = form.name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| provider.name.clone());
     let base_url = form.base_url.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| provider.base_url.clone());
@@ -231,16 +262,27 @@ pub async fn update(mut provider: Provider, Valid(form): Valid<ToggleProvider>) 
     })
     .await?;
 
-    Ok(Json(provider))
+    Ok(Json(provider).into_response())
 }
 
-pub async fn destroy(provider: Provider) -> laravel::Result<StatusCode> {
+pub async fn destroy(provider: Provider, request: Request) -> laravel::Result<StatusCode> {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if provider.user_id != uid {
+        return Ok(StatusCode::NOT_FOUND);
+    }
     provider.delete().await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn test_connection(mut provider: Provider) -> laravel::Result<(StatusCode, Json<Value>)> {
+pub async fn test_connection(
+    mut provider: Provider,
+    request: Request,
+) -> laravel::Result<(StatusCode, Json<Value>)> {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if provider.user_id != uid {
+        return Ok((StatusCode::NOT_FOUND, Json(json!({ "ok": false, "message": "Provider tidak ditemukan." }))));
+    }
     refresh_provider_token_if_needed(&mut provider).await;
     let base_clean = provider.base_url.trim_end_matches('/');
     let models_url = if provider.auth_type == "oauth" && base_clean.contains("generativelanguage.googleapis.com") && base_clean.ends_with("/openai") {
@@ -318,7 +360,9 @@ pub async fn test_connection(mut provider: Provider) -> laravel::Result<(StatusC
     }
 }
 
-pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+pub async fn oauth_start(input: ValidRequest<OAuthStartInput>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let (form, request) = input.into_parts();
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
     let state = sha256_hex(&format!("{}:{}", laravel::str::random(32), now_epoch_secs()));
     let app_url = std::env::var("APP_URL").unwrap_or_else(|_| "https://ai.amvsd.id".to_string());
     let redirect_uri = format!("{}/console/oauth/callback", app_url.trim_end_matches('/'));
@@ -334,6 +378,7 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
             guard.insert(
                 state.clone(),
                 PendingOAuth {
+                    user_id: uid,
                     name: form.name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "OpenRouter".to_string()),
                     slug: form.slug.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "openrouter".to_string()),
                     base_url: form.base_url.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "https://openrouter.ai/api/v1".to_string()),
@@ -385,6 +430,7 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
                 guard.insert(
                     state.clone(),
                     PendingOAuth {
+                        user_id: uid,
                         name: form.name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "GitHub Copilot".to_string()),
                         slug: form.slug.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "copilot".to_string()),
                         base_url: form.base_url.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "https://api.githubcopilot.com".to_string()),
@@ -442,6 +488,7 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
             guard.insert(
                 state.clone(),
                 PendingOAuth {
+                    user_id: uid,
                     name: form.name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| def_name.to_string()),
                     slug: form.slug.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| def_slug.to_string()),
                     base_url: form.base_url.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| def_base.to_string()),
@@ -532,6 +579,7 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
         guard.insert(
             state.clone(),
             PendingOAuth {
+                user_id: uid,
                 name,
                 slug,
                 base_url,
@@ -703,14 +751,18 @@ pub async fn sync_provider_models(provider: &mut Provider) -> Vec<String> {
     models
 }
 
-pub async fn sync_models_endpoint(mut provider: Provider) -> Json<Value> {
+pub async fn sync_models_endpoint(mut provider: Provider, request: Request) -> Response {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    if provider.user_id != uid {
+        return (StatusCode::NOT_FOUND, Json(json!({ "ok": false, "message": "Provider tidak ditemukan." }))).into_response();
+    }
     let models = sync_provider_models(&mut provider).await;
     Json(json!({
         "ok": !models.is_empty(),
         "default_model": provider.default_model,
         "models_count": models.len(),
         "models": models,
-    }))
+    })).into_response()
 }
 
 pub async fn oauth_callback(request: Request) -> Response {
@@ -764,6 +816,7 @@ pub async fn oauth_callback(request: Request) -> Response {
                 .into_response();
         };
         if let Ok(Some(mut existing)) = Provider::query()
+            .filter(Provider::user_id.eq(pending.user_id))
             .filter(Provider::slug.eq(pending.slug.as_str()))
             .first()
             .await
@@ -781,6 +834,7 @@ pub async fn oauth_callback(request: Request) -> Response {
             .await;
         } else {
             let _ = create!(Provider {
+                user_id: pending.user_id,
                 name: pending.name,
                 slug: pending.slug,
                 base_url: pending.base_url,
@@ -834,6 +888,7 @@ pub async fn oauth_callback(request: Request) -> Response {
     let expires_at = now_epoch_secs() + expires_in;
 
     if let Ok(Some(mut existing)) = Provider::query()
+        .filter(Provider::user_id.eq(pending.user_id))
         .filter(Provider::slug.eq(pending.slug.as_str()))
         .first()
         .await
@@ -857,6 +912,7 @@ pub async fn oauth_callback(request: Request) -> Response {
         .await;
     } else {
         let _ = create!(Provider {
+            user_id: pending.user_id,
             name: pending.name,
             slug: pending.slug,
             base_url: pending.base_url,
@@ -894,7 +950,9 @@ pub struct OAuthExchangeInput {
     pub priority: Option<i64>,
 }
 
-pub async fn oauth_exchange(Valid(form): Valid<OAuthExchangeInput>) -> Result<Json<Provider>, (StatusCode, Json<Value>)> {
+pub async fn oauth_exchange(input: ValidRequest<OAuthExchangeInput>) -> Result<Json<Provider>, (StatusCode, Json<Value>)> {
+    let (form, request) = input.into_parts();
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
     if let Some(direct_access) = form.access_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let slug = form.slug.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "consumer-oauth".to_string());
         let name = form.name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| slug.clone());
@@ -902,7 +960,12 @@ pub async fn oauth_exchange(Valid(form): Valid<OAuthExchangeInput>) -> Result<Js
         let default_model = form.default_model.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "gpt-4o-mini".to_string());
         let refresh = form.refresh_token.filter(|s| !s.trim().is_empty());
         let expires_at = now_epoch_secs() + 3600;
-        let saved = if let Ok(Some(mut existing)) = Provider::query().filter(Provider::slug.eq(slug.as_str())).first().await {
+        let saved = if let Ok(Some(mut existing)) = Provider::query()
+            .filter(Provider::user_id.eq(uid))
+            .filter(Provider::slug.eq(slug.as_str()))
+            .first()
+            .await
+        {
             let _ = update!(existing {
                 api_key: Some(direct_access.to_string()),
                 refresh_token: refresh.or_else(|| existing.refresh_token.clone()),
@@ -915,6 +978,7 @@ pub async fn oauth_exchange(Valid(form): Valid<OAuthExchangeInput>) -> Result<Js
             existing
         } else {
             create!(Provider {
+                user_id: uid,
                 name,
                 slug,
                 base_url,
@@ -1005,6 +1069,7 @@ pub async fn oauth_exchange(Valid(form): Valid<OAuthExchangeInput>) -> Result<Js
     let expires_at = now_epoch_secs() + expires_in;
 
     let saved = if let Ok(Some(mut existing)) = Provider::query()
+        .filter(Provider::user_id.eq(pending.user_id))
         .filter(Provider::slug.eq(pending.slug.as_str()))
         .first()
         .await
@@ -1023,6 +1088,7 @@ pub async fn oauth_exchange(Valid(form): Valid<OAuthExchangeInput>) -> Result<Js
         existing
     } else {
         create!(Provider {
+            user_id: pending.user_id,
             name: pending.name,
             slug: pending.slug,
             base_url: pending.base_url,

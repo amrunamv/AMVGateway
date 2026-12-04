@@ -58,7 +58,11 @@ impl LogGatewayRequest {
             estimate_cost_usd_micros(&self.model, self.prompt_tokens, self.completion_tokens)
         };
 
+        let key_opt = GatewayKey::find(key_id).await?;
+        let tenant_user_id = key_opt.as_ref().map(|k| k.user_id).unwrap_or(0);
+
         create!(RequestLog {
+            user_id: tenant_user_id,
             gateway_key_id: key_id,
             provider_slug: self.provider_slug,
             model: self.model,
@@ -74,7 +78,7 @@ impl LogGatewayRequest {
         .await?;
 
         if total > 0
-            && let Some(mut key) = GatewayKey::find(key_id).await?
+            && let Some(mut key) = key_opt
         {
             let updated_total = key.tokens_used_today + total;
             update!(key {
