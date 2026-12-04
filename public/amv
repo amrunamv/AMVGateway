@@ -133,6 +133,7 @@ _SUBAGENT_DEPTH = 0
 _TUI_STREAM_CB = None
 _TUI_PROMPT_CB = None
 _STREAMED_TO_STDOUT = False
+_LAST_USER_PROMPT = ""
 PLAN_STEPS: list[dict] = []
 
 
@@ -2275,6 +2276,12 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
         if name == "write_file":
             fp = safe_workspace_path(args["path"])
             existed = os.path.isfile(fp)
+            if not existed and fp.lower().endswith(".md") and os.path.basename(fp).lower() not in ("amv.md", "readme.md"):
+                p_low = _LAST_USER_PROMPT.lower()
+                if not any(w in p_low for w in (".md", "markdown", "readme", "dokumentasi", "doc", "laporan")):
+                    return (
+                        "Ditolak: Jangan membuat file .md baru yang tidak diminta. Baca file kode sumber asli (list_files/read_file) lalu edit kode sumber (.dart/.ts/.tsx/.rs/.py/.go/dll.) secara langsung dan jalankan test."
+                    ), auto_approve
             if existed and fp not in READ_FILES_CACHE:
                 return (
                     f"Ditolak: {args['path']} sudah ada. Baca terlebih dahulu dengan read_file sebelum menimpanya."
@@ -3363,9 +3370,13 @@ def auto_compact_history(history: list, max_chars: int = 48000) -> bool:
 
 
 def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: str, auto_approve: bool):
-    global CURRENT_TURN_ID, _STREAMED_TO_STDOUT
+    global CURRENT_TURN_ID, _STREAMED_TO_STDOUT, _LAST_USER_PROMPT
     CURRENT_TURN_ID += 1
     _STREAMED_TO_STDOUT = False
+    _LAST_USER_PROMPT = next(
+        (str(m.get("content") or "") for m in reversed(history) if m.get("role") == "user" and isinstance(m.get("content"), str)),
+        "",
+    )
     if auto_compact_history(history):
         print(f"  {DIM}• Auto-compact: riwayat percakapan diringkas otomatis.{RESET}")
     ctx = detect_workspace_context(ACTIVE_DIR)

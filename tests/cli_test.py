@@ -332,6 +332,20 @@ class AmvCliTests(unittest.TestCase):
             ok_r, _ = self.cli.manage_worktree("remove", "feat-x", tmp)
             self.assertTrue(ok_r)
 
+    def test_write_file_blocks_unrequested_markdown_slop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = self.cli.ACTIVE_DIR
+            old_prompt = self.cli._LAST_USER_PROMPT
+            self.cli.ACTIVE_DIR = tmp
+            self.cli._LAST_USER_PROMPT = "kembangkan project saya"
+            try:
+                out, _ = self.cli.execute_tool("write_file", {"path": "PLAN.md", "content": "# Fake Plan"}, "agent", True)
+                self.assertIn("Ditolak", out)
+                self.assertFalse(os.path.exists(os.path.join(tmp, "PLAN.md")))
+            finally:
+                self.cli.ACTIVE_DIR = old_dir
+                self.cli._LAST_USER_PROMPT = old_prompt
+
 
 if __name__ == "__main__":
     unittest.main()
