@@ -3495,6 +3495,10 @@ def _tui_read_key() -> str:
                 return "MOUSE_UP"
             if seq.startswith(b"[<65;"):
                 return "MOUSE_DOWN"
+            if seq.startswith(b"[<0;") and seq.endswith(b"M"):
+                parts_m = seq[4:-1].decode("ascii", errors="ignore").split(";")
+                if len(parts_m) == 2 and parts_m[0].isdigit() and parts_m[1].isdigit():
+                    return f"MOUSE_CLICK:{parts_m[0]}:{parts_m[1]}"
             if seq in (b"m", b"M"):
                 return "ALT_M"
             if seq == b"[A" or seq == b"OA":
@@ -3862,6 +3866,16 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 sel_idx = (sel_idx - 1) % len(cur_items)
             elif pk in ("DOWN", "MOUSE_DOWN") and cur_items:
                 sel_idx = (sel_idx + 1) % len(cur_items)
+            elif pk.startswith("MOUSE_CLICK:") and cur_items:
+                try:
+                    _, mc_s, mr_s = pk.split(":")
+                    mc, mr = int(mc_s), int(mr_s)
+                    if left_c <= mc <= left_c + box_w - 1 and (top_r + 2) <= mr < (top_r + 2 + max_vis):
+                        clicked_i = start_i + (mr - (top_r + 2))
+                        if 0 <= clicked_i < len(cur_items):
+                            return cur_items[clicked_i][0]
+                except Exception:
+                    pass
             elif pk == "PGUP" and cur_items:
                 sel_idx = max(0, sel_idx - max_vis)
             elif pk == "PGDN" and cur_items:
@@ -3936,6 +3950,11 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
             if key == "ENTER":
                 need_full_render = True
                 text = "".join(input_buf).strip()
+                if text.startswith("/") and " " not in text:
+                    matches = [c for c in SLASH_COMMANDS if c.startswith(text.lower())]
+                    if matches and (text.lower() not in matches or slash_sel > 0):
+                        text = matches[max(0, min(slash_sel, len(matches) - 1))]
+                slash_sel = 0
                 input_buf.clear()
                 cursor = 0
                 if not text:
@@ -4233,11 +4252,33 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     session_tokens += tok
                     scroll_offset = 0
                     status_msg = f"Selesai · {used_prov} · {used_model} · {ms}ms · {tok} tok"
+            elif key.startswith("MOUSE_CLICK:"):
+                raw_cur = "".join(input_buf)
+                if raw_cur.startswith("/") and " " not in raw_cur:
+                    matches = [c for c in SLASH_COMMANDS if c.startswith(raw_cur.lower())]
+                    if matches:
+                        try:
+                            _, mc_s, mr_s = key.split(":")
+                            mr = int(mr_s)
+                            tsize = shutil.get_terminal_size((80, 24))
+                            h_cur = max(12, tsize.lines)
+                            max_s = min(8, len(matches))
+                            start_s = min(max(0, len(matches) - max_s), max(0, slash_sel - max_s // 2))
+                            top_r = max(2, h_cur - 3 - max_s - 1)
+                            if (top_r + 1) <= mr <= (top_r + max_s):
+                                clicked_cmd = matches[start_s + (mr - (top_r + 1))]
+                                input_buf = list(clicked_cmd)
+                                cursor = len(input_buf)
+                                slash_sel = 0
+                                need_full_render = True
+                        except Exception:
+                            pass
             elif key == "BACKSPACE":
                 if cursor > 0:
                     was_slash = bool(input_buf and input_buf[0] == "/")
                     del input_buf[cursor - 1]
                     cursor -= 1
+                    slash_sel = 0
                     if was_slash or (input_buf and input_buf[0] == "/"):
                         need_full_render = True
             elif key == "LEFT":
