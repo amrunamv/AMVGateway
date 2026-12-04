@@ -11,6 +11,7 @@ pub fn routes(route: &mut Router) {
 
     route.get("/v1/models", chat_completions::models);
     route.post("/v1/chat/completions", chat_completions::store);
+    route.post("/v1/responses", chat_completions::responses);
     route.post("/v1/messages", chat_completions::messages);
     route.post("/v1/embeddings", chat_completions::embeddings);
     route.get("/v1/usage", gateway_keys::usage);

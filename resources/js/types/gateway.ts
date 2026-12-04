@@ -18,6 +18,9 @@ export interface GatewayKey {
     key_prefix: string;
     daily_token_limit: number;
     tokens_used_today: number;
+    rpm_limit?: number;
+    allowed_providers?: string | null;
+    allowed_models?: string | null;
     is_active: boolean;
 }
 
@@ -51,6 +54,7 @@ export interface RequestLog {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
+    cost_usd_micros?: number;
     latency_ms: number;
     status_code: number;
     cached: boolean;
@@ -67,6 +71,7 @@ export interface Stats {
     totalRequests: number;
     cacheHits: number;
     totalTokens: number;
+    totalCostUsd?: number;
     activeProviders: number;
     activePlugins: number;
     activeSkills: number;
@@ -142,5 +147,14 @@ export const PLUGIN_CATALOG = [
         hook: 'post_response',
         description: 'Mengirim notifikasi webhook saat terjadi error 5xx atau kuota token hampir habis.',
         config_json: JSON.stringify({ webhook_url: '', on_status: [500, 502, 503] }, null, 2),
+    },
+    {
+        name: 'Model Router',
+        slug: 'model-router',
+        version: '1.0.0',
+        source: 'catalog',
+        hook: 'pre_request',
+        description: 'Routing cerdas (priority / lowest_latency) dan alias nama model.',
+        config_json: JSON.stringify({ strategy: 'priority', aliases: { fast: 'gpt-4o-mini' } }, null, 2),
     },
 ];

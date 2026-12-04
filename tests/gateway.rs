@@ -283,3 +283,61 @@ async fn anthropic_messages_endpoint_proxies_and_translates(app: Application) {
         .assert_json_path("content.0.text", "Halo Anthropic!");
     http.assert_sent_count(1);
 }
+
+#[laravel::test]
+async fn openai_responses_endpoint_proxies_and_translates(app: Application) {
+    let http = client::fake().with(
+        "openai.example.test/v1/chat/completions",
+        json!({
+            "id": "chatcmpl-resp-1",
+            "model": "gpt-4o-mini",
+            "choices": [{
+                "index": 0,
+                "finish_reason": "stop",
+                "message": { "role": "assistant", "content": "Halo Responses API!" }
+            }],
+            "usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 6,
+                "total_tokens": 11
+            }
+        }),
+    );
+
+    create!(Provider {
+        name: "OpenAI".to_string(),
+        slug: "openai".to_string(),
+        base_url: "https://openai.example.test/v1".to_string(),
+        api_key: Some("sk-1".to_string()),
+        default_model: "gpt-4o-mini".to_string(),
+        priority: 10,
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    let raw_token = "amv_resp_test_key_123456";
+    create!(GatewayKey {
+        name: "Responses Client".to_string(),
+        key_prefix: "amv_resp_tes".to_string(),
+        key_hash: sha256_hex(raw_token),
+        daily_token_limit: 5000,
+        tokens_used_today: 0,
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    app.post("/api/v1/responses")
+        .header("authorization", format!("Bearer {raw_token}"))
+        .json(json!({
+            "model": "gpt-4o-mini",
+            "instructions": "Be brief",
+            "input": "Halo"
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path("object", "response")
+        .assert_json_path("output_text", "Halo Responses API!");
+    http.assert_sent_count(1);
+}

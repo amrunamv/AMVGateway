@@ -315,3 +315,141 @@ pub async fn messages(input: ValidRequest<AnthropicMessagesInput>) -> laravel::R
         other => Ok(other.into_response()),
     }
 }
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct OpenAiResponsesInput {
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub instructions: Option<String>,
+    #[validate(required)]
+    pub input: Value,
+    pub tools: Option<Vec<Value>>,
+    pub temperature: Option<f64>,
+    pub max_output_tokens: Option<u32>,
+    pub stream: Option<bool>,
+}
+
+pub async fn responses(input: ValidRequest<OpenAiResponsesInput>) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let Some(key) = authenticate_key(request.bearer_token()).await? else {
+        return Ok((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": { "message": "Invalid or inactive AMVGateway API key." } })),
+        )
+            .into_response());
+    };
+
+    let mut chat_messages: Vec<ChatMessage> = Vec::new();
+    if let Some(instr) = form.instructions.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        chat_messages.push(ChatMessage {
+            role: "system".to_string(),
+            content: Some(json!(instr)),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+        });
+    }
+
+    match form.input {
+        Value::String(text) => {
+            chat_messages.push(ChatMessage {
+                role: "user".to_string(),
+                content: Some(json!(text)),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+            });
+        }
+        Value::Array(items) => {
+            for item in items {
+                let role = item
+                    .get("role")
+                    .and_then(|r| r.as_str())
+                    .unwrap_or("user")
+                    .to_string();
+                let content = item.get("content").cloned();
+                chat_messages.push(ChatMessage {
+                    role,
+                    content,
+                    tool_calls: None,
+                    tool_call_id: None,
+                    name: None,
+                });
+            }
+        }
+        other => {
+            chat_messages.push(ChatMessage {
+                role: "user".to_string(),
+                content: Some(json!(other.to_string())),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+            });
+        }
+    }
+
+    let chat_input = ChatCompletionInput {
+        model: form.model,
+        provider: form.provider,
+        skill: None,
+        messages: chat_messages,
+        tools: form.tools,
+        tool_choice: None,
+        temperature: form.temperature,
+        max_tokens: form.max_output_tokens,
+        stream: form.stream,
+    };
+
+    match proxy_chat(key, chat_input).await? {
+        ProxyOutcome::Json {
+            status,
+            body,
+            cached,
+            provider,
+        } => {
+            let text = body["choices"][0]["message"]["content"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
+            let model = body["model"].as_str().unwrap_or("unknown").to_string();
+            let input_tokens = body["usage"]["prompt_tokens"].as_i64().unwrap_or(0);
+            let output_tokens = body["usage"]["completion_tokens"].as_i64().unwrap_or(0);
+            let total_tokens = body["usage"]["total_tokens"]
+                .as_i64()
+                .unwrap_or(input_tokens + output_tokens);
+            let id = body["id"]
+                .as_str()
+                .map(|s| format!("resp_{s}"))
+                .unwrap_or_else(|| "resp_amvgateway".to_string());
+
+            Ok((
+                status,
+                Json(json!({
+                    "id": id,
+                    "object": "response",
+                    "status": "completed",
+                    "model": model,
+                    "output_text": text,
+                    "output": [{
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{
+                            "type": "output_text",
+                            "text": text
+                        }]
+                    }],
+                    "usage": {
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens,
+                        "total_tokens": total_tokens
+                    }
+                })),
+            )
+                .with_header("x-amv-cache", if cached { "HIT" } else { "MISS" })
+                .with_header("x-amv-provider", provider)
+                .into_response())
+        }
+        other => Ok(other.into_response()),
+    }
+}

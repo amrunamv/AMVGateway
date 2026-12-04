@@ -63,6 +63,9 @@ export default function Dashboard({
     // Gateway Key state
     const [keyName, setKeyName] = useState('');
     const [dailyLimit, setDailyLimit] = useState(100000);
+    const [rpmLimit, setRpmLimit] = useState(60);
+    const [allowedProviders, setAllowedProviders] = useState('');
+    const [allowedModels, setAllowedModels] = useState('');
 
     // Plugin state
     const [pluginName, setPluginName] = useState('');
@@ -131,6 +134,7 @@ export default function Dashboard({
                         totalRequests: data.stats.totalRequests ?? prev.totalRequests,
                         cacheHits: data.stats.cacheHits ?? prev.cacheHits,
                         totalTokens: data.stats.totalTokens ?? prev.totalTokens,
+                        totalCostUsd: data.stats.totalCostUsd ?? prev.totalCostUsd,
                     }));
                 }
             } catch {
@@ -320,6 +324,9 @@ export default function Dashboard({
             body: JSON.stringify({
                 name: keyName,
                 daily_token_limit: Number(dailyLimit),
+                rpm_limit: Number(rpmLimit),
+                allowed_providers: allowedProviders.trim() || undefined,
+                allowed_models: allowedModels.trim() || undefined,
             }),
         });
         if (!res.ok) {
@@ -331,6 +338,8 @@ export default function Dashboard({
         setCreatedToken(data.plain_token);
         setPgKey(data.plain_token);
         setKeyName('');
+        setAllowedProviders('');
+        setAllowedModels('');
         notifySuccess('Gateway API Key berhasil dibuat.');
         router.reload();
     }
@@ -752,9 +761,10 @@ export default function Dashboard({
                         </div>
                     )}
 
-                    <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                    <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
                         <StatCard label="Total Requests" value={liveStats.totalRequests.toLocaleString()} />
                         <StatCard label="Total Tokens" value={liveStats.totalTokens.toLocaleString()} />
+                        <StatCard label="Est. Cost" value={`$${(liveStats.totalCostUsd ?? 0).toFixed(4)}`} />
                         <StatCard label="Cache Hits" value={liveStats.cacheHits.toLocaleString()} />
                         <StatCard label="Active Providers" value={String(liveStats.activeProviders)} />
                         <StatCard label="Active Plugins" value={String(liveStats.activePlugins)} />
@@ -1405,6 +1415,9 @@ export default function Dashboard({
                                                         <p className="text-xs tabular-nums text-slate-600">
                                                             Kuota: {k.tokens_used_today.toLocaleString()} /{' '}
                                                             {k.daily_token_limit.toLocaleString()} token ({pct}%)
+                                                            {' · '}RPM: {k.rpm_limit ?? 60}
+                                                            {k.allowed_providers ? ` · Providers: ${k.allowed_providers}` : ''}
+                                                            {k.allowed_models ? ` · Models: ${k.allowed_models}` : ''}
                                                         </p>
                                                     </div>
                                                     <button
@@ -1443,6 +1456,26 @@ export default function Dashboard({
                                     value={dailyLimit}
                                     onChange={(e) => setDailyLimit(Number(e.target.value))}
                                     className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                />
+                                <input
+                                    type="number"
+                                    min={0}
+                                    placeholder="Batas RPM (0 = unlimited)"
+                                    value={rpmLimit}
+                                    onChange={(e) => setRpmLimit(Number(e.target.value))}
+                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                />
+                                <input
+                                    placeholder="Allowed Providers (opsional, e.g. openai,gemini)"
+                                    value={allowedProviders}
+                                    onChange={(e) => setAllowedProviders(e.target.value)}
+                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                />
+                                <input
+                                    placeholder="Allowed Models (opsional, e.g. gpt-4o-*)"
+                                    value={allowedModels}
+                                    onChange={(e) => setAllowedModels(e.target.value)}
+                                    className="col-span-2 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
                                 />
                                 <button
                                     type="submit"

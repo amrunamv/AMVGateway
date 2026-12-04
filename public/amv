@@ -37,7 +37,7 @@ if os.name == "nt":
 
 CONFIG_PATH = os.path.expanduser("~/.config/amv/config.json")
 GLOBAL_SKILLS_DIR = os.path.expanduser("~/.config/amv/skills")
-CLI_VERSION = "2.7.0"
+CLI_VERSION = "2.8.0"
 CLI_CHANGELOG = [
     ("2.6.0", "2026-12-04", [
         "MCP Client (.amv/mcp.json & /mcp) untuk koneksi server MCP eksternal (stdio JSON-RPC)",
@@ -389,6 +389,62 @@ def generate_amv_md(root: str) -> str:
         "- Selalu baca file terkait sebelum mengedit.\n"
         "- Jalankan test/linter yang relevan setelah melakukan perubahan.\n"
     )
+
+
+def checkpoints_dir_for(root: str) -> str:
+    return os.path.join(memory_dir_for(root), "checkpoints")
+
+
+def create_checkpoint(root: str, label: str = "") -> dict:
+    if not os.path.isdir(os.path.join(root, ".git")):
+        raise RuntimeError("Checkpoint membutuhkan repositori Git (.git) di workspace.")
+    cdir = checkpoints_dir_for(root)
+    os.makedirs(cdir, exist_ok=True)
+    cid = f"cp-{int(time.time())}-{uuid.uuid4().hex[:6]}"
+    head_p = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, timeout=5)
+    head = head_p.stdout.strip() if head_p.returncode == 0 else ""
+    stash_p = subprocess.run(["git", "stash", "create"], cwd=root, capture_output=True, text=True, timeout=5)
+    stash_ref = stash_p.stdout.strip() if stash_p.returncode == 0 else ""
+    meta = {
+        "id": cid,
+        "label": label or "manual checkpoint",
+        "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "head": head,
+        "git_ref": stash_ref or head,
+    }
+    with open(os.path.join(cdir, f"{cid}.json"), "w", encoding="utf-8") as fh:
+        json.dump(meta, fh, ensure_ascii=False, indent=2)
+    return meta
+
+
+def list_checkpoints(root: str) -> list[dict]:
+    cdir = checkpoints_dir_for(root)
+    if not os.path.isdir(cdir):
+        return []
+    out = []
+    for fn in sorted(os.listdir(cdir), reverse=True):
+        if fn.endswith(".json"):
+            try:
+                with open(os.path.join(cdir, fn), "r", encoding="utf-8") as fh:
+                    out.append(json.load(fh))
+            except Exception:
+                pass
+    return out
+
+
+def restore_checkpoint(root: str, cid: str) -> dict:
+    path = os.path.join(checkpoints_dir_for(root), f"{cid}.json")
+    if not os.path.isfile(path):
+        raise RuntimeError(f"Checkpoint tidak ditemukan: {cid}")
+    with open(path, "r", encoding="utf-8") as fh:
+        meta = json.load(fh)
+    ref = meta.get("git_ref") or meta.get("head")
+    if not ref:
+        raise RuntimeError("Checkpoint tidak memiliki referensi Git yang valid.")
+    proc = subprocess.run(["git", "checkout", ref, "--", "."], cwd=root, capture_output=True, text=True, timeout=15)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "Gagal memulihkan checkpoint.")
+    return meta
 
 
 def sessions_dir_for(root: str) -> str:
@@ -1827,6 +1883,8 @@ SLASH_COMMANDS = [
     "/artifacts",
     "/web",
     "/fork",
+    "/checkpoint",
+    "/restore",
     "/sessions",
     "/resume",
     "/hook",
@@ -2202,6 +2260,8 @@ def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=N
     tc_acc: dict[int, dict] = {}
     used_model = model
     tokens = 0
+    in_code_block = False
+    line_buf = ""
     thinking = ThinkingIndicator(f"Thinking ({model})")
     thinking.start()
     try:
@@ -2225,7 +2285,15 @@ def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=N
                         thinking.stop()
                         if not chunks and sys.stdout.isatty():
                             sys.stdout.write(f"\n{PINK}{BOLD}amv{RESET} {DIM}({used_model}) ›{RESET} ")
-                        sys.stdout.write(content_part)
+                        line_buf += content_part
+                        if "```" in line_buf:
+                            in_code_block = not in_code_block
+                            line_buf = line_buf.replace("```", "", 1)
+                            sys.stdout.write(f"{CYAN if in_code_block else RESET}{content_part}")
+                        else:
+                            if "\n" in line_buf:
+                                line_buf = line_buf.rsplit("\n", 1)[-1]
+                            sys.stdout.write(content_part)
                         sys.stdout.flush()
                         chunks.append(content_part)
                     for tc_delta in delta.get("tool_calls") or []:
@@ -2792,6 +2860,34 @@ def main() -> int:
         user_input = raw_text.strip()
         if not user_input:
             continue
+
+        if user_input.startswith('"""') and not (len(user_input) > 3 and user_input.endswith('"""')):
+            ml_lines = [user_input[3:]]
+            while True:
+                act_m, part_m = read_interactive_input(f"{DIM}... › {RESET}", cmd_history)
+                if act_m == "exit":
+                    break
+                if part_m.rstrip().endswith('"""'):
+                    ml_lines.append(part_m.rstrip()[:-3])
+                    break
+                ml_lines.append(part_m)
+            user_input = "\n".join(ml_lines).strip()
+            if not user_input:
+                continue
+        elif user_input.endswith("\\"):
+            ml_lines = [user_input[:-1]]
+            while True:
+                act_m, part_m = read_interactive_input(f"{DIM}... › {RESET}", cmd_history)
+                if act_m == "exit":
+                    break
+                if part_m.rstrip().endswith("\\"):
+                    ml_lines.append(part_m.rstrip()[:-1])
+                else:
+                    ml_lines.append(part_m)
+                    break
+            user_input = "\n".join(ml_lines).strip()
+            if not user_input:
+                continue
         if not cmd_history or cmd_history[-1] != user_input:
             cmd_history.append(user_input)
 
@@ -2905,6 +3001,37 @@ def main() -> int:
                 continue
             if cmd == "/session":
                 print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
+                continue
+            if cmd == "/checkpoint":
+                if arg.lower() == "list":
+                    cps = list_checkpoints(ACTIVE_DIR)
+                    if not cps:
+                        print(f"  {DIM}Belum ada checkpoint tersimpan.{RESET}\n")
+                    else:
+                        print(f"  {BOLD}Checkpoints ({len(cps)}):{RESET}")
+                        for cp in cps[:15]:
+                            print(f"    • {CYAN}{cp['id']}{RESET} {DIM}({cp['created_at']}){RESET} — {cp['label']}")
+                        print()
+                else:
+                    try:
+                        cp = create_checkpoint(ACTIVE_DIR, arg)
+                        print(f"  {GREEN}✓ Checkpoint dibuat:{RESET} {CYAN}{cp['id']}{RESET} ({cp['label']})\n")
+                    except Exception as exc:
+                        print(f"  {RED}Gagal membuat checkpoint:{RESET} {exc}\n")
+                continue
+            if cmd == "/restore":
+                if not arg:
+                    cps = list_checkpoints(ACTIVE_DIR)
+                    if not cps:
+                        print(f"  {DIM}Belum ada checkpoint. Buat dengan /checkpoint [label]{RESET}\n")
+                    else:
+                        print(f"  {YELLOW}Gunakan:{RESET} /restore <checkpoint-id> (terbaru: {CYAN}{cps[0]['id']}{RESET})\n")
+                    continue
+                try:
+                    meta = restore_checkpoint(ACTIVE_DIR, arg)
+                    print(f"  {GREEN}✓ Workspace dipulihkan ke checkpoint:{RESET} {CYAN}{meta['id']}{RESET} ({meta['label']})\n")
+                except Exception as exc:
+                    print(f"  {RED}Gagal memulihkan checkpoint:{RESET} {exc}\n")
                 continue
             if cmd == "/jobs":
                 parts_j = arg.split() if arg else []

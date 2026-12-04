@@ -95,7 +95,7 @@ class AmvCliTests(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("2.7.0", proc.stdout)
+        self.assertIn("2.8.0", proc.stdout)
 
     def test_dangerous_command_guard(self):
         self.assertIsNotNone(self.cli._is_dangerous_command("rm -rf /"))
@@ -167,6 +167,29 @@ class AmvCliTests(unittest.TestCase):
             self.assertIn("maksimal 2", out)
         finally:
             self.cli._SUBAGENT_DEPTH = old_depth
+
+    def test_git_checkpoint_and_restore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init"], cwd=tmp, check=True, capture_output=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=tmp, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp, check=True)
+            fpath = os.path.join(tmp, "note.txt")
+            with open(fpath, "w", encoding="utf-8") as fh:
+                fh.write("v1\n")
+            subprocess.run(["git", "add", "note.txt"], cwd=tmp, check=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=tmp, check=True, capture_output=True)
+
+            with open(fpath, "w", encoding="utf-8") as fh:
+                fh.write("v2-dirty\n")
+            cp = self.cli.create_checkpoint(tmp, "before-edit")
+            cps = self.cli.list_checkpoints(tmp)
+            self.assertEqual(cps[0]["id"], cp["id"])
+
+            with open(fpath, "w", encoding="utf-8") as fh:
+                fh.write("v3-broken\n")
+            self.cli.restore_checkpoint(tmp, cp["id"])
+            with open(fpath, "r", encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "v2-dirty\n")
 
 
 if __name__ == "__main__":
