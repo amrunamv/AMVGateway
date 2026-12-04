@@ -3203,37 +3203,58 @@ def _tui_read_key() -> str:
             return "CTRL_L"
         return ch
     fd = sys.stdin.fileno()
-    ch = sys.stdin.read(1)
-    if ch == "\x1b":
+    b = os.read(fd, 1)
+    if not b:
+        return "ESC"
+    if b == b"\x1b":
         if select.select([fd], [], [], 0.05)[0]:
-            nxt = sys.stdin.read(1)
-            if nxt in ("m", "M"):
+            seq = os.read(fd, 1)
+            while select.select([fd], [], [], 0.01)[0] and len(seq) < 8:
+                seq += os.read(fd, 1)
+                if seq.endswith((b"~", b"A", b"B", b"C", b"D", b"H", b"F")):
+                    break
+            if seq in (b"m", b"M"):
                 return "ALT_M"
-            if nxt == "[":
-                if select.select([fd], [], [], 0.05)[0]:
-                    code = sys.stdin.read(1)
-                    if code == "A":
-                        return "UP"
-                    if code == "B":
-                        return "DOWN"
-                    if code == "C":
-                        return "RIGHT"
-                    if code == "D":
-                        return "LEFT"
-                    if code in ("5", "6") and select.select([fd], [], [], 0.05)[0]:
-                        sys.stdin.read(1)
-                        return "PGUP" if code == "5" else "PGDN"
+            if seq == b"[A" or seq == b"OA":
+                return "UP"
+            if seq == b"[B" or seq == b"OB":
+                return "DOWN"
+            if seq == b"[C" or seq == b"OC":
+                return "RIGHT"
+            if seq == b"[D" or seq == b"OD":
+                return "LEFT"
+            if seq == b"[5~":
+                return "PGUP"
+            if seq == b"[6~":
+                return "PGDN"
+            return ""
         return "ESC"
-    if ch in ("\r", "\n"):
+    if b in (b"\r", b"\n"):
         return "ENTER"
-    if ch in ("\x7f", "\b"):
+    if b in (b"\x7f", b"\x08"):
         return "BACKSPACE"
-    if ch == "\x18":
+    if b == b"\x18":
         return "CTRL_X"
-    if ch == "\x0c":
+    if b == b"\x0c":
         return "CTRL_L"
-    if ch in ("\x03", "\x04"):
+    if b in (b"\x03", b"\x04"):
         return "ESC"
+    # Decode UTF-8 multi-byte character if needed
+    raw = b
+    first = b[0]
+    need = 0
+    if (first & 0xE0) == 0xC0:
+        need = 1
+    elif (first & 0xF0) == 0xE0:
+        need = 2
+    elif (first & 0xF8) == 0xF0:
+        need = 3
+    for _ in range(need):
+        if select.select([fd], [], [], 0.02)[0]:
+            raw += os.read(fd, 1)
+    ch = raw.decode("utf-8", errors="ignore")
+    if ch == "µ":
+        return "ALT_M"
     return ch
 
 
