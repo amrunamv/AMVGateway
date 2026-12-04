@@ -73,6 +73,12 @@ export default function Dashboard({
     const [allowedModels, setAllowedModels] = useState('');
     const [editingKeyId, setEditingKeyId] = useState<number | null>(null);
 
+    // Combo Builder state
+    const [comboName, setComboName] = useState('combo:coding');
+    const [comboSteps, setComboSteps] = useState<Array<{ provider: string; model: string }>>([
+        { provider: providers[0]?.slug || 'openai', model: providers[0]?.default_model || 'gpt-4o-mini' },
+    ]);
+
     // Plugin state
     const [pluginName, setPluginName] = useState('');
     const [pluginSlug, setPluginSlug] = useState('');
@@ -377,6 +383,98 @@ export default function Dashboard({
         setDefaultModel(p.default_model);
         setPriority(p.priority);
         setApiKey('');
+    }
+
+    const modelRouterPlugin = useMemo(
+        () => plugins.find((pl) => pl.slug === 'model-router') || null,
+        [plugins],
+    );
+
+    const parsedRouterConfig = useMemo(() => {
+        if (!modelRouterPlugin) {
+            return { strategy: 'priority', aliases: {}, combos: {} as Record<string, string[]> };
+        }
+        try {
+            const parsed = JSON.parse(modelRouterPlugin.config_json || '{}');
+            return {
+                strategy: parsed.strategy || 'priority',
+                aliases: parsed.aliases || {},
+                combos: (parsed.combos || {}) as Record<string, string[]>,
+            };
+        } catch {
+            return { strategy: 'priority', aliases: {}, combos: {} as Record<string, string[]> };
+        }
+    }, [modelRouterPlugin]);
+
+    async function persistCombos(nextCombos: Record<string, string[]>) {
+        const nextConfig = JSON.stringify(
+            {
+                ...parsedRouterConfig,
+                combos: nextCombos,
+            },
+            null,
+            2,
+        );
+        if (modelRouterPlugin) {
+            const res = await fetch(`/api/plugins/${modelRouterPlugin.id}`, {
+                method: 'PATCH',
+                headers: apiHeaders(),
+                body: JSON.stringify({ is_active: true, config_json: nextConfig }),
+            });
+            if (!res.ok) {
+                notifyError('Gagal menyimpan Combo ke plugin Model Router.');
+                return false;
+            }
+        } else {
+            const res = await fetch('/api/plugins', {
+                method: 'POST',
+                headers: apiHeaders(),
+                body: JSON.stringify({
+                    name: 'Model Router',
+                    slug: 'model-router',
+                    version: '1.0.0',
+                    source: 'catalog',
+                    hook: 'pre_request',
+                    description: 'Routing cerdas (priority / lowest_latency), alias model, dan Combo Chains multi-provider.',
+                    config_json: nextConfig,
+                    is_active: true,
+                }),
+            });
+            if (!res.ok) {
+                notifyError('Gagal mengaktifkan plugin Model Router.');
+                return false;
+            }
+        }
+        return true;
+    }
+
+    async function handleSaveCombo(e: FormEvent) {
+        e.preventDefault();
+        const rawName = comboName.trim();
+        if (!rawName) return;
+        const normalized = rawName.includes(':') ? rawName : `combo:${rawName}`;
+        const chain = comboSteps
+            .filter((s) => s.provider.trim() && s.model.trim())
+            .map((s) => `${s.provider.trim()}:${s.model.trim()}`);
+        if (chain.length === 0) {
+            notifyError('Tambahkan minimal 1 langkah provider:model untuk Combo.');
+            return;
+        }
+        const ok = await persistCombos({ ...parsedRouterConfig.combos, [normalized]: chain });
+        if (ok) {
+            notifySuccess(`Combo "${normalized}" berhasil disimpan (${chain.length} langkah).`);
+            router.reload();
+        }
+    }
+
+    async function handleDeleteCombo(name: string) {
+        const next = { ...parsedRouterConfig.combos };
+        delete next[name];
+        const ok = await persistCombos(next);
+        if (ok) {
+            notifySuccess(`Combo "${name}" dihapus.`);
+            router.reload();
+        }
     }
 
     function startEditKey(k: GatewayKey) {
@@ -1522,6 +1620,160 @@ export default function Dashboard({
                         </section>
                     )}
 
+                    {activeTab === 'providers' && (
+                        <section className="mt-6 rounded-xl border border-slate-200 bg-white p-5">
+                            <h2 className="text-base font-bold text-slate-900">Combo Chains Builder</h2>
+                            <p className="mb-4 text-xs text-slate-600">
+                                Buat model virtual (mis. <code className="rounded bg-slate-100 px-1 py-0.5">combo:coding</code>) yang otomatis mencoba urutan Provider &amp; Model secara berantai.
+                            </p>
+
+                            <div className="mb-5 space-y-2">
+                                {Object.keys(parsedRouterConfig.combos).length === 0 ? (
+                                    <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                                        Belum ada Combo Chain. Buat di formulir bawah ini.
+                                    </p>
+                                ) : (
+                                    Object.entries(parsedRouterConfig.combos).map(([cname, steps]) => (
+                                        <div
+                                            key={cname}
+                                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2.5"
+                                        >
+                                            <div className="min-w-0 flex-1">
+                                                <code className="rounded bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-800">
+                                                    {cname}
+                                                </code>
+                                                <p className="mt-1 truncate text-xs text-slate-600">
+                                                    {steps.map((st, idx) => `${idx + 1}. ${st}`).join('  →  ')}
+                                                </p>
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setComboName(cname);
+                                                        setComboSteps(
+                                                            steps.map((st) => {
+                                                                const [p, m] = st.split(':', 2);
+                                                                return { provider: p || '', model: m || '' };
+                                                            }),
+                                                        );
+                                                    }}
+                                                    className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                                >
+                                                    Edit
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteCombo(cname)}
+                                                    className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                                >
+                                                    Hapus
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+
+                            <form onSubmit={handleSaveCombo} className="space-y-3 border-t border-slate-100 pt-4">
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                                        Nama Combo (dikirim sebagai <code className="rounded bg-slate-100 px-1">model</code> di API/CLI)
+                                    </label>
+                                    <input
+                                        required
+                                        placeholder="combo:coding"
+                                        value={comboName}
+                                        onChange={(e) => setComboName(e.target.value)}
+                                        className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                    />
+                                </div>
+
+                                <div className="space-y-2">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-xs font-semibold text-slate-700">Urutan Fallback Combo</span>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setComboSteps((prev) => [
+                                                    ...prev,
+                                                    {
+                                                        provider: providers[0]?.slug || 'openai',
+                                                        model: providers[0]?.default_model || 'gpt-4o-mini',
+                                                    },
+                                                ])
+                                            }
+                                            className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                                        >
+                                            + Tambah Langkah
+                                        </button>
+                                    </div>
+                                    {comboSteps.map((step, idx) => (
+                                        <div key={idx} className="flex flex-wrap items-center gap-2">
+                                            <span className="w-5 text-xs font-bold text-slate-500">{idx + 1}.</span>
+                                            <select
+                                                value={step.provider}
+                                                onChange={(e) => {
+                                                    const slug = e.target.value;
+                                                    const matched = providers.find((p) => p.slug === slug);
+                                                    setComboSteps((prev) =>
+                                                        prev.map((item, i) =>
+                                                            i === idx
+                                                                ? {
+                                                                      provider: slug,
+                                                                      model: matched?.default_model || item.model,
+                                                                  }
+                                                                : item,
+                                                        ),
+                                                    );
+                                                }}
+                                                className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
+                                            >
+                                                {providers.map((p) => (
+                                                    <option key={p.id} value={p.slug}>
+                                                        {p.name} ({p.slug})
+                                                    </option>
+                                                ))}
+                                                {providers.length === 0 && <option value="openai">openai</option>}
+                                            </select>
+                                            <input
+                                                required
+                                                placeholder="Model (e.g. gpt-4o)"
+                                                value={step.model}
+                                                onChange={(e) =>
+                                                    setComboSteps((prev) =>
+                                                        prev.map((item, i) =>
+                                                            i === idx ? { ...item, model: e.target.value } : item,
+                                                        ),
+                                                    )
+                                                }
+                                                className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                            />
+                                            {comboSteps.length > 1 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setComboSteps((prev) => prev.filter((_, i) => i !== idx))
+                                                    }
+                                                    className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                                >
+                                                    Hapus
+                                                </button>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    className="w-full rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                                >
+                                    Simpan Combo Chain
+                                </button>
+                            </form>
+                        </section>
+                    )}
+
                     {activeTab === 'keys' && (
                         <section className="rounded-xl border border-slate-200 bg-white p-5">
                             <h2 className="text-base font-bold text-slate-900">Gateway API Keys</h2>
@@ -1648,6 +1900,160 @@ export default function Dashboard({
                                         Batal Edit Key
                                     </button>
                                 )}
+                            </form>
+                        </section>
+                    )}
+
+                    {activeTab === 'providers' && (
+                        <section className="mt-6 rounded-xl border border-slate-200 bg-white p-5">
+                            <h2 className="text-base font-bold text-slate-900">Combo Chains Builder</h2>
+                            <p className="mb-4 text-xs text-slate-600">
+                                Buat model virtual (mis. <code className="rounded bg-slate-100 px-1 py-0.5">combo:coding</code>) yang otomatis mencoba urutan Provider &amp; Model secara berantai.
+                            </p>
+
+                            <div className="mb-5 space-y-2">
+                                {Object.keys(parsedRouterConfig.combos).length === 0 ? (
+                                    <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                                        Belum ada Combo Chain. Buat di formulir bawah ini.
+                                    </p>
+                                ) : (
+                                    Object.entries(parsedRouterConfig.combos).map(([cname, steps]) => (
+                                        <div
+                                            key={cname}
+                                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2.5"
+                                        >
+                                            <div className="min-w-0 flex-1">
+                                                <code className="rounded bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-800">
+                                                    {cname}
+                                                </code>
+                                                <p className="mt-1 truncate text-xs text-slate-600">
+                                                    {steps.map((st, idx) => `${idx + 1}. ${st}`).join('  →  ')}
+                                                </p>
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setComboName(cname);
+                                                        setComboSteps(
+                                                            steps.map((st) => {
+                                                                const [p, m] = st.split(':', 2);
+                                                                return { provider: p || '', model: m || '' };
+                                                            }),
+                                                        );
+                                                    }}
+                                                    className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                                >
+                                                    Edit
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteCombo(cname)}
+                                                    className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                                >
+                                                    Hapus
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+
+                            <form onSubmit={handleSaveCombo} className="space-y-3 border-t border-slate-100 pt-4">
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                                        Nama Combo (dikirim sebagai <code className="rounded bg-slate-100 px-1">model</code> di API/CLI)
+                                    </label>
+                                    <input
+                                        required
+                                        placeholder="combo:coding"
+                                        value={comboName}
+                                        onChange={(e) => setComboName(e.target.value)}
+                                        className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                    />
+                                </div>
+
+                                <div className="space-y-2">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-xs font-semibold text-slate-700">Urutan Fallback Combo</span>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setComboSteps((prev) => [
+                                                    ...prev,
+                                                    {
+                                                        provider: providers[0]?.slug || 'openai',
+                                                        model: providers[0]?.default_model || 'gpt-4o-mini',
+                                                    },
+                                                ])
+                                            }
+                                            className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                                        >
+                                            + Tambah Langkah
+                                        </button>
+                                    </div>
+                                    {comboSteps.map((step, idx) => (
+                                        <div key={idx} className="flex flex-wrap items-center gap-2">
+                                            <span className="w-5 text-xs font-bold text-slate-500">{idx + 1}.</span>
+                                            <select
+                                                value={step.provider}
+                                                onChange={(e) => {
+                                                    const slug = e.target.value;
+                                                    const matched = providers.find((p) => p.slug === slug);
+                                                    setComboSteps((prev) =>
+                                                        prev.map((item, i) =>
+                                                            i === idx
+                                                                ? {
+                                                                      provider: slug,
+                                                                      model: matched?.default_model || item.model,
+                                                                  }
+                                                                : item,
+                                                        ),
+                                                    );
+                                                }}
+                                                className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
+                                            >
+                                                {providers.map((p) => (
+                                                    <option key={p.id} value={p.slug}>
+                                                        {p.name} ({p.slug})
+                                                    </option>
+                                                ))}
+                                                {providers.length === 0 && <option value="openai">openai</option>}
+                                            </select>
+                                            <input
+                                                required
+                                                placeholder="Model (e.g. gpt-4o)"
+                                                value={step.model}
+                                                onChange={(e) =>
+                                                    setComboSteps((prev) =>
+                                                        prev.map((item, i) =>
+                                                            i === idx ? { ...item, model: e.target.value } : item,
+                                                        ),
+                                                    )
+                                                }
+                                                className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                            />
+                                            {comboSteps.length > 1 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setComboSteps((prev) => prev.filter((_, i) => i !== idx))
+                                                    }
+                                                    className="rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                                >
+                                                    Hapus
+                                                </button>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    className="w-full rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                                >
+                                    Simpan Combo Chain
+                                </button>
                             </form>
                         </section>
                     )}
