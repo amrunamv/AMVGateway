@@ -415,6 +415,25 @@ class AmvCliTests(unittest.TestCase):
             finally:
                 self.cli.ACTIVE_DIR = old_dir
 
+    def test_claude_code_parity_add_dir_and_no_duplicates(self):
+        import collections
+        tools = [t["function"]["name"] for t in (self.cli.READ_TOOLS + self.cli.WRITE_TOOLS)]
+        self.assertEqual([k for k, v in collections.Counter(tools).items() if v > 1], [])
+        self.assertEqual([k for k, v in collections.Counter(self.cli.SLASH_COMMANDS).items() if v > 1], [])
+        with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as extra:
+            old_dir = self.cli.ACTIVE_DIR
+            old_extra = list(self.cli.EXTRA_ALLOWED_DIRS)
+            self.cli.ACTIVE_DIR = ws
+            self.cli.EXTRA_ALLOWED_DIRS[:] = [extra]
+            try:
+                ef = os.path.join(extra, "shared.txt")
+                with open(ef, "w", encoding="utf-8") as fh:
+                    fh.write("hello-extra")
+                self.assertEqual(self.cli.safe_workspace_path(ef), os.path.realpath(ef))
+            finally:
+                self.cli.ACTIVE_DIR = old_dir
+                self.cli.EXTRA_ALLOWED_DIRS[:] = old_extra
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -138,6 +138,7 @@ PLAN_STEPS: list[dict] = []
 SUBAGENT_REGISTRY: dict[str, dict] = {}
 SUBAGENT_RUNS: list[dict] = []
 SCHEDULED_TASKS: dict[str, dict] = {}
+EXTRA_ALLOWED_DIRS: list[str] = []
 
 
 def push_undo_snapshot(entry: dict) -> None:
@@ -1527,10 +1528,15 @@ def _validate_public_http_url(url: str) -> str | None:
 
 def safe_workspace_path(rel_path: str) -> str:
     root = os.path.realpath(ACTIVE_DIR)
-    target = os.path.realpath(os.path.join(root, rel_path or "."))
-    if not (target == root or target.startswith(root + os.sep)):
-        raise ValueError(f"Akses ditolak di luar workspace ({ACTIVE_DIR}): {rel_path}")
-    return target
+    raw = os.path.expanduser(rel_path or ".")
+    target = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(root, raw))
+    if target == root or target.startswith(root + os.sep):
+        return target
+    for extra in EXTRA_ALLOWED_DIRS:
+        eroot = os.path.realpath(extra)
+        if target == eroot or target.startswith(eroot + os.sep):
+            return target
+    raise ValueError(f"Akses ditolak di luar workspace ({ACTIVE_DIR}): {rel_path}")
 
 
 def _strip_html(text: str) -> str:
@@ -2927,6 +2933,8 @@ SLASH_COMMANDS = [
     "/cost",
     "/swarm",
     "/worktree",
+    "/add-dir",
+    "/rename",
     "/export",
     "/setup",
     "/login",
@@ -4678,6 +4686,25 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         history_ver += 1
                         scroll_offset = 0
                     continue
+                elif text.startswith("/add-dir "):
+                    d_raw = os.path.abspath(os.path.expanduser(text[9:].strip()))
+                    if os.path.isdir(d_raw):
+                        if d_raw not in EXTRA_ALLOWED_DIRS:
+                            EXTRA_ALLOWED_DIRS.append(d_raw)
+                        history.append({"role": "assistant", "content": f"✓ Direktori tambahan diizinkan: `{d_raw}`"})
+                    else:
+                        history.append({"role": "assistant", "content": f"Direktori tidak ditemukan: `{d_raw}`"})
+                    history_ver += 1
+                    scroll_offset = 0
+                    continue
+                elif text.startswith("/rename "):
+                    lbl_new = text[8:].strip()
+                    if lbl_new:
+                        save_session_snapshot(ACTIVE_DIR, session_id, history, {"label": lbl_new, "model": model, "provider": provider, "mode": mode})
+                        history.append({"role": "assistant", "content": f"✓ Sesi `{session_id}` dinamai: `{lbl_new}`"})
+                        history_ver += 1
+                        scroll_offset = 0
+                    continue
                 elif text.startswith("/benchmark ") or text.startswith("/bench "):
                     b_raw = text.split(None, 1)[1].strip()
                     b_models, b_prompt = _parse_benchmark_arg(b_raw, model)
@@ -5040,6 +5067,8 @@ def main() -> int:
     parser.add_argument("--auto", dest="cli_auto", action="store_true")
     parser.add_argument("--tui", dest="cli_tui", action="store_true")
     parser.add_argument("--worktree", dest="cli_worktree", nargs="?", const="auto", default=None)
+    parser.add_argument("-c", "--continue", dest="cli_continue", action="store_true")
+    parser.add_argument("-r", "--resume", dest="cli_resume", default=None)
     parser.add_argument("--json", dest="json_out", action="store_true")
     parser.add_argument("-q", "--quiet", dest="quiet", action="store_true")
     known, remaining = parser.parse_known_args()
@@ -5148,6 +5177,22 @@ def main() -> int:
     session_id = f"ses-{uuid.uuid4().hex[:8]}"
     history = []
     session_tokens = 0
+    if known.cli_continue or known.cli_resume:
+        target_sid = known.cli_resume
+        if not target_sid:
+            snaps = list_session_snapshots(ACTIVE_DIR)
+            if snaps:
+                target_sid = snaps[0]["session_id"]
+        if target_sid:
+            snap_d = load_session_snapshot(ACTIVE_DIR, target_sid)
+            if snap_d and isinstance(snap_d.get("history"), list):
+                session_id = target_sid
+                history = snap_d["history"]
+                meta_d = snap_d.get("meta") or {}
+                model = meta_d.get("model") or model
+                provider = meta_d.get("provider", provider)
+                mode = meta_d.get("mode") or mode
+                print(f"{GREEN}✓ Melanjutkan sesi:{RESET} {CYAN}{session_id}{RESET} ({len(history)} pesan)")
     if known.cli_tui:
         model, provider, skill, mode, auto_approve, session_tokens = run_tui_mode(
             history, session_id, model, provider, skill, mode, auto_approve, session_tokens
@@ -6140,6 +6185,25 @@ def main() -> int:
                     _cfg["skill"] = skill
                     save_config(_cfg)
                     print(f"{GREEN}✓ Skill diubah ke:{RESET} {skill or 'none'}\n")
+                continue
+            if cmd == "/add-dir":
+                if not arg:
+                    print(f"  {BOLD}Direktori Tambahan Diizinkan:{RESET} {EXTRA_ALLOWED_DIRS or '(belum ada)'}\n")
+                    continue
+                d_raw = os.path.abspath(os.path.expanduser(arg))
+                if os.path.isdir(d_raw):
+                    if d_raw not in EXTRA_ALLOWED_DIRS:
+                        EXTRA_ALLOWED_DIRS.append(d_raw)
+                    print(f"  {GREEN}✓ Direktori tambahan diizinkan:{RESET} {CYAN}{d_raw}{RESET}\n")
+                else:
+                    print(f"  {RED}Direktori tidak ditemukan:{RESET} {d_raw}\n")
+                continue
+            if cmd == "/rename":
+                if not arg:
+                    print(f"  {YELLOW}Gunakan:{RESET} /rename <nama_sesi>\n")
+                else:
+                    save_session_snapshot(ACTIVE_DIR, session_id, history, {"label": arg, "model": model, "provider": provider, "mode": mode})
+                    print(f"  {GREEN}✓ Sesi {session_id} dinamai:{RESET} {CYAN}{arg}{RESET}\n")
                 continue
             if cmd == "/worktree":
                 wt_parts = arg.split(None, 1) if arg else []
