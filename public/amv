@@ -3753,7 +3753,8 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
         out.append(f"{DIM}{'─' * w}{RESET}\033[K\n")
         s_txt = status_override or f"{DIM}{status_msg}{RESET}"
         scroll_hint = f"↑+{scroll_offset}" if scroll_offset > 0 else "LIVE"
-        s_line = f" {s_txt}  {DIM}│  {scroll_hint}  │  tok:{session_tokens:,}{RESET}"
+        q_hint = f"  │  {CYAN}queue:{len(queued_inputs)}{RESET}" if queued_inputs else ""
+        s_line = f" {s_txt}  {DIM}│  {scroll_hint}{q_hint}  │  tok:{session_tokens:,}{RESET}"
         out.append(_tui_clip_ansi(s_line, w) + "\033[K\n")
 
         raw_input = "".join(input_buf)
@@ -3883,14 +3884,20 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
     sys.stdout.flush()
     need_full_render = True
     pane_h, max_scroll = 10, 0
+    queued_inputs: list[str] = []
     try:
         while True:
-            if need_full_render:
-                pane_h, max_scroll = render_screen()
-                need_full_render = False
+            if queued_inputs:
+                input_buf = list(queued_inputs.pop(0))
+                cursor = len(input_buf)
+                key = "ENTER"
             else:
-                render_input_line()
-            key = _tui_read_key()
+                if need_full_render:
+                    pane_h, max_scroll = render_screen()
+                    need_full_render = False
+                else:
+                    render_input_line()
+                key = _tui_read_key()
             if key == "ESC":
                 break
             if key == "ALT_M":
@@ -4130,7 +4137,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         render_status_line(f"{YELLOW}{BOLD}{p_txt}{RESET}")
                         p_buf: list[str] = []
                         while True:
-                            pk = _read_tui_key()
+                            pk = _tui_read_key()
                             if pk == "ENTER":
                                 break
                             if pk == "BACKSPACE":
@@ -4154,19 +4161,63 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         live_tool_state["elapsed"] = el
                         tool_lbl = live_tool_state["label"]
                         has_stream = bool(live_stream_chunks)
+                    q_badge = f" · {CYAN}antre:{len(queued_inputs)}{RESET}" if queued_inputs else ""
                     if has_stream:
-                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} Streaming ({model}) {el:.1f}s..."
+                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} Streaming ({model}) {el:.1f}s{q_badge}"
                     elif tool_lbl:
-                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} {CYAN}▸ {tool_lbl}{RESET} {el:.1f}s..."
+                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} {CYAN}▸ {tool_lbl}{RESET} {el:.1f}s{q_badge}"
                     else:
-                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} Thinking ({model}) {el:.1f}s..."
+                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} Thinking ({model}) {el:.1f}s{q_badge}"
                     if is_dirty or (fi % 2 == 0):
                         history_ver += 1
                         render_screen(s_txt_live)
                     else:
                         render_status_line(s_txt_live)
                     fi += 1
-                    time.sleep(0.08)
+                    if os.name != "nt":
+                        deadline = time.time() + 0.08
+                        while not done_ev.is_set():
+                            rem_t = deadline - time.time()
+                            if rem_t <= 0:
+                                break
+                            if select.select([sys.stdin], [], [], rem_t)[0]:
+                                wk = _tui_read_key()
+                                if wk == "ENTER":
+                                    q_txt = "".join(input_buf).strip()
+                                    if q_txt:
+                                        queued_inputs.append(q_txt)
+                                        input_buf.clear()
+                                        cursor = 0
+                                        render_input_line()
+                                elif wk == "BACKSPACE":
+                                    if cursor > 0:
+                                        del input_buf[cursor - 1]
+                                        cursor -= 1
+                                        render_input_line()
+                                elif wk == "LEFT" and cursor > 0:
+                                    cursor -= 1
+                                    render_input_line()
+                                elif wk == "RIGHT" and cursor < len(input_buf):
+                                    cursor += 1
+                                    render_input_line()
+                                elif wk == "HOME":
+                                    cursor = 0
+                                    render_input_line()
+                                elif wk == "END":
+                                    cursor = len(input_buf)
+                                    render_input_line()
+                                elif wk == "PGUP":
+                                    scroll_offset = min(max_scroll, scroll_offset + 5)
+                                    render_screen(s_txt_live)
+                                elif wk == "PGDN":
+                                    scroll_offset = max(0, scroll_offset - 5)
+                                    render_screen(s_txt_live)
+                                elif len(wk) == 1 and wk.isprintable():
+                                    input_buf.insert(cursor, wk)
+                                    cursor += 1
+                                    render_input_line()
+                    else:
+                        time.sleep(0.08)
 
                 with live_lock:
                     live_stream_chunks.clear()
