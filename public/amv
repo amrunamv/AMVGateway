@@ -131,6 +131,8 @@ BACKGROUND_JOBS: dict[str, dict] = {}
 NEXT_JOB_NUM = 1
 _SUBAGENT_DEPTH = 0
 _TUI_STREAM_CB = None
+_TUI_PROMPT_CB = None
+PLAN_STEPS: list[dict] = []
 
 
 def push_undo_snapshot(entry: dict) -> None:
@@ -2034,14 +2036,18 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
 
     if mutating and (perm_decision == "ask" or (not auto_approve and perm_decision != "allow")):
         preview = args.get("path") or args.get("command") or ""
-        print(f"\n  {YELLOW}{BOLD}Konfirmasi {name}{RESET} {DIM}di {ACTIVE_DIR}{RESET}: {CYAN}{preview}{RESET}")
-        if name == "write_file":
-            lines = str(args.get("content", "")).splitlines()
-            print(f"  {DIM}({len(lines)} baris akan ditulis){RESET}")
-        ans = input(f"  {YELLOW}Izinkan? [y=ya / n=tolak / a=auto-approve]{RESET} › ").strip().lower()
+        if _TUI_PROMPT_CB is not None:
+            ans = _TUI_PROMPT_CB(f"Izinkan {name}({str(preview)[:40]})? [y/n/a]").strip().lower()
+        else:
+            print(f"\n  {YELLOW}{BOLD}Konfirmasi {name}{RESET} {DIM}di {ACTIVE_DIR}{RESET}: {CYAN}{preview}{RESET}")
+            if name == "write_file":
+                lines = str(args.get("content", "")).splitlines()
+                print(f"  {DIM}({len(lines)} baris akan ditulis){RESET}")
+            ans = input(f"  {YELLOW}Izinkan? [y=ya / n=tolak / a=auto-approve]{RESET} › ").strip().lower()
         if ans == "a":
             auto_approve = True
-            print(f"  {GREEN}✓ Auto-Approve diaktifkan untuk sesi ini.{RESET}")
+            if _TUI_PROMPT_CB is None:
+                print(f"  {GREEN}✓ Auto-Approve diaktifkan untuk sesi ini.{RESET}")
         elif ans not in ("y", "yes", "ya"):
             return f"Dibatalkan oleh pengguna ({name}).", auto_approve
 
@@ -2395,6 +2401,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
 
         if name == "update_plan":
             steps = args.get("steps") or []
+            PLAN_STEPS[:] = [dict(st) for st in steps if isinstance(st, dict)]
             print(f"\n  {BOLD}Plan Progress:{RESET}")
             for st in steps:
                 s_val = str(st.get("status") or "pending")
@@ -2478,6 +2485,12 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             opts = [str(o) for o in (args.get("options") or []) if str(o).strip()]
             if not q:
                 return "Error: pertanyaan kosong.", auto_approve
+            if _TUI_PROMPT_CB is not None:
+                opt_hint = (" [" + " / ".join(f"{i}:{o}" for i, o in enumerate(opts, 1)) + "]") if opts else ""
+                ans = _TUI_PROMPT_CB(f"? {q}{opt_hint}").strip()
+                if ans.isdigit() and 1 <= int(ans) <= len(opts):
+                    ans = opts[int(ans) - 1]
+                return f"Jawaban pengguna: {ans or '(kosong)'}", auto_approve
             if not sys.stdin.isatty():
                 return f"[Non-interactive mode] Pertanyaan tidak dapat dijawab: {q}", auto_approve
             print(f"\n  {CYAN}{BOLD}? {q}{RESET}")
@@ -3689,6 +3702,13 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
             f" {DIM}PgUp/Dn{RESET} Scroll",
             f" {DIM}Esc{RESET}     Keluar TUI",
         ]
+        if PLAN_STEPS:
+            rows.append("")
+            rows.append(f"{BOLD}{INDIGO}PLAN{RESET}")
+            for st in PLAN_STEPS[:6]:
+                sv = str(st.get("status") or "pending")
+                mk = f"{GREEN}✓{RESET}" if sv == "done" else (f"{CYAN}▸{RESET}" if sv == "in_progress" else f"{DIM}·{RESET}")
+                rows.append(f" {mk} {str(st.get('title', ''))[:sb_w - 4]}")
         return (rows + [""] * height)[:height]
 
     def render_screen(status_override: str | None = None) -> tuple[int, int]:
@@ -4045,6 +4065,21 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 render_screen()
                 done_ev = threading.Event()
                 turn_res: dict = {}
+                prompt_lock = threading.Lock()
+                prompt_req: dict = {"text": None, "event": None, "answer": ""}
+
+                def _on_tui_prompt(question_txt: str) -> str:
+                    ev = threading.Event()
+                    with prompt_lock:
+                        prompt_req["text"] = question_txt
+                        prompt_req["event"] = ev
+                        prompt_req["answer"] = ""
+                    ev.wait()
+                    with prompt_lock:
+                        ans_val = str(prompt_req.get("answer") or "")
+                        prompt_req["text"] = None
+                        prompt_req["event"] = None
+                        return ans_val
 
                 def _on_tui_event(ev_kind: str, ev_val: str) -> None:
                     with live_lock:
@@ -4062,8 +4097,9 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                             live_tool_state["dirty"] = True
 
                 def _worker():
-                    global _TUI_STREAM_CB
+                    global _TUI_STREAM_CB, _TUI_PROMPT_CB
                     _TUI_STREAM_CB = _on_tui_event
+                    _TUI_PROMPT_CB = _on_tui_prompt
                     try:
                         sink = io.StringIO()
                         with contextlib.redirect_stdout(sink):
@@ -4072,6 +4108,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         turn_res["err"] = exc
                     finally:
                         _TUI_STREAM_CB = None
+                        _TUI_PROMPT_CB = None
                         done_ev.set()
 
                 wt = threading.Thread(target=_worker, daemon=True)
@@ -4080,6 +4117,29 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 fi = 0
                 frames = ThinkingIndicator.FRAMES
                 while not done_ev.is_set():
+                    with prompt_lock:
+                        p_txt = prompt_req.get("text")
+                        p_ev = prompt_req.get("event")
+                    if p_txt and p_ev is not None:
+                        render_status_line(f"{YELLOW}{BOLD}{p_txt}{RESET}")
+                        p_buf: list[str] = []
+                        while True:
+                            pk = _read_tui_key()
+                            if pk == "ENTER":
+                                break
+                            if pk == "BACKSPACE":
+                                if p_buf:
+                                    p_buf.pop()
+                            elif pk == "ESC":
+                                p_buf = ["n"]
+                                break
+                            elif len(pk) == 1 and pk.isprintable():
+                                p_buf.append(pk)
+                            render_status_line(f"{YELLOW}{BOLD}{p_txt}{RESET} {CYAN}{''.join(p_buf)}{RESET}")
+                        with prompt_lock:
+                            prompt_req["answer"] = "".join(p_buf)
+                            p_ev.set()
+                        continue
                     el = time.time() - t0
                     with live_lock:
                         is_dirty = live_tool_state["dirty"]

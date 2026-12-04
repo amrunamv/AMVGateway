@@ -273,6 +273,16 @@ class AmvCliTests(unittest.TestCase):
         finally:
             self.cli._SUBAGENT_DEPTH = old_depth
 
+    def test_auto_compact_and_plan_steps_persistence(self):
+        hist = [{"role": "user", "content": f"task {i} " + ("x" * 20)} for i in range(15)]
+        changed = self.cli.auto_compact_history(hist, max_chars=200)
+        self.assertTrue(changed)
+        self.assertEqual(len(hist), 9)
+        self.assertIn("Auto-Compact", hist[2]["content"])
+        self.cli.execute_tool("update_plan", {"steps": [{"title": "Build", "status": "done"}]}, "agent", True)
+        self.assertTrue(len(self.cli.PLAN_STEPS) >= 1)
+        self.assertEqual(self.cli.PLAN_STEPS[0]["title"], "Build")
+
 
 if __name__ == "__main__":
     unittest.main()
