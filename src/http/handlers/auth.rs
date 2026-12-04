@@ -19,7 +19,7 @@ use crate::support::{constant_time_eq, sha256_hex};
 
 const MAX_LOGIN_ATTEMPTS: u32 = 10;
 const LOGIN_WINDOW: Duration = Duration::from_secs(300);
-const GOOGLE_STATE_SESSION_KEY: &str = "amv_google_oauth_state";
+pub const GOOGLE_STATE_SESSION_KEY: &str = "amv_google_oauth_state";
 
 static LOGIN_ATTEMPTS: OnceLock<RwLock<HashMap<String, (u32, Instant)>>> = OnceLock::new();
 
@@ -88,11 +88,19 @@ pub fn google_oauth_configured() -> bool {
 }
 
 fn google_redirect_uri() -> String {
+    if let Ok(explicit) = std::env::var("GOOGLE_OAUTH_REDIRECT_URI")
+        .or_else(|_| std::env::var("GOOGLE_REDIRECT_URI"))
+    {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
     let app_url = std::env::var("APP_URL")
         .unwrap_or_else(|_| "https://ai.amvsd.id".to_string())
         .trim_end_matches('/')
         .to_string();
-    format!("{app_url}/console/auth/google/callback")
+    format!("{app_url}/console/oauth/callback")
 }
 
 fn url_encode(raw: &str) -> String {

@@ -765,8 +765,16 @@ pub async fn sync_models_endpoint(mut provider: Provider, request: Request) -> R
     })).into_response()
 }
 
-pub async fn oauth_callback(request: Request) -> Response {
+pub async fn oauth_callback(session: Session, request: Request) -> Response {
     let params = parse_query_params(request.uri().query());
+    if let Some(state) = params.get("state")
+        && session
+            .get::<String>(crate::http::handlers::auth::GOOGLE_STATE_SESSION_KEY)
+            .as_deref()
+            == Some(state.as_str())
+    {
+        return crate::http::handlers::auth::google_callback(session, request).await;
+    }
     let Some(code) = params.get("code").cloned() else {
         return (StatusCode::FOUND, "")
             .with_header("location", "/console?oauth_error=missing_code")
