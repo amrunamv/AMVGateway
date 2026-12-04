@@ -2,8 +2,8 @@
     "openapi": "3.1.0",
     "info": {
         "title": "AMVGateway Unified AI API",
-        "version": "2.6.0",
-        "description": "OpenAI-compatible Unified AI Gateway & Model Router in Rust with priority auto-fallback (429/5xx), SSE streaming, response caching, and per-key daily token quotas.",
+        "version": "3.1.0",
+        "description": "OpenAI & Anthropic-compatible Unified AI Gateway & Model Router in Rust supporting 42+ providers, Combo Chains (combo:<slug>), Consumer OAuth, RTK Token Saver, priority auto-fallback (402/429/5xx), SSE streaming, response caching, RBAC, and unlimited/custom daily token quotas.",
         "contact": {
             "name": "PT AMV Studio Development",
             "url": "https://amvsd.id/"
@@ -119,6 +119,38 @@
                     "200": { "description": "OpenAI-compatible embeddings response" },
                     "401": { "description": "Invalid or inactive AMVGateway API key" },
                     "429": { "description": "Quota or RPM limit exceeded" }
+                }
+            }
+        },
+        "/responses": {
+            "post": {
+                "operationId": "createResponse",
+                "summary": "Create an OpenAI Responses API compatible response",
+                "responses": {
+                    "200": { "description": "OpenAI Responses API payload" },
+                    "401": { "description": "Invalid or inactive AMVGateway API key" },
+                    "429": { "description": "Quota or RPM limit exceeded" }
+                }
+            }
+        },
+        "/messages": {
+            "post": {
+                "operationId": "createAnthropicMessage",
+                "summary": "Create an Anthropic Messages API compatible response (Claude Code compatible)",
+                "responses": {
+                    "200": { "description": "Anthropic Messages API payload" },
+                    "401": { "description": "Invalid or inactive AMVGateway API key" },
+                    "429": { "description": "Quota or RPM limit exceeded" }
+                }
+            }
+        },
+        "/usage": {
+            "get": {
+                "operationId": "getKeyUsage",
+                "summary": "Get real-time token usage, unlimited/quota status, and RBAC allowlists for the caller key",
+                "responses": {
+                    "200": { "description": "Key usage, quota, and RBAC metadata" },
+                    "401": { "description": "Invalid or inactive AMVGateway API key" }
                 }
             }
         },

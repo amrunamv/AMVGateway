@@ -2,8 +2,8 @@
     "schema_version": "v1",
     "name_for_human": "AMVGateway",
     "name_for_model": "amvgateway",
-    "description_for_human": "Unified Open-Source Rust AI Gateway & Model Router for OpenAI, Gemini, Claude, DeepSeek, Groq, and Ollama.",
-    "description_for_model": "OpenAI-compatible AI Gateway routing /api/v1/chat/completions and /api/v1/models across 14+ upstream providers with priority auto-fallback, SSE streaming, response caching, and SKILL.md support.",
+    "description_for_human": "Unified Open-Source Rust AI Gateway & Model Router for 42+ AI providers with Combo Chains, Consumer OAuth, RTK Token Saver, and AMV Coding Agent CLI.",
+    "description_for_model": "OpenAI & Anthropic-compatible AI Gateway routing /api/v1/chat/completions, /api/v1/responses, /api/v1/messages, /api/v1/embeddings, /api/v1/models, and /api/v1/usage across 42+ upstream providers with Combo Chains, priority auto-fallback (402/429/5xx), Consumer OAuth, RTK Token Saver, RBAC, and SKILL.md support.",
     "auth": {
         "type": "user_http",
         "authorization_type": "bearer"

@@ -11,6 +11,10 @@
         <meta name="geo.region" content="ID-JT">
         <meta name="geo.placename" content="Pekalongan, Jawa Tengah, Indonesia">
         <link rel="canonical" href="https://ai.amvsd.id/">
+        <link rel="alternate" hreflang="id" href="https://ai.amvsd.id/">
+        <link rel="alternate" hreflang="en" href="https://ai.amvsd.id/">
+        <link rel="alternate" hreflang="zh" href="https://ai.amvsd.id/">
+        <link rel="alternate" hreflang="x-default" href="https://ai.amvsd.id/">
         <link rel="alternate" type="text/plain" title="LLMs Context" href="https://ai.amvsd.id/llms.txt">
         <link rel="alternate" type="text/plain" title="LLMs Full Context" href="https://ai.amvsd.id/llms-full.txt">
         <link rel="alternate" type="application/json" title="OpenAPI 3.1 Specification" href="https://ai.amvsd.id/openapi.json">
@@ -147,8 +151,33 @@
                   "name": "Bagaimana cara memasang Skill dan Plugin di AMVGateway?",
                   "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "Melalui Console AMVGateway maupun AMV CLI (/skill install), Anda dapat memasang plugin guardrail/cache/webhook dan mengimpor instruksi SKILL.md dari URL, GitHub, atau path lokal."
+                    "text": "Melalui Console AMVGateway maupun AMV CLI (/skill install), Anda dapat memasang plugin guardrail/cache/webhook/rtk-token-saver dan mengimpor instruksi SKILL.md dari URL, GitHub, atau path lokal."
                   }
+                }
+              ]
+            },
+            {
+              "@type": "HowTo",
+              "name": "Cara Menggunakan AMVGateway & AMV CLI dalam 3 Langkah",
+              "description": "Langkah cepat menginstal AMV Coding Agent CLI dan merutekan 42+ provider AI melalui satu endpoint AMVGateway.",
+              "step": [
+                {
+                  "@type": "HowToStep",
+                  "position": 1,
+                  "name": "Hubungkan Provider AI atau Consumer OAuth",
+                  "text": "Buka Console AMVGateway di https://ai.amvsd.id/console lalu pilih salah satu dari 42+ preset provider atau login langsung via OpenRouter PKCE, ChatGPT/Codex, Claude Pro, atau GitHub Copilot."
+                },
+                {
+                  "@type": "HowToStep",
+                  "position": 2,
+                  "name": "Buat Gateway API Key (Custom atau Unlimited)",
+                  "text": "Buat key amv_... di tab API Keys dengan batas kuota harian kustom atau 0 untuk Unlimited serta aturan RBAC model/provider."
+                },
+                {
+                  "@type": "HowToStep",
+                  "position": 3,
+                  "name": "Jalankan AMV CLI atau SDK OpenAI/Anthropic",
+                  "text": "Install AMV CLI v3.1.0 dengan curl -fsSL https://ai.amvsd.id/install-cli.sh | sh lalu jalankan amv --tui, atau arahkan base_url SDK Anda ke https://ai.amvsd.id/api/v1."
                 }
               ]
             }
@@ -202,8 +231,8 @@
                 </section>
 
                 <section>
-                    <h2>20+ Provider AI yang Didukung</h2>
-                    <p>OpenAI / ChatGPT, Google Gemini, Anthropic Claude, DeepSeek, Groq, Ollama, Mistral AI, xAI Grok, Alibaba Qwen, Muse AI, OpenRouter, Perplexity, Cohere, HuggingFace, Together AI, Fireworks AI, Cerebras, NVIDIA NIM, SambaNova, dan Moonshot Kimi.</p>
+                    <h2>42+ Provider AI yang Didukung</h2>
+                    <p>OpenAI / ChatGPT, Google Gemini, Anthropic Claude, DeepSeek, Groq, Ollama, Mistral AI, xAI Grok, Alibaba Qwen, Muse AI, OpenRouter, Perplexity, Cohere, HuggingFace, Together AI, Fireworks AI, Cerebras, NVIDIA NIM, SambaNova, Moonshot Kimi, Z.AI GLM, Zhipu, MiniMax, SiliconFlow, DeepInfra, Novita AI, Nebius, Hyperbolic, Chutes, Featherless, Kluster, Lambda, Lepton, AI21, Reka, StepFun, 01.AI Yi, Baichuan, ByteDance Doubao, GitHub Models, LM Studio, dan vLLM.</p>
                 </section>
 
                 <section>

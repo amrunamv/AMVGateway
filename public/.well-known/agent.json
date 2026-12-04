@@ -1,8 +1,8 @@
 {
     "name": "AMVGateway",
-    "description": "Open-source Rust Unified AI Gateway & Model Router providing a single OpenAI-compatible /api/v1/chat/completions endpoint with priority auto-fallback (429/5xx), SSE streaming, response caching, and per-key token quotas.",
+    "description": "Open-source Rust Unified AI Gateway & Model Router supporting 42+ AI providers with Model Combo Chains, Consumer Subscription OAuth (Codex, Claude Pro, GitHub Copilot, OpenRouter PKCE), RTK Token Saver, OpenAI Responses & Anthropic Messages APIs, RBAC, unlimited/custom daily quotas, and real-time USD cost tracking.",
     "url": "https://ai.amvsd.id/",
-    "version": "2.5.0",
+    "version": "3.1.0",
     "provider": {
         "organization": "PT AMV Studio Development",
         "url": "https://amvsd.id/"
@@ -12,17 +12,26 @@
         "streaming": true,
         "toolCalling": true,
         "autoFallback": true,
-        "responseCaching": true
+        "comboChains": true,
+        "consumerOAuth": true,
+        "rtkTokenSaver": true,
+        "responseCaching": true,
+        "rbac": true,
+        "costTracking": true
     },
     "authentication": {
-        "schemes": ["bearer"],
+        "schemes": ["bearer", "x-api-key"],
         "header": "Authorization: Bearer amv_..."
     },
     "defaultInputModes": ["application/json", "text/plain"],
     "defaultOutputModes": ["application/json", "text/event-stream"],
     "endpoints": {
         "chatCompletions": "https://ai.amvsd.id/api/v1/chat/completions",
+        "responses": "https://ai.amvsd.id/api/v1/responses",
+        "anthropicMessages": "https://ai.amvsd.id/api/v1/messages",
+        "embeddings": "https://ai.amvsd.id/api/v1/embeddings",
         "models": "https://ai.amvsd.id/api/v1/models",
+        "usage": "https://ai.amvsd.id/api/v1/usage",
         "openapi": "https://ai.amvsd.id/openapi.json",
         "llms": "https://ai.amvsd.id/llms.txt",
         "llmsFull": "https://ai.amvsd.id/llms-full.txt"
