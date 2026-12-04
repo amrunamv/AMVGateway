@@ -465,24 +465,36 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
         })));
     }
 
-    let name = form.name.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
-        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "Nama provider wajib diisi." })))
-    })?;
-    let slug = form.slug.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
-        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "Slug provider wajib diisi." })))
-    })?;
-    let base_url = form.base_url.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
-        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "Base URL wajib diisi." })))
-    })?;
-    let default_model = form.default_model.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
-        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "Default model wajib diisi." })))
-    })?;
-    let client_id = form.oauth_client_id.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
-        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "OAuth Client ID wajib diisi." })))
-    })?;
-    let client_secret = form.oauth_client_secret.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
-        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "OAuth Client Secret wajib diisi." })))
-    })?;
+    let name = form
+        .name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Google Gemini".to_string());
+    let slug = form
+        .slug
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "gemini".to_string());
+    let base_url = form
+        .base_url
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta/openai".to_string());
+    let default_model = form
+        .default_model
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "gemini-2.5-flash".to_string());
+    let client_id = form
+        .oauth_client_id
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("GOOGLE_OAUTH_CLIENT_ID").ok().filter(|s| !s.trim().is_empty()))
+        .ok_or_else(|| {
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "OAuth Client ID wajib diisi." })))
+        })?;
+    let client_secret = form
+        .oauth_client_secret
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("GOOGLE_OAUTH_CLIENT_SECRET").ok().filter(|s| !s.trim().is_empty()))
+        .ok_or_else(|| {
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "OAuth Client Secret wajib diisi." })))
+        })?;
 
     let auth_url = form
         .auth_url
@@ -503,7 +515,7 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
     let scope = form
         .scope
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/cloud-platform".to_string());
+        .unwrap_or_else(|| "https://www.googleapis.com/auth/generative-language.retriever".to_string());
 
     let now = now_epoch_secs();
     if let Ok(mut guard) = oauth_store().write() {

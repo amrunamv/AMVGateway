@@ -384,27 +384,20 @@ export default function Dashboard({
         const baseToUse = baseUrl.trim() || 'https://generativelanguage.googleapis.com/v1beta/openai';
         const modelToUse = defaultModel.trim() || 'gemini-2.5-flash';
 
-        if (!oauthClientId.trim() || !oauthClientSecret.trim()) {
-            const msg =
-                'Masukkan OAuth Client ID dan OAuth Client Secret terlebih dahulu (atau gunakan Access Token manual di bawah).';
-            setOauthError(msg);
-            notifyError(msg);
-            return;
-        }
-
         setOauthLoading(true);
         try {
             const res = await fetch('/api/providers/oauth/start', {
                 method: 'POST',
                 headers: apiHeaders(),
                 body: JSON.stringify({
+                    preset: 'gemini',
                     name: nameToUse,
                     slug: slugToUse,
                     base_url: baseToUse,
                     default_model: modelToUse,
                     priority: Number(priority),
-                    oauth_client_id: oauthClientId.trim(),
-                    oauth_client_secret: oauthClientSecret.trim(),
+                    oauth_client_id: oauthClientId.trim() || undefined,
+                    oauth_client_secret: oauthClientSecret.trim() || undefined,
                 }),
             });
             const data = await res.json().catch(() => ({}));
