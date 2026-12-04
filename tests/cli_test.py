@@ -264,6 +264,15 @@ class AmvCliTests(unittest.TestCase):
         self.assertIn("+important added line", compressed)
         self.assertLess(len(compressed), len("\n".join(diff_lines)))
 
+    def test_parallel_delegate_depth_guard(self):
+        old_depth = self.cli._SUBAGENT_DEPTH
+        self.cli._SUBAGENT_DEPTH = 2
+        try:
+            out, _ = self.cli.execute_tool("delegate_parallel", {"tasks": [{"prompt": "scan"}]}, "plan", True)
+            self.assertIn("kedalaman", out)
+        finally:
+            self.cli._SUBAGENT_DEPTH = old_depth
+
 
 if __name__ == "__main__":
     unittest.main()

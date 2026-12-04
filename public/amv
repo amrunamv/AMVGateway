@@ -1159,6 +1159,46 @@ READ_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "delegate_parallel",
+            "description": "Fan out up to 4 independent sub-tasks to parallel sub-agents concurrently and aggregate their results.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tasks": {
+                        "type": "array",
+                        "description": "List of independent tasks {prompt, mode?}",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "prompt": {"type": "string"},
+                                "mode": {"type": "string", "enum": ["plan", "agent"]},
+                            },
+                            "required": ["prompt"],
+                        },
+                    },
+                },
+                "required": ["tasks"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ask_user_question",
+            "description": "Ask the user a clarifying question with optional multiple-choice options before proceeding.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "description": "Clear question for the user"},
+                    "options": {"type": "array", "items": {"type": "string"}, "description": "Optional list of choices"},
+                },
+                "required": ["question"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "get_diagnostics",
             "description": "Run language diagnostics / type-check / syntax check for a file or the workspace (Python, Rust, TypeScript, Go, Dart).",
             "parameters": {
@@ -2394,6 +2434,60 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             finally:
                 _SUBAGENT_DEPTH -= 1
 
+        if name == "delegate_parallel":
+            if _SUBAGENT_DEPTH >= 2:
+                return "Ditolak: batas kedalaman sub-agent (maksimal 2) tercapai.", auto_approve
+            tasks = args.get("tasks") or []
+            if not isinstance(tasks, list) or not tasks:
+                return "Error: daftar tasks paralel kosong.", auto_approve
+            tasks = tasks[:4]
+            print(f"  {INDIGO}▸ delegate_parallel ({len(tasks)} sub-agents)...{RESET}")
+            _SUBAGENT_DEPTH += 1
+            try:
+                from concurrent.futures import ThreadPoolExecutor
+
+                def _run_one(item):
+                    p = str((item or {}).get("prompt") or "").strip()
+                    m = str((item or {}).get("mode") or "plan").lower()
+                    if mode == "plan" or m not in ("plan", "agent"):
+                        m = "plan"
+                    if not p:
+                        return "(prompt kosong)"
+                    out_c, *_ = run_agent_turn(
+                        [{"role": "user", "content": p}],
+                        _cfg.get("model") or "auto",
+                        _cfg.get("provider") or "",
+                        "",
+                        m,
+                        auto_approve,
+                    )
+                    return out_c[:3000]
+
+                with ThreadPoolExecutor(max_workers=min(4, len(tasks))) as pool:
+                    results = list(pool.map(_run_one, tasks))
+                formatted = []
+                for idx, (t, res_txt) in enumerate(zip(tasks, results), 1):
+                    lbl = str((t or {}).get("prompt") or "")[:60]
+                    formatted.append(f"### Sub-Agent #{idx}: {lbl}\n{res_txt}")
+                return "\n\n".join(formatted), auto_approve
+            finally:
+                _SUBAGENT_DEPTH -= 1
+
+        if name == "ask_user_question":
+            q = str(args.get("question") or "").strip()
+            opts = [str(o) for o in (args.get("options") or []) if str(o).strip()]
+            if not q:
+                return "Error: pertanyaan kosong.", auto_approve
+            if not sys.stdin.isatty():
+                return f"[Non-interactive mode] Pertanyaan tidak dapat dijawab: {q}", auto_approve
+            print(f"\n  {CYAN}{BOLD}? {q}{RESET}")
+            for idx, opt in enumerate(opts, 1):
+                print(f"    {DIM}{idx}.{RESET} {opt}")
+            ans = input(f"  {YELLOW}Jawaban Anda{RESET} › ").strip()
+            if ans.isdigit() and 1 <= int(ans) <= len(opts):
+                ans = opts[int(ans) - 1]
+            return f"Jawaban pengguna: {ans or '(kosong)'}", auto_approve
+
         if name == "manage_jobs":
             act = str(args.get("action") or "list").lower()
             jid = str(args.get("job_id") or "").strip()
@@ -2482,6 +2576,8 @@ SLASH_COMMANDS = [
     "/jobs",
     "/test",
     "/compact",
+    "/cost",
+    "/swarm",
     "/export",
     "/setup",
     "/login",
@@ -4592,6 +4688,26 @@ def main() -> int:
                 else:
                     history[:] = history[-4:]
                     print(f"  {GREEN}✓ Konteks dipadatkan menjadi 4 pesan terakhir.{RESET}\n")
+                continue
+            if cmd == "/cost":
+                est_usd = (session_tokens / 1_000_000) * 0.60
+                print(f"\n  {BOLD}Estimasi Biaya Sesi AMV CLI:{RESET}")
+                print(f"    • Total Token Sesi : {CYAN}{session_tokens:,}{RESET} token")
+                print(f"    • Estimasi Biaya   : {GREEN}~${est_usd:.4f} USD{RESET}")
+                print(f"    • RTK Token Saver  : {GREEN}Aktif{RESET} (kompresi diff/log otomatis)\n")
+                continue
+            if cmd == "/swarm":
+                parts = [p.strip() for p in arg.split("|") if p.strip()]
+                if not parts:
+                    print(f"  {YELLOW}Gunakan:{RESET} /swarm tugas 1 | tugas 2 | ...\n")
+                    continue
+                out_swarm, auto_approve = execute_tool(
+                    "delegate_parallel",
+                    {"tasks": [{"prompt": p, "mode": mode} for p in parts[:4]]},
+                    mode,
+                    auto_approve,
+                )
+                print(f"\n{out_swarm}\n")
                 continue
             if cmd == "/export":
                 out_name = arg or f"amv-session-{session_id}.md"
