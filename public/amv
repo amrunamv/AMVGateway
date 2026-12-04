@@ -3563,7 +3563,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
     history_ver = 0
     live_lock = threading.Lock()
     live_stream_chunks: list[str] = []
-    live_tool_state = {"label": "", "dirty": False}
+    live_tool_state = {"active": False, "label": "", "dirty": False, "frame": 0, "elapsed": 0.0, "steps": []}
 
     def get_cached_lines(width: int) -> list[str]:
         ck = (history_ver, width)
@@ -3617,8 +3617,14 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
             lines.append("")
         with live_lock:
             live_txt = "".join(live_stream_chunks)
+            is_active_turn = bool(live_tool_state.get("active"))
+            cur_tool = str(live_tool_state.get("label") or "")
+            cur_frame = int(live_tool_state.get("frame") or 0)
+            cur_elapsed = float(live_tool_state.get("elapsed") or 0.0)
+            cur_steps = list(live_tool_state.get("steps") or [])
         if live_txt:
-            lines.append(f"{PINK}{BOLD}◆ amv{RESET} {DIM}(streaming){RESET}")
+            cursor_ch = "▌" if (cur_frame % 2 == 0) else "▍"
+            lines.append(f"{PINK}{BOLD}◆ amv{RESET} {CYAN}(streaming · {cur_elapsed:.1f}s){RESET}")
             in_code = False
             for para in (live_txt.splitlines() or [""]):
                 if para.strip().startswith("```"):
@@ -3632,7 +3638,22 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     cur = cur[w:]
                 seg = highlight_code_line(cur) if in_code else cur
                 lines.append(f"  {seg}")
-            lines.append(f"  {INDIGO}▌{RESET}")
+            lines.append(f"  {INDIGO}{cursor_ch}{RESET}")
+            lines.append("")
+        elif is_active_turn:
+            sp = ThinkingIndicator.FRAMES[cur_frame % len(ThinkingIndicator.FRAMES)]
+            bar_w = 12
+            pos = cur_frame % (bar_w * 2 - 2)
+            if pos >= bar_w:
+                pos = (bar_w * 2 - 2) - pos
+            bar = "".join("●" if i == pos else "─" for i in range(bar_w))
+            lines.append(f"{PINK}{BOLD}◆ amv{RESET}  {INDIGO}{sp}{RESET} {CYAN}[{bar}]{RESET} {DIM}{cur_elapsed:.1f}s{RESET}")
+            for prev_step in cur_steps[:-1]:
+                lines.append(f"  {GREEN}✓{RESET} {DIM}{prev_step[:max(20, w - 6)]}{RESET}")
+            if cur_tool:
+                lines.append(f"  {INDIGO}▸{RESET} {CYAN}Menjalankan: {cur_tool[:max(20, w - 16)]}{RESET}")
+            else:
+                lines.append(f"  {DIM}Memproses respons dari {model}...{RESET}")
             lines.append("")
         if not lines:
             lines.extend([
@@ -3704,9 +3725,9 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 out.append(f"{left}\033[K\n")
 
         out.append(f"{DIM}{'─' * w}{RESET}\033[K\n")
-        s_txt = status_override or status_msg
+        s_txt = status_override or f"{DIM}{status_msg}{RESET}"
         scroll_hint = f"↑+{scroll_offset}" if scroll_offset > 0 else "LIVE"
-        s_line = f" {DIM}{s_txt}{RESET}  {DIM}│  {scroll_hint}  │  tok:{session_tokens:,}{RESET}"
+        s_line = f" {s_txt}  {DIM}│  {scroll_hint}  │  tok:{session_tokens:,}{RESET}"
         out.append(_tui_clip_ansi(s_line, w) + "\033[K\n")
 
         raw_input = "".join(input_buf)
@@ -4014,8 +4035,13 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 scroll_offset = 0
                 with live_lock:
                     live_stream_chunks.clear()
+                    live_tool_state["active"] = True
                     live_tool_state["label"] = ""
-                    live_tool_state["dirty"] = False
+                    live_tool_state["dirty"] = True
+                    live_tool_state["frame"] = 0
+                    live_tool_state["elapsed"] = 0.0
+                    live_tool_state["steps"] = []
+                history_ver += 1
                 render_screen()
                 done_ev = threading.Event()
                 turn_res: dict = {}
@@ -4028,6 +4054,11 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         elif ev_kind == "tool":
                             live_stream_chunks.clear()
                             live_tool_state["label"] = ev_val
+                            steps = live_tool_state["steps"]
+                            if not steps or steps[-1] != ev_val:
+                                steps.append(ev_val)
+                                if len(steps) > 4:
+                                    del steps[0]
                             live_tool_state["dirty"] = True
 
                 def _worker():
@@ -4053,6 +4084,8 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     with live_lock:
                         is_dirty = live_tool_state["dirty"]
                         live_tool_state["dirty"] = False
+                        live_tool_state["frame"] = fi
+                        live_tool_state["elapsed"] = el
                         tool_lbl = live_tool_state["label"]
                         has_stream = bool(live_stream_chunks)
                     if has_stream:
@@ -4061,7 +4094,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} {CYAN}▸ {tool_lbl}{RESET} {el:.1f}s..."
                     else:
                         s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} Thinking ({model}) {el:.1f}s..."
-                    if is_dirty:
+                    if is_dirty or (fi % 2 == 0):
                         history_ver += 1
                         render_screen(s_txt_live)
                     else:
@@ -4071,8 +4104,10 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
 
                 with live_lock:
                     live_stream_chunks.clear()
+                    live_tool_state["active"] = False
                     live_tool_state["label"] = ""
                     live_tool_state["dirty"] = False
+                    live_tool_state["steps"] = []
                 history_ver += 1
                 if "err" in turn_res:
                     status_msg = _format_friendly_error(turn_res["err"])[:80]
