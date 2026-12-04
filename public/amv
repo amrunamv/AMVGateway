@@ -2320,6 +2320,9 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             with open(fp, "r", encoding="utf-8", errors="replace") as fh:
                 old_text = fh.read()
             target = args["target"]
+            if old_text.count(target) == 0 and "\r\n" in old_text:
+                old_text = old_text.replace("\r\n", "\n")
+                target = target.replace("\r\n", "\n")
             occurrences = old_text.count(target)
             if occurrences == 0:
                 return f"Gagal edit_file: target tidak ditemukan di {args['path']}.", auto_approve
@@ -2342,6 +2345,9 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 print(f"  {DIM}{msg_post}{RESET}")
             if not ok_edit or not ok_post:
                 return f"Berhasil mengedit {args['path']}, tetapi hook gagal: {msg_edit or msg_post}", auto_approve
+            fast_diag = run_diagnostics(args["path"], ACTIVE_DIR, fast_only=True)
+            if fast_diag:
+                return f"Berhasil mengedit {args['path']}, tetapi {fast_diag}", auto_approve
             return f"Berhasil mengedit {args['path']}.", auto_approve
 
         if name == "grep_search":
@@ -2438,6 +2444,9 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             ok_post, msg_post = run_hooks("post_tool", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": fp})
             if msg_post:
                 print(f"  {DIM}{msg_post}{RESET}")
+            fast_diag = run_diagnostics(args["path"], ACTIVE_DIR, fast_only=True)
+            if fast_diag:
+                return f"Berhasil menerapkan {len(edits)} edit pada {args['path']}, tetapi {fast_diag}", auto_approve
             return f"Berhasil menerapkan {len(edits)} edit pada {args['path']}.", auto_approve
 
         if name == "delete_file":
@@ -2488,7 +2497,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             return diag, auto_approve
 
         if name == "delegate_task":
-            global _SUBAGENT_DEPTH
+            global _SUBAGENT_DEPTH, _STREAMED_TO_STDOUT
             if _SUBAGENT_DEPTH >= 2:
                 return "Ditolak: batas kedalaman sub-agent (maksimal 2) tercapai.", auto_approve
             sub_prompt = str(args.get("prompt") or "").strip()
@@ -2499,17 +2508,21 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 sub_mode = "plan"
             print(f"  {INDIGO}▸ delegate_task ({sub_mode}): {sub_prompt[:70]}{RESET}")
             _SUBAGENT_DEPTH += 1
+            prev_streamed = _STREAMED_TO_STDOUT
             try:
-                sub_content, *_ = run_agent_turn(
-                    [{"role": "user", "content": sub_prompt}],
-                    _cfg.get("model") or "auto",
-                    _cfg.get("provider") or "",
-                    "",
-                    sub_mode,
-                    auto_approve,
-                )
+                import contextlib
+                with contextlib.redirect_stdout(io.StringIO()):
+                    sub_content, *_ = run_agent_turn(
+                        [{"role": "user", "content": sub_prompt}],
+                        _cfg.get("model") or "auto",
+                        _cfg.get("provider") or "",
+                        "",
+                        sub_mode,
+                        auto_approve,
+                    )
                 return sub_content[:6000], auto_approve
             finally:
+                _STREAMED_TO_STDOUT = prev_streamed
                 _SUBAGENT_DEPTH -= 1
 
         if name == "delegate_parallel":
@@ -2521,7 +2534,9 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             tasks = tasks[:4]
             print(f"  {INDIGO}▸ delegate_parallel ({len(tasks)} sub-agents)...{RESET}")
             _SUBAGENT_DEPTH += 1
+            prev_streamed = _STREAMED_TO_STDOUT
             try:
+                import contextlib
                 from concurrent.futures import ThreadPoolExecutor
 
                 def _run_one(item):
@@ -2531,14 +2546,15 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                         m = "plan"
                     if not p:
                         return "(prompt kosong)"
-                    out_c, *_ = run_agent_turn(
-                        [{"role": "user", "content": p}],
-                        _cfg.get("model") or "auto",
-                        _cfg.get("provider") or "",
-                        "",
-                        m,
-                        auto_approve,
-                    )
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        out_c, *_ = run_agent_turn(
+                            [{"role": "user", "content": p}],
+                            _cfg.get("model") or "auto",
+                            _cfg.get("provider") or "",
+                            "",
+                            m,
+                            auto_approve,
+                        )
                     return out_c[:3000]
 
                 with ThreadPoolExecutor(max_workers=min(4, len(tasks))) as pool:
@@ -2549,6 +2565,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                     formatted.append(f"### Sub-Agent #{idx}: {lbl}\n{res_txt}")
                 return "\n\n".join(formatted), auto_approve
             finally:
+                _STREAMED_TO_STDOUT = prev_streamed
                 _SUBAGENT_DEPTH -= 1
 
         if name == "ask_user_question":

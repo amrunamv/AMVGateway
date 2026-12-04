@@ -346,6 +346,25 @@ class AmvCliTests(unittest.TestCase):
                 self.cli.ACTIVE_DIR = old_dir
                 self.cli._LAST_USER_PROMPT = old_prompt
 
+    def test_edit_file_runs_post_edit_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = self.cli.ACTIVE_DIR
+            self.cli.ACTIVE_DIR = tmp
+            try:
+                p = os.path.join(tmp, "mod.py")
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write("x = 1\n")
+                self.cli.execute_tool("read_file", {"path": "mod.py"}, "agent", True)
+                out, _ = self.cli.execute_tool(
+                    "edit_file",
+                    {"path": "mod.py", "target": "x = 1", "replacement": "def broken(:"},
+                    "agent",
+                    True,
+                )
+                self.assertIn("Diagnostics error", out)
+            finally:
+                self.cli.ACTIVE_DIR = old_dir
+
 
 if __name__ == "__main__":
     unittest.main()
