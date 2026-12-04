@@ -381,8 +381,16 @@ export default function Dashboard({
         setOauthError(null);
         const nameToUse = providerName.trim() || 'Google Gemini';
         const slugToUse = providerSlug.trim() || 'gemini';
-        const baseToUse = baseUrl.trim() || 'https://generativelanguage.googleapis.com/v1beta/openai';
-        const modelToUse = defaultModel.trim() || 'gemini-2.5-flash';
+        const rawBase = baseUrl.trim();
+        const baseToUse =
+            slugToUse === 'gemini' && (!rawBase || rawBase === 'https://api.openai.com/v1')
+                ? 'https://generativelanguage.googleapis.com/v1beta/openai'
+                : rawBase || 'https://generativelanguage.googleapis.com/v1beta/openai';
+        const rawModel = defaultModel.trim();
+        const modelToUse =
+            slugToUse === 'gemini' && (!rawModel || rawModel === 'gpt-4o-mini')
+                ? 'gemini-2.5-flash'
+                : rawModel || 'gemini-2.5-flash';
 
         setOauthLoading(true);
         try {

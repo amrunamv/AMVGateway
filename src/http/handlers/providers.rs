@@ -242,7 +242,12 @@ pub async fn destroy(provider: Provider) -> laravel::Result<StatusCode> {
 
 pub async fn test_connection(mut provider: Provider) -> laravel::Result<(StatusCode, Json<Value>)> {
     refresh_provider_token_if_needed(&mut provider).await;
-    let models_url = format!("{}/models", provider.base_url.trim_end_matches('/'));
+    let base_clean = provider.base_url.trim_end_matches('/');
+    let models_url = if provider.auth_type == "oauth" && base_clean.contains("generativelanguage.googleapis.com") && base_clean.ends_with("/openai") {
+        format!("{}/models", base_clean.trim_end_matches("/openai"))
+    } else {
+        format!("{base_clean}/models")
+    };
     let started = Instant::now();
 
     let mut req = client::get(&models_url);
@@ -262,7 +267,11 @@ pub async fn test_connection(mut provider: Provider) -> laravel::Result<(StatusC
             let latency_ms = started.elapsed().as_millis() as u64;
             let ok = resp.status().is_success();
             let body_val = resp.json::<Value>().unwrap_or_else(|_| json!({}));
-            let models_count = body_val["data"].as_array().map(|a| a.len()).unwrap_or(0);
+            let models_count = body_val["data"]
+                .as_array()
+                .or_else(|| body_val["models"].as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
 
             let new_status = if ok { "connected" } else { "error" };
             let _ = update!(provider {
@@ -829,7 +838,13 @@ pub async fn oauth_callback(request: Request) -> Response {
         .first()
         .await
     {
+        let next_base = if existing.base_url == "https://api.openai.com/v1" && pending.base_url != "https://api.openai.com/v1" {
+            pending.base_url.clone()
+        } else {
+            existing.base_url.clone()
+        };
         let _ = update!(existing {
+            base_url: next_base,
             api_key: Some(access_token),
             refresh_token: refresh_token.or_else(|| existing.refresh_token.clone()),
             oauth_client_id: Some(pending.oauth_client_id),
