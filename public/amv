@@ -41,7 +41,7 @@ if os.name == "nt":
 
 CONFIG_PATH = os.path.expanduser("~/.config/amv/config.json")
 GLOBAL_SKILLS_DIR = os.path.expanduser("~/.config/amv/skills")
-CLI_VERSION = "3.0.0"
+CLI_VERSION = "3.1.0"
 CLI_CHANGELOG = [
     ("2.6.0", "2026-12-04", [
         "MCP Client (.amv/mcp.json & /mcp) untuk koneksi server MCP eksternal (stdio JSON-RPC)",
@@ -1206,6 +1206,23 @@ READ_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "lsp_query",
+            "description": "Query persistent LSP server for symbol hover type info or goto_definition at a 1-based line and column.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative file path"},
+                    "line": {"type": "integer", "description": "1-based line number"},
+                    "character": {"type": "integer", "description": "1-based column number (default 1)"},
+                    "action": {"type": "string", "enum": ["hover", "definition"], "description": "LSP query type"},
+                },
+                "required": ["path", "line"],
+            },
+        },
+    },
 ]
 
 WRITE_TOOLS = [
@@ -1826,6 +1843,53 @@ class LSPManager:
             formatted.append(f"L{line_no} [{sev}]: {d.get('message', '')}")
         return formatted
 
+    def query_symbol(self, file_path: str, line: int, character: int, action: str, root: str) -> str:
+        ext = os.path.splitext(file_path)[1].lower()
+        srv = self._get_or_start(ext, root)
+        if not srv:
+            return f"Server LSP tidak tersedia untuk ekstensi {ext or '(none)'}."
+        proc = srv["proc"]
+        uri = f"file://{os.path.abspath(file_path)}"
+        if uri not in self._doc_ver:
+            self.check_file(file_path, root)
+        req_id = self._req_id
+        self._req_id += 1
+        method = "textDocument/definition" if action == "definition" else "textDocument/hover"
+        proc.stdin.write(self.encode_msg({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": method,
+            "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": max(0, line - 1), "character": max(0, character - 1)},
+            },
+        }))
+        proc.stdin.flush()
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            msg = self.read_msg(proc.stdout, timeout=0.5)
+            if not msg:
+                break
+            if msg.get("id") == req_id:
+                res = msg.get("result")
+                if not res:
+                    return f"Tidak ada hasil LSP ({action}) di {file_path}:{line}."
+                if action == "definition":
+                    locs = res if isinstance(res, list) else [res]
+                    out_l = []
+                    for loc in locs[:10]:
+                        t_uri = loc.get("uri") or loc.get("targetUri") or ""
+                        rng = (loc.get("range") or loc.get("targetRange") or {}).get("start") or {}
+                        out_l.append(f"{t_uri.replace('file://', '')}:{rng.get('line', 0) + 1}")
+                    return "Definition:\n" + "\n".join(out_l)
+                contents = res.get("contents")
+                if isinstance(contents, dict):
+                    return str(contents.get("value") or contents)[:2000]
+                if isinstance(contents, list):
+                    return "\n".join(c.get("value", str(c)) if isinstance(c, dict) else str(c) for c in contents)[:2000]
+                return str(contents)[:2000]
+        return f"Timeout menunggu respons LSP ({action})."
+
     def status(self) -> list[dict]:
         out = []
         for (root, lang), srv in list(self._servers.items()):
@@ -2234,6 +2298,14 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             if msg_post:
                 print(f"  {DIM}{msg_post}{RESET}")
             return f"Berhasil menghapus {args['path']}.", auto_approve
+
+        if name == "lsp_query":
+            fp_q = safe_workspace_path(str(args["path"]))
+            ln_q = int(args.get("line", 1))
+            ch_q = int(args.get("character", 1))
+            act_q = str(args.get("action") or "hover").lower()
+            print(f"  {DIM}• lsp_query({act_q} {args['path']}:{ln_q}){RESET}")
+            return LSP_MANAGER.query_symbol(fp_q, ln_q, ch_q, act_q, ACTIVE_DIR), auto_approve
 
         if name == "trace_symbol":
             sym_q = str(args.get("symbol") or "").strip()
@@ -3184,6 +3256,30 @@ def read_interactive_input(prompt_str: str, cmd_history: list) -> tuple[str, str
         termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
 
 
+def _format_friendly_error(exc: Exception) -> str:
+    raw = str(exc).strip()
+    if not raw:
+        return "Terjadi kesalahan yang tidak diketahui."
+    if "401" in raw or "Unauthorized" in raw:
+        return "Otentikasi gagal (401). Periksa API Key Anda lewat /login atau /key."
+    if "403" in raw:
+        return "Akses ditolak (403). Model atau provider tidak diizinkan untuk key ini."
+    if "429" in raw:
+        return "Batas kuota atau RPM terlampaui (429). Coba beberapa saat lagi atau cek /usage."
+    if "timed out" in raw.lower() or "timeout" in raw.lower():
+        return "Koneksi ke server gateway timeout. Coba lagi atau gunakan prompt yang lebih ringkas."
+    if raw.startswith("HTTP ") and "{" in raw:
+        try:
+            prefix, json_part = raw.split("{", 1)
+            parsed = json.loads("{" + json_part)
+            msg = (parsed.get("error") or {}).get("message") or parsed.get("message")
+            if msg:
+                return f"{prefix.strip()} {msg}"
+        except Exception:
+            pass
+    return raw[:180]
+
+
 def _tui_read_key() -> str:
     if os.name == "nt":
         import msvcrt
@@ -3211,10 +3307,27 @@ def _tui_read_key() -> str:
     if b == b"\x1b":
         if select.select([fd], [], [], 0.05)[0]:
             seq = os.read(fd, 1)
-            while select.select([fd], [], [], 0.01)[0] and len(seq) < 8:
+            while select.select([fd], [], [], 0.01)[0] and len(seq) < 24:
                 seq += os.read(fd, 1)
-                if seq.endswith((b"~", b"A", b"B", b"C", b"D", b"H", b"F")):
+                if seq.endswith((b"~", b"A", b"B", b"C", b"D", b"H", b"F", b"M", b"m")):
                     break
+            if seq == b"[200~":
+                pasted = []
+                while True:
+                    if not select.select([fd], [], [], 0.5)[0]:
+                        break
+                    ch_p = os.read(fd, 1)
+                    if not ch_p:
+                        break
+                    pasted.append(ch_p)
+                    if b"".join(pasted[-6:]) == b"\x1b[201~":
+                        pasted = pasted[:-6]
+                        break
+                return "PASTE:" + b"".join(pasted).decode("utf-8", errors="ignore").replace("\r\n", " ").replace("\n", " ")
+            if seq.startswith(b"[<64;"):
+                return "MOUSE_UP"
+            if seq.startswith(b"[<65;"):
+                return "MOUSE_DOWN"
             if seq in (b"m", b"M"):
                 return "ALT_M"
             if seq == b"[A" or seq == b"OA":
@@ -3521,9 +3634,9 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 return None
             if pk == "ENTER":
                 return cur_items[sel_idx][0] if cur_items else None
-            if pk == "UP" and cur_items:
+            if pk in ("UP", "MOUSE_UP") and cur_items:
                 sel_idx = (sel_idx - 1) % len(cur_items)
-            elif pk == "DOWN" and cur_items:
+            elif pk in ("DOWN", "MOUSE_DOWN") and cur_items:
                 sel_idx = (sel_idx + 1) % len(cur_items)
             elif pk == "PGUP" and cur_items:
                 sel_idx = max(0, sel_idx - max_vis)
@@ -3543,7 +3656,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
         old_attrs = termios.tcgetattr(fd)
         tty.setraw(fd)
 
-    sys.stdout.write("\033[?1049h\033[2J\033[H")
+    sys.stdout.write("\033[?1049h\033[?1000h\033[?1006h\033[?2004h\033[2J\033[H")
     sys.stdout.flush()
     need_full_render = True
     pane_h, max_scroll = 10, 0
@@ -3741,7 +3854,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
 
                 history_ver += 1
                 if "err" in turn_res:
-                    status_msg = f"Error: {str(turn_res['err'])[:60]}"
+                    status_msg = _format_friendly_error(turn_res["err"])[:80]
                 else:
                     content, used_prov, used_model, cache, ms, tok, auto_approve = turn_res["ok"]
                     session_tokens += tok
@@ -3776,6 +3889,32 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 else:
                     scroll_offset = max(0, scroll_offset - max(1, pane_h // 2))
                 need_full_render = True
+            elif key.startswith("PASTE:"):
+                pasted_txt = key[6:]
+                for ch_i in pasted_txt:
+                    if ch_i >= " ":
+                        input_buf.insert(cursor, ch_i)
+                        cursor += 1
+                if input_buf and input_buf[0] == "/":
+                    need_full_render = True
+            elif key == "MOUSE_UP":
+                raw_cur = "".join(input_buf)
+                if raw_cur.startswith("/") and " " not in raw_cur:
+                    matches = [c for c in SLASH_COMMANDS if c.startswith(raw_cur.lower())]
+                    if matches:
+                        slash_sel = (slash_sel - 1) % len(matches)
+                else:
+                    scroll_offset = min(max_scroll, scroll_offset + 3)
+                need_full_render = True
+            elif key == "MOUSE_DOWN":
+                raw_cur = "".join(input_buf)
+                if raw_cur.startswith("/") and " " not in raw_cur:
+                    matches = [c for c in SLASH_COMMANDS if c.startswith(raw_cur.lower())]
+                    if matches:
+                        slash_sel = (slash_sel + 1) % len(matches)
+                else:
+                    scroll_offset = max(0, scroll_offset - 3)
+                need_full_render = True
             elif key == "UP":
                 raw_cur = "".join(input_buf)
                 if raw_cur.startswith("/") and " " not in raw_cur:
@@ -3803,7 +3942,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
     finally:
         if old_attrs is not None and termios is not None:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old_attrs)
-        sys.stdout.write("\033[?1049l")
+        sys.stdout.write("\033[?2004l\033[?1006l\033[?1000l\033[?1049l")
         sys.stdout.flush()
 
     return model, provider, skill, mode, auto_approve, session_tokens
@@ -4833,7 +4972,7 @@ def main() -> int:
         except KeyboardInterrupt:
             print(f"\n{YELLOW}⚠ Request dibatalkan (Ctrl+C).{RESET}\n")
         except Exception as exc:
-            print(f"\n{RED}Error:{RESET} {exc}\n")
+            print(f"\n{RED}Error:{RESET} {_format_friendly_error(exc)}\n")
 
     return 0
 

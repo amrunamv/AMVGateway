@@ -111,10 +111,15 @@ pub struct StoreProvider {
     pub token_expires_at: Option<i64>,
 }
 
-#[laravel::input(fills = Provider)]
+#[laravel::input]
 #[validate(anyone)]
 pub struct ToggleProvider {
-    pub is_active: bool,
+    pub is_active: Option<bool>,
+    pub name: Option<String>,
+    pub base_url: Option<String>,
+    pub default_model: Option<String>,
+    pub priority: Option<i64>,
+    pub api_key: Option<String>,
 }
 
 #[laravel::input]
@@ -188,7 +193,25 @@ pub async fn store(
 }
 
 pub async fn update(mut provider: Provider, Valid(form): Valid<ToggleProvider>) -> laravel::Result<Json<Provider>> {
-    update!(provider { ..form }).await?;
+    let is_active = form.is_active.unwrap_or(provider.is_active);
+    let name = form.name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| provider.name.clone());
+    let base_url = form.base_url.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| provider.base_url.clone());
+    let default_model = form.default_model.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| provider.default_model.clone());
+    let priority = form.priority.unwrap_or(provider.priority);
+    let api_key = match form.api_key {
+        Some(k) if !k.trim().is_empty() => Some(k.trim().to_string()),
+        _ => provider.api_key.clone(),
+    };
+
+    update!(provider {
+        is_active,
+        name,
+        base_url,
+        default_model,
+        priority,
+        api_key,
+    })
+    .await?;
 
     Ok(Json(provider))
 }

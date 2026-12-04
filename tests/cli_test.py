@@ -95,7 +95,7 @@ class AmvCliTests(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("3.0.0", proc.stdout)
+        self.assertIn("3.1.0", proc.stdout)
 
     def test_dangerous_command_guard(self):
         self.assertIsNotNone(self.cli._is_dangerous_command("rm -rf /"))
@@ -229,6 +229,9 @@ class AmvCliTests(unittest.TestCase):
         clipped = self.cli._tui_clip_ansi("\033[36mHelloWorld\033[0m", 5)
         self.assertIn("Hello", clipped)
         self.assertNotIn("World", clipped)
+        friendly = self.cli._format_friendly_error(RuntimeError('HTTP 429: {"error":{"message":"Quota exceeded"}}'))
+        self.assertIn("429", friendly)
+        self.assertNotIn("{", friendly)
 
     def test_trace_symbol_graph_and_repo_map_and_plan(self):
         with tempfile.TemporaryDirectory() as tmp:

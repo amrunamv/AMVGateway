@@ -190,6 +190,13 @@ impl IntoResponse for ProxyOutcome {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamFormat {
+    OpenAi,
+    Anthropic,
+    Responses,
+}
+
 pub async fn authenticate_key(bearer: Option<&str>) -> laravel::Result<Option<GatewayKey>> {
     let Some(token) = bearer.map(str::trim).filter(|t| !t.is_empty()) else {
         return Ok(None);
@@ -202,7 +209,15 @@ pub async fn authenticate_key(bearer: Option<&str>) -> laravel::Result<Option<Ga
         .await
 }
 
-pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> laravel::Result<ProxyOutcome> {
+pub async fn proxy_chat(key: GatewayKey, input: ChatCompletionInput) -> laravel::Result<ProxyOutcome> {
+    proxy_chat_with_format(key, input, StreamFormat::OpenAi).await
+}
+
+pub async fn proxy_chat_with_format(
+    key: GatewayKey,
+    mut input: ChatCompletionInput,
+    stream_format: StreamFormat,
+) -> laravel::Result<ProxyOutcome> {
     if !key.has_quota_remaining() {
         return Ok(ProxyOutcome::Error {
             status: StatusCode::TOO_MANY_REQUESTS,
@@ -491,37 +506,97 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
                         let mut prompt_tokens: i64 = 0;
                         let mut completion_tokens: i64 = 0;
                         let mut total_tokens: i64 = 0;
+                        let mut sent_header_ev = false;
 
                         while let Some(event) = events.try_next().await? {
                             let data = event.data();
                             if data == "[DONE]" {
                                 break;
                             }
-                            if is_anthropic {
-                                if let Some((out_chunk, p_tok, c_tok)) = translate_anthropic_sse(data, &model_name) {
-                                    if p_tok > 0 {
-                                        prompt_tokens = p_tok;
+                            let openai_chunk_str = if is_anthropic {
+                                match translate_anthropic_sse(data, &model_name) {
+                                    Some((out_chunk, p_tok, c_tok)) => {
+                                        if p_tok > 0 {
+                                            prompt_tokens = p_tok;
+                                        }
+                                        if c_tok > 0 {
+                                            completion_tokens = c_tok;
+                                        }
+                                        total_tokens = prompt_tokens + completion_tokens;
+                                        match out_chunk {
+                                            Some(line) => line,
+                                            None => continue,
+                                        }
                                     }
-                                    if c_tok > 0 {
-                                        completion_tokens = c_tok;
+                                    None => continue,
+                                }
+                            } else {
+                                if let Ok(chunk) = serde_json::from_str::<Value>(data)
+                                    && let Some(usage) = chunk.get("usage").filter(|u| u.is_object())
+                                {
+                                    prompt_tokens = usage["prompt_tokens"].as_i64().unwrap_or(prompt_tokens);
+                                    completion_tokens = usage["completion_tokens"].as_i64().unwrap_or(completion_tokens);
+                                    total_tokens = usage["total_tokens"]
+                                        .as_i64()
+                                        .unwrap_or(prompt_tokens + completion_tokens);
+                                }
+                                data.to_string()
+                            };
+
+                            match stream_format {
+                                StreamFormat::OpenAi => {
+                                    sender.send(openai_chunk_str).await?;
+                                }
+                                StreamFormat::Anthropic => {
+                                    if !sent_header_ev {
+                                        sent_header_ev = true;
+                                        let start_ev = json!({
+                                            "type": "message_start",
+                                            "message": { "id": "msg_amv", "type": "message", "role": "assistant", "model": model_name, "content": [] }
+                                        }).to_string();
+                                        sender.send(start_ev).await?;
                                     }
-                                    total_tokens = prompt_tokens + completion_tokens;
-                                    if let Some(line) = out_chunk {
-                                        sender.send(line).await?;
+                                    if let Ok(chunk) = serde_json::from_str::<Value>(&openai_chunk_str)
+                                        && let Some(delta_txt) = chunk["choices"][0]["delta"]["content"].as_str()
+                                        && !delta_txt.is_empty()
+                                    {
+                                        let delta_ev = json!({
+                                            "type": "content_block_delta",
+                                            "index": 0,
+                                            "delta": { "type": "text_delta", "text": delta_txt }
+                                        }).to_string();
+                                        sender.send(delta_ev).await?;
                                     }
                                 }
-                                continue;
+                                StreamFormat::Responses => {
+                                    if !sent_header_ev {
+                                        sent_header_ev = true;
+                                        let created_ev = json!({
+                                            "type": "response.created",
+                                            "response": { "id": "resp_amv", "object": "response", "model": model_name, "status": "in_progress" }
+                                        }).to_string();
+                                        sender.send(created_ev).await?;
+                                    }
+                                    if let Ok(chunk) = serde_json::from_str::<Value>(&openai_chunk_str)
+                                        && let Some(delta_txt) = chunk["choices"][0]["delta"]["content"].as_str()
+                                        && !delta_txt.is_empty()
+                                    {
+                                        let delta_ev = json!({
+                                            "type": "response.output_text.delta",
+                                            "delta": delta_txt
+                                        }).to_string();
+                                        sender.send(delta_ev).await?;
+                                    }
+                                }
                             }
-                            if let Ok(chunk) = serde_json::from_str::<Value>(data)
-                                && let Some(usage) = chunk.get("usage").filter(|u| u.is_object())
-                            {
-                                prompt_tokens = usage["prompt_tokens"].as_i64().unwrap_or(prompt_tokens);
-                                completion_tokens = usage["completion_tokens"].as_i64().unwrap_or(completion_tokens);
-                                total_tokens = usage["total_tokens"]
-                                    .as_i64()
-                                    .unwrap_or(prompt_tokens + completion_tokens);
-                            }
-                            sender.send(data).await?;
+                        }
+
+                        if stream_format == StreamFormat::Anthropic {
+                            let stop_ev = json!({ "type": "message_stop" }).to_string();
+                            let _ = sender.send(stop_ev).await;
+                        } else if stream_format == StreamFormat::Responses {
+                            let done_ev = json!({ "type": "response.completed" }).to_string();
+                            let _ = sender.send(done_ev).await;
                         }
 
                         let latency = started.elapsed().as_millis() as i64;

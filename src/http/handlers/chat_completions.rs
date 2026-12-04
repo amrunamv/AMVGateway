@@ -6,7 +6,9 @@ use laravel::validation::ValidRequest;
 use serde_json::{Value, json};
 
 use crate::actions::{ChatCompletionInput, ChatMessage};
-use crate::actions::proxy_chat::{ProxyOutcome, authenticate_key, proxy_chat, proxy_embeddings};
+use crate::actions::proxy_chat::{
+    ProxyOutcome, StreamFormat, authenticate_key, proxy_chat, proxy_chat_with_format, proxy_embeddings,
+};
 use crate::models::Provider;
 
 pub async fn store(input: ValidRequest<ChatCompletionInput>) -> laravel::Result<ProxyOutcome> {
@@ -247,7 +249,7 @@ pub async fn messages(input: ValidRequest<AnthropicMessagesInput>) -> laravel::R
         stream: form.stream,
     };
 
-    match proxy_chat(key, chat_input).await? {
+    match proxy_chat_with_format(key, chat_input, StreamFormat::Anthropic).await? {
         ProxyOutcome::Json {
             status,
             body,
@@ -401,7 +403,7 @@ pub async fn responses(input: ValidRequest<OpenAiResponsesInput>) -> laravel::Re
         stream: form.stream,
     };
 
-    match proxy_chat(key, chat_input).await? {
+    match proxy_chat_with_format(key, chat_input, StreamFormat::Responses).await? {
         ProxyOutcome::Json {
             status,
             body,
