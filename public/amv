@@ -3402,6 +3402,7 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
             f"Anda adalah AMVGateway Coding Agent (Senior Engineer) dalam MODE AGENT (AUTO-EXECUTE).\n{ctx_summary}\n"
             "PRINSIP UTAMA (ACTION-FIRST, TANPA BASA-BASI):\n"
             "- JANGAN PERNAH membalas dengan daftar pertanyaan generik sebelum memeriksa workspace. Untuk perintah terbuka seperti 'audit', 'kembangkan', 'perbaiki', atau 'lanjutkan', LANGSUNG panggil tool (`list_files`, `read_file` pada README/PRODUCT/manifest, `git_status_diff`, `grep_search`, `get_diagnostics`, dan jalankan test) terlebih dahulu!\n"
+            "- DILARANG HANYA MEMBUAT FILE `.md` / LAPORAN: Anda WAJIB mengedit atau menambah kode sumber asli (`.dart`, `.ts`, `.tsx`, `.rs`, `.py`, `.go`, dll.) dan memverifikasinya dengan build/test (`run_command`). Jangan hanya membuat `PLAN.md`/`AUDIT.md` atau `save_artifact` kecuali pengguna secara eksplisit meminta dokumentasi.\n"
             "- Setelah menemukan celah nyata, error, TODO, atau peluang peningkatan paling berdampak di kode, LANGSUNG eksekusi perbaikannya/pengembangannya secara tuntas dan verifikasi.\n"
             "ALUR KERJA WAJIB (BACA → PELAJARI → EKSEKUSI → VERIFIKASI → LAPORKAN):\n"
             "1. BACA & LOKASI: Jangan pernah menebak isi file atau simbol. Gunakan `list_files`, `grep_search`, `search_text`, atau `query_memory` untuk mencari, lalu WAJIB panggil `read_file` sebelum menjawab atau mengedit.\n"
