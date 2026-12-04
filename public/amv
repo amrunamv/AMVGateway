@@ -3291,6 +3291,17 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
     scroll_offset = 0
     status_msg = "Siap · ketik pesan atau /help"
     ws_ctx = detect_workspace_context(ACTIVE_DIR)
+    lines_cache: dict = {"key": None, "lines": []}
+    history_ver = 0
+
+    def get_cached_lines(width: int) -> list[str]:
+        ck = (history_ver, width)
+        if lines_cache["key"] == ck:
+            return lines_cache["lines"]
+        lines = build_lines(width)
+        lines_cache["key"] = ck
+        lines_cache["lines"] = lines
+        return lines
 
     def build_lines(width: int) -> list[str]:
         lines: list[str] = []
@@ -3343,7 +3354,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
         return lines
 
     def build_sidebar(height: int, sb_w: int) -> list[str]:
-        jobs_cnt = sum(1 for k in BACKGROUND_JOBS if (get_job_status(k, 0) or {}).get("running"))
+        jobs_cnt = sum(1 for entry in BACKGROUND_JOBS.values() if entry["proc"].poll() is None)
         lsp_cnt = sum(1 for s in LSP_MANAGER.status() if s["running"])
         rows = [
             f"{BOLD}{INDIGO}SESSION{RESET}",
@@ -3377,7 +3388,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
         main_w = (w - sb_w - 1) if show_sidebar else w
         pane_h = max(3, h - 5)
 
-        all_lines = build_lines(main_w)
+        all_lines = get_cached_lines(main_w)
         max_scroll = max(0, len(all_lines) - pane_h)
         nonlocal scroll_offset
         scroll_offset = max(0, min(scroll_offset, max_scroll))
@@ -3434,11 +3445,32 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
         sys.stdout.flush()
         return pane_h, max_scroll
 
+    def render_status_line(s_txt: str) -> None:
+        tsize = shutil.get_terminal_size((80, 24))
+        w, h = max(48, tsize.columns), max(12, tsize.lines)
+        scroll_hint = f"↑+{scroll_offset}" if scroll_offset > 0 else "LIVE"
+        s_line = f" {DIM}{s_txt}{RESET}  {DIM}│  {scroll_hint}  │  tok:{session_tokens:,}{RESET}"
+        sys.stdout.write(f"\033[{h - 1};1H{_tui_clip_ansi(s_line, w)}\033[K\033[{h};1H")
+        sys.stdout.flush()
+
+    def render_input_line() -> None:
+        tsize = shutil.get_terminal_size((80, 24))
+        w, h = max(48, tsize.columns), max(12, tsize.lines)
+        prompt_prefix = f"{INDIGO}{BOLD}› {RESET}"
+        raw_input = "".join(input_buf)
+        avail = max(10, w - 3)
+        start_c = max(0, cursor - avail + 1)
+        shown = raw_input[start_c : start_c + avail]
+        cur_col = (cursor - start_c) + 3
+        sys.stdout.write(f"\033[{h};1H{prompt_prefix}{shown}\033[K\033[{h};{min(w, cur_col)}H")
+        sys.stdout.flush()
+
     def tui_popup_select(title: str, items: list[tuple[str, str]]) -> str | None:
         if not items:
             return None
         q_buf: list[str] = []
         sel_idx = 0
+        render_screen(f"Pilih {title} · Esc batal")
         while True:
             tsize = shutil.get_terminal_size((80, 24))
             w, h = max(48, tsize.columns), max(12, tsize.lines)
@@ -3451,7 +3483,6 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
             box_h = max_vis + 4
             top_r = max(2, (h - box_h) // 2)
             left_c = max(2, (w - box_w) // 2)
-            render_screen(f"Pilih {title} · Esc batal")
             p_out = []
             hdr_txt = f" {title} "
             p_out.append(f"\033[{top_r};{left_c}H{INDIGO}{BOLD}┌─{hdr_txt}{'─' * max(1, box_w - len(hdr_txt) - 3)}┐{RESET}")
@@ -3499,9 +3530,15 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
 
     sys.stdout.write("\033[?1049h\033[2J\033[H")
     sys.stdout.flush()
+    need_full_render = True
+    pane_h, max_scroll = 10, 0
     try:
         while True:
-            pane_h, max_scroll = render_screen()
+            if need_full_render:
+                pane_h, max_scroll = render_screen()
+                need_full_render = False
+            else:
+                render_input_line()
             key = _tui_read_key()
             if key == "ESC":
                 break
@@ -3511,17 +3548,21 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 _cfg["mode"] = mode
                 save_config(_cfg)
                 status_msg = f"Mode: {mode.upper()}"
+                need_full_render = True
                 continue
             if key == "CTRL_X":
                 auto_approve = not auto_approve
                 _cfg["auto_approve"] = auto_approve
                 save_config(_cfg)
                 status_msg = f"Auto-Approve: {'ON' if auto_approve else 'OFF'}"
+                need_full_render = True
                 continue
             if key == "CTRL_L":
                 history.clear()
+                history_ver += 1
                 scroll_offset = 0
                 status_msg = "Riwayat dibersihkan."
+                need_full_render = True
                 continue
             if key == "TAB":
                 raw_cur = "".join(input_buf)
@@ -3530,8 +3571,10 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     if matches:
                         input_buf = list(matches[0])
                         cursor = len(input_buf)
+                        need_full_render = True
                 continue
             if key == "ENTER":
+                need_full_render = True
                 text = "".join(input_buf).strip()
                 input_buf.clear()
                 cursor = 0
@@ -3541,11 +3584,13 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     break
                 if text == "/clear":
                     history.clear()
+                    history_ver += 1
                     scroll_offset = 0
                     status_msg = "Riwayat dibersihkan."
                     continue
                 if text == "/help":
                     history.append({"role": "assistant", "content": "Perintah TUI: /mode, /auto, /model, /provider, /restore, /jobs, /usage, /clear, /exit\nShortcut: Tab (autocomplete), Alt+M (mode), Ctrl+X (auto), Ctrl+L (clear), PgUp/PgDn (scroll), Esc (keluar)."})
+                    history_ver += 1
                     scroll_offset = 0
                     continue
                 if text == "/mode":
@@ -3634,7 +3679,8 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                             if st:
                                 lbl = "RUNNING" if st["running"] else f"exit={st['exit_code']}"
                                 jlines.append(f"- {st['id']} [{lbl}] pid={st['pid']} — {st['command']}")
-                        history.append({"role": "assistant", "content": "Background Jobs:\n" + "\n".join(jlines)})
+                    history.append({"role": "assistant", "content": "Background Jobs:\n" + "\n".join(jlines)})
+                    history_ver += 1
                     scroll_offset = 0
                     continue
                 if text == "/usage":
@@ -3643,12 +3689,15 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         history.append({"role": "assistant", "content": f"Kuota Key ({info.get('name', '-')}): {info.get('tokens_used_today', 0):,} / {info.get('daily_token_limit', 0):,} token (sisa {info.get('remaining_tokens', 0):,}, RPM {info.get('rpm_limit', 60)})"})
                     except Exception as exc:
                         history.append({"role": "assistant", "content": f"Gagal memuat kuota: {exc}"})
+                    history_ver += 1
                     scroll_offset = 0
                     continue
 
                 expanded = expand_at_mentions(text, ACTIVE_DIR)
                 history.append({"role": "user", "content": expanded})
+                history_ver += 1
                 scroll_offset = 0
+                render_screen()
                 done_ev = threading.Event()
                 turn_res: dict = {}
 
@@ -3669,10 +3718,11 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 frames = ThinkingIndicator.FRAMES
                 while not done_ev.is_set():
                     el = time.time() - t0
-                    render_screen(f"{INDIGO}{frames[fi % len(frames)]}{RESET} Thinking ({model}) {el:.1f}s...")
+                    render_status_line(f"{INDIGO}{frames[fi % len(frames)]}{RESET} Thinking ({model}) {el:.1f}s...")
                     fi += 1
-                    time.sleep(0.09)
+                    time.sleep(0.1)
 
+                history_ver += 1
                 if "err" in turn_res:
                     status_msg = f"Error: {str(turn_res['err'])[:60]}"
                 else:
@@ -3682,8 +3732,11 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     status_msg = f"Selesai · {used_prov} · {used_model} · {ms}ms · {tok} tok"
             elif key == "BACKSPACE":
                 if cursor > 0:
+                    was_slash = bool(input_buf and input_buf[0] == "/")
                     del input_buf[cursor - 1]
                     cursor -= 1
+                    if was_slash or (input_buf and input_buf[0] == "/"):
+                        need_full_render = True
             elif key == "LEFT":
                 if cursor > 0:
                     cursor -= 1
@@ -3692,15 +3745,21 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     cursor += 1
             elif key == "PGUP":
                 scroll_offset = min(max_scroll, scroll_offset + max(1, pane_h // 2))
+                need_full_render = True
             elif key == "PGDN":
                 scroll_offset = max(0, scroll_offset - max(1, pane_h // 2))
+                need_full_render = True
             elif key == "UP":
                 scroll_offset = min(max_scroll, scroll_offset + 1)
+                need_full_render = True
             elif key == "DOWN":
                 scroll_offset = max(0, scroll_offset - 1)
+                need_full_render = True
             elif len(key) == 1 and key >= " ":
                 input_buf.insert(cursor, key)
                 cursor += 1
+                if input_buf and input_buf[0] == "/":
+                    need_full_render = True
     finally:
         if old_attrs is not None and termios is not None:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old_attrs)
