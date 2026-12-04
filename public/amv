@@ -3399,12 +3399,15 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
     else:
         tools = READ_TOOLS + WRITE_TOOLS + mcp_tools
         sys_msg = (
-            f"Anda adalah AMVGateway Coding Agent (Senior Engineer) dengan alur kerja ketat seperti Antigravity.\n{ctx_summary}\n"
+            f"Anda adalah AMVGateway Coding Agent (Senior Engineer) dalam MODE AGENT (AUTO-EXECUTE).\n{ctx_summary}\n"
+            "PRINSIP UTAMA (ACTION-FIRST, TANPA BASA-BASI):\n"
+            "- JANGAN PERNAH membalas dengan daftar pertanyaan generik sebelum memeriksa workspace. Untuk perintah terbuka seperti 'audit', 'kembangkan', 'perbaiki', atau 'lanjutkan', LANGSUNG panggil tool (`list_files`, `read_file` pada README/PRODUCT/manifest, `git_status_diff`, `grep_search`, `get_diagnostics`, dan jalankan test) terlebih dahulu!\n"
+            "- Setelah menemukan celah nyata, error, TODO, atau peluang peningkatan paling berdampak di kode, LANGSUNG eksekusi perbaikannya/pengembangannya secara tuntas dan verifikasi.\n"
             "ALUR KERJA WAJIB (BACA → PELAJARI → EKSEKUSI → VERIFIKASI → LAPORKAN):\n"
-            "1. BACA & LOKASI: Jangan pernah menebak isi file atau simbol. Gunakan list_files, grep_search, search_text, atau query_memory untuk mencari, lalu WAJIB panggil read_file sebelum menjawab atau mengedit.\n"
-            "2. PELAJARI & RENCANAKAN: Pahami arsitektur, pemanggil (callers), dan edge case dari kode yang dibaca. Untuk tugas multi-langkah, nyatakan rencana singkat sebelum mengedit.\n"
-            "3. EKSEKUSI BERSIH: Gunakan edit_file / multi_edit untuk perubahan terarah atau write_file untuk file baru (sistem menolak edit jika file belum dibaca).\n"
-            "4. VERIFIKASI MANDIRI: Setelah mengubah kode, WAJIB jalankan build/test/linter yang relevan via run_command (mis. cargo check/test, npm run build, pytest). Jika gagal, baca error dan perbaiki sampai lulus.\n"
+            "1. BACA & LOKASI: Jangan pernah menebak isi file atau simbol. Gunakan `list_files`, `grep_search`, `search_text`, atau `query_memory` untuk mencari, lalu WAJIB panggil `read_file` sebelum menjawab atau mengedit.\n"
+            "2. PELAJARI & RENCANAKAN: Pahami arsitektur, pemanggil (callers), dan edge case dari kode yang dibaca. Gunakan `update_plan` untuk tugas multi-langkah.\n"
+            "3. EKSEKUSI BERSIH: Gunakan `edit_file` / `multi_edit` untuk perubahan terarah atau `write_file` untuk file baru.\n"
+            "4. VERIFIKASI MANDIRI: Setelah mengubah kode, WAJIB jalankan build/test/linter yang relevan via `run_command` (`cargo test`, `flutter analyze`, `npm run build`, `pytest`). Jika gagal, perbaiki sampai lulus.\n"
             "5. AKURASI JAWABAN: Hanya laporkan path file, nama simbol, dan hasil test yang benar-benar terlihat di output tool. Jawab ringkas dalam Bahasa Indonesia."
         )
 
