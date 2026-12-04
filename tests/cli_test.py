@@ -309,6 +309,29 @@ class AmvCliTests(unittest.TestCase):
                 fh.write("[package]\nname='x'\n")
             self.assertEqual(self.cli.detect_default_test_cmd(tmp), "cargo test")
 
+    def test_custom_commands_and_worktree_management(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd_dir = os.path.join(tmp, ".amv", "commands")
+            os.makedirs(cmd_dir, exist_ok=True)
+            with open(os.path.join(cmd_dir, "audit-sec.md"), "w", encoding="utf-8") as fh:
+                fh.write("Audit security for $ARGUMENTS strictly.")
+            resolved = self.cli.resolve_custom_command("/audit-sec", "src/auth.rs", tmp)
+            self.assertEqual(resolved, "Audit security for src/auth.rs strictly.")
+
+            subprocess.run(["git", "init"], cwd=tmp, capture_output=True, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=tmp, capture_output=True, check=True)
+            subprocess.run(["git", "config", "user.name", "Tester"], cwd=tmp, capture_output=True, check=True)
+            with open(os.path.join(tmp, "README.md"), "w", encoding="utf-8") as fh:
+                fh.write("hello\n")
+            subprocess.run(["git", "add", "README.md"], cwd=tmp, capture_output=True, check=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=tmp, capture_output=True, check=True)
+
+            ok_c, wt_path = self.cli.manage_worktree("create", "feat-x", tmp)
+            self.assertTrue(ok_c)
+            self.assertTrue(os.path.isdir(wt_path))
+            ok_r, _ = self.cli.manage_worktree("remove", "feat-x", tmp)
+            self.assertTrue(ok_r)
+
 
 if __name__ == "__main__":
     unittest.main()
