@@ -477,3 +477,16 @@ async fn model_router_combo_chains_route_in_order(app: Application) {
         .assert_header("x-amv-provider", "combo-b");
     http.assert_sent_count(1);
 }
+
+#[laravel::test]
+async fn openrouter_pkce_oauth_start_generates_authorize_url(app: Application) {
+    let res = app
+        .post("/api/providers/oauth/start")
+        .json(json!({ "preset": "openrouter" }))
+        .await;
+    res.assert_ok();
+    let body: serde_json::Value = res.json();
+    let auth_url = body["authorize_url"].as_str().unwrap_or("");
+    assert!(auth_url.starts_with("https://openrouter.ai/auth?callback_url="));
+    assert!(auth_url.contains("code_challenge_method=S256"));
+}

@@ -8,9 +8,30 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::models::Provider;
 use crate::support::{sha256_hex, validate_external_url};
+
+fn pkce_challenge_s256(verifier: &str) -> String {
+    const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let digest = Sha256::digest(verifier.as_bytes());
+    let mut out = String::with_capacity(43);
+    for chunk in digest.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = *chunk.get(1).unwrap_or(&0) as usize;
+        let b2 = *chunk.get(2).unwrap_or(&0) as usize;
+        out.push(TBL[(b0 >> 2) & 0x3F] as char);
+        out.push(TBL[((b0 & 0x03) << 4) | ((b1 >> 4) & 0x0F)] as char);
+        if chunk.len() > 1 {
+            out.push(TBL[((b1 & 0x0F) << 2) | ((b2 >> 6) & 0x03)] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(TBL[b2 & 0x3F] as char);
+        }
+    }
+    out
+}
 
 #[derive(Clone)]
 struct PendingOAuth {
@@ -23,6 +44,8 @@ struct PendingOAuth {
     oauth_client_secret: String,
     token_url: String,
     redirect_uri: String,
+    preset: String,
+    code_verifier: Option<String>,
     created_at: i64,
 }
 
@@ -125,19 +148,14 @@ pub struct ToggleProvider {
 #[laravel::input]
 #[validate(anyone)]
 pub struct OAuthStartInput {
-    #[validate(required)]
-    pub name: String,
-    #[validate(required)]
-    pub slug: String,
-    #[validate(required, url)]
-    pub base_url: String,
-    #[validate(required)]
-    pub default_model: String,
+    pub preset: Option<String>,
+    pub name: Option<String>,
+    pub slug: Option<String>,
+    pub base_url: Option<String>,
+    pub default_model: Option<String>,
     pub priority: Option<i64>,
-    #[validate(required)]
-    pub oauth_client_id: String,
-    #[validate(required)]
-    pub oauth_client_secret: String,
+    pub oauth_client_id: Option<String>,
+    pub oauth_client_secret: Option<String>,
     pub auth_url: Option<String>,
     pub token_url: Option<String>,
     pub scope: Option<String>,
@@ -295,6 +313,59 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
     let state = sha256_hex(&format!("{}:{}", laravel::str::random(32), now_epoch_secs()));
     let app_url = std::env::var("APP_URL").unwrap_or_else(|_| "https://ai.amvsd.id".to_string());
     let redirect_uri = format!("{}/console/oauth/callback", app_url.trim_end_matches('/'));
+    let preset = form.preset.unwrap_or_default().trim().to_ascii_lowercase();
+
+    if preset == "openrouter" {
+        let verifier = laravel::str::random(64);
+        let challenge = pkce_challenge_s256(&verifier);
+        let callback_with_state = format!("{redirect_uri}?state={}", url_encode(&state));
+        let now = now_epoch_secs();
+        if let Ok(mut guard) = oauth_store().write() {
+            guard.retain(|_, v| now - v.created_at <= 600);
+            guard.insert(
+                state.clone(),
+                PendingOAuth {
+                    name: form.name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "OpenRouter".to_string()),
+                    slug: form.slug.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "openrouter".to_string()),
+                    base_url: form.base_url.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "https://openrouter.ai/api/v1".to_string()),
+                    default_model: form.default_model.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "openai/gpt-4o-mini".to_string()),
+                    priority: form.priority.unwrap_or(20),
+                    oauth_client_id: String::new(),
+                    oauth_client_secret: String::new(),
+                    token_url: "https://openrouter.ai/api/v1/auth/keys".to_string(),
+                    redirect_uri: callback_with_state.clone(),
+                    preset: "openrouter".to_string(),
+                    code_verifier: Some(verifier),
+                    created_at: now,
+                },
+            );
+        }
+        let authorize_url = format!(
+            "https://openrouter.ai/auth?callback_url={}&code_challenge={}&code_challenge_method=S256",
+            url_encode(&callback_with_state),
+            url_encode(&challenge),
+        );
+        return Ok(Json(json!({ "authorize_url": authorize_url, "redirect_uri": callback_with_state })));
+    }
+
+    let name = form.name.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "Nama provider wajib diisi." })))
+    })?;
+    let slug = form.slug.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "Slug provider wajib diisi." })))
+    })?;
+    let base_url = form.base_url.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "Base URL wajib diisi." })))
+    })?;
+    let default_model = form.default_model.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "Default model wajib diisi." })))
+    })?;
+    let client_id = form.oauth_client_id.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "OAuth Client ID wajib diisi." })))
+    })?;
+    let client_secret = form.oauth_client_secret.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "OAuth Client Secret wajib diisi." })))
+    })?;
 
     let auth_url = form
         .auth_url
@@ -305,7 +376,7 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "https://oauth2.googleapis.com/token".to_string());
 
-    if let Err(msg) = validate_external_url(&form.base_url, true)
+    if let Err(msg) = validate_external_url(&base_url, true)
         .and_then(|_| validate_external_url(&auth_url, false))
         .and_then(|_| validate_external_url(&token_url, false))
     {
@@ -323,15 +394,17 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
         guard.insert(
             state.clone(),
             PendingOAuth {
-                name: form.name,
-                slug: form.slug,
-                base_url: form.base_url,
-                default_model: form.default_model,
+                name,
+                slug,
+                base_url,
+                default_model,
                 priority: form.priority.unwrap_or(10),
-                oauth_client_id: form.oauth_client_id.clone(),
-                oauth_client_secret: form.oauth_client_secret,
+                oauth_client_id: client_id.clone(),
+                oauth_client_secret: client_secret,
                 token_url,
                 redirect_uri: redirect_uri.clone(),
+                preset: "oauth2".to_string(),
+                code_verifier: None,
                 created_at: now,
             },
         );
@@ -339,7 +412,7 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
 
     let authorize_url = format!(
         "{auth_url}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={}",
-        url_encode(&form.oauth_client_id),
+        url_encode(&client_id),
         url_encode(&redirect_uri),
         url_encode(&scope),
         url_encode(&state),
@@ -506,6 +579,70 @@ pub async fn oauth_callback(request: Request) -> Response {
             .with_header("location", "/console?oauth_error=invalid_state")
             .into_response();
     };
+
+    if pending.preset == "openrouter" {
+        let Some(verifier) = pending.code_verifier else {
+            return (StatusCode::FOUND, "")
+                .with_header("location", "/console?oauth_error=missing_verifier")
+                .into_response();
+        };
+        let resp = client::post(&pending.token_url)
+            .json(json!({
+                "code": code,
+                "code_verifier": verifier,
+                "code_challenge_method": "S256",
+            }))
+            .send()
+            .await;
+        let Ok(resp) = resp else {
+            return (StatusCode::FOUND, "")
+                .with_header("location", "/console?oauth_error=openrouter_exchange_failed")
+                .into_response();
+        };
+        let Ok(body) = resp.json::<Value>() else {
+            return (StatusCode::FOUND, "")
+                .with_header("location", "/console?oauth_error=invalid_openrouter_json")
+                .into_response();
+        };
+        let Some(or_key) = body["key"].as_str().map(ToString::to_string) else {
+            return (StatusCode::FOUND, "")
+                .with_header("location", "/console?oauth_error=no_openrouter_key")
+                .into_response();
+        };
+        if let Ok(Some(mut existing)) = Provider::query()
+            .filter(Provider::slug.eq(pending.slug.as_str()))
+            .first()
+            .await
+        {
+            let merged = match existing.api_key.as_deref() {
+                Some(prev) if !prev.trim().is_empty() => format!("{}\n{}", prev.trim(), or_key),
+                _ => or_key,
+            };
+            let _ = update!(existing {
+                api_key: Some(merged),
+                auth_type: "api_key".to_string(),
+                auth_status: "connected".to_string(),
+                is_active: true,
+            })
+            .await;
+        } else {
+            let _ = create!(Provider {
+                name: pending.name,
+                slug: pending.slug,
+                base_url: pending.base_url,
+                api_key: Some(or_key),
+                default_model: pending.default_model,
+                priority: pending.priority,
+                is_active: true,
+                auth_type: "api_key".to_string(),
+                auth_status: "connected".to_string(),
+            })
+            .await;
+        }
+        return (StatusCode::FOUND, "")
+            .with_header("location", "/console?oauth_connected=1")
+            .into_response();
+    }
 
     let form_body = format!(
         "code={}&client_id={}&client_secret={}&redirect_uri={}&grant_type=authorization_code",
