@@ -29,6 +29,7 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
         { label: t.presetAsk, cmd: t.presetCmd },
         { label: '/model', cmd: '/model gemini-2.5-flash' },
         { label: '/provider', cmd: '/provider gemini' },
+        { label: '/mcp', cmd: '/mcp' },
         { label: '/skill', cmd: '/skill rust-reviewer' },
         { label: '/help', cmd: '/help' },
     ];
@@ -106,6 +107,21 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
                 ]);
                 return;
             }
+            if (lower === '/mcp') {
+                setEntries((prev) => [
+                    ...prev,
+                    {
+                        id: Date.now() + 1,
+                        kind: 'system',
+                        text: [
+                            'MCP Servers (2) · 9 tools aktif:',
+                            '  - postgres-local (4 tools: query, schema, explain, tables)',
+                            '  - github-mcp (5 tools: get_issue, list_prs, search_code, create_pr, get_file)',
+                        ].join('\n'),
+                    },
+                ]);
+                return;
+            }
             if (lower === '/session') {
                 setEntries((prev) => [
                     ...prev,
@@ -152,10 +168,10 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
     }
 
     return (
-        <section className="space-y-4">
+        <section className="min-w-0 space-y-4">
             <div className="flex flex-wrap items-end justify-between gap-4">
-                <div>
-                    <h2 className="text-2xl font-bold text-slate-950">{t.title}</h2>
+                <div className="min-w-0">
+                    <h2 className="text-xl font-bold text-slate-950 sm:text-2xl">{t.title}</h2>
                     <p className="mt-1 text-sm text-slate-600">{t.subtitle}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -186,14 +202,23 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
                 </div>
 
                 <div className="border-b border-slate-800/80 px-3 py-3 font-mono sm:px-5 sm:py-4">
-                    <pre className="overflow-x-auto text-[9px] leading-tight text-indigo-400 sm:text-xs">
-{`    ▄▄▄       ███▄ ▄███▓ ██▒   █▓   AMVGateway CLI
+                    <pre className="hidden overflow-x-auto text-[10px] leading-tight text-indigo-400 sm:block sm:text-xs">
+                        {`    ▄▄▄       ███▄ ▄███▓ ██▒   █▓   AMVGateway CLI
    ▒████▄    ▓██▒▀█▀ ██▒▓██░   █▒   One AI Gateway for Every Model
    ▒██  ▀█▄  ▓██    ▓██░ ▓██  █▒░   Model: ${model} | Provider: ${provider} | Skill: ${skill}`}
                     </pre>
+                    <div className="space-y-0.5 text-[11px] text-indigo-300 sm:hidden">
+                        <p className="font-bold text-indigo-400">AMVGateway CLI</p>
+                        <p className="truncate text-slate-400">
+                            {model} · {provider} · {skill}
+                        </p>
+                    </div>
                 </div>
 
-                <div ref={scrollRef} className="max-h-72 space-y-3 overflow-y-auto px-3 py-3 font-mono text-xs sm:px-5 sm:py-4">
+                <div
+                    ref={scrollRef}
+                    className="max-h-72 space-y-3 overflow-y-auto px-3 py-3 font-mono text-xs sm:px-5 sm:py-4"
+                >
                     {entries.map((entry) => (
                         <div key={entry.id}>
                             {entry.kind === 'user' && (
@@ -203,22 +228,22 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
                                 </p>
                             )}
                             {entry.kind === 'system' && (
-                                <pre className="whitespace-pre-wrap text-emerald-400">{entry.text}</pre>
+                                <pre className="whitespace-pre-wrap break-words text-emerald-400">{entry.text}</pre>
                             )}
                             {entry.kind === 'assistant' && (
                                 <div className="space-y-1">
-                                    <pre className="whitespace-pre-wrap text-slate-200">
+                                    <pre className="whitespace-pre-wrap break-words text-slate-200">
                                         <span className="font-bold text-pink-400">amv › </span>
                                         {entry.text}
                                     </pre>
-                                    {entry.meta && <p className="text-[11px] text-slate-500">{entry.meta}</p>}
+                                    {entry.meta && (
+                                        <p className="break-words text-[11px] text-slate-500">{entry.meta}</p>
+                                    )}
                                 </div>
                             )}
                         </div>
                     ))}
-                    {thinking && (
-                        <p className="animate-pulse text-cyan-400">⠋ {t.thinking}</p>
-                    )}
+                    {thinking && <p className="animate-pulse text-cyan-400">⠋ {t.thinking}</p>}
                 </div>
 
                 <form
@@ -230,7 +255,7 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
                         placeholder={t.placeholder}
-                        className="min-w-0 flex-1 bg-transparent text-slate-100 placeholder-slate-500 focus:outline-none"
+                        className="min-w-0 flex-1 bg-transparent text-base text-slate-100 placeholder-slate-500 focus:outline-none sm:text-xs"
                     />
                     <button
                         type="submit"

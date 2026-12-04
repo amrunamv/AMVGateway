@@ -1,5 +1,7 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use laravel::cache;
 use laravel::http::client;
@@ -10,9 +12,10 @@ use laravel::stream::TryStreamExt;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::http::handlers::providers::{refresh_provider_token_if_needed, sync_provider_models};
 use crate::jobs::LogGatewayRequest;
 use crate::models::{GatewayKey, Plugin, Provider, Skill};
-use crate::support::sha256_hex;
+use crate::support::{sha256_hex, validate_external_url};
 
 #[derive(Clone)]
 struct ActiveThinkingState {
@@ -21,30 +24,54 @@ struct ActiveThinkingState {
     started: Instant,
 }
 
-static ACTIVE_THINKING: OnceLock<RwLock<Option<ActiveThinkingState>>> = OnceLock::new();
+static ACTIVE_THINKING: OnceLock<RwLock<HashMap<u64, ActiveThinkingState>>> = OnceLock::new();
+static NEXT_THINKING_ID: AtomicU64 = AtomicU64::new(1);
+static PROVIDER_LATENCY: OnceLock<RwLock<HashMap<String, u64>>> = OnceLock::new();
 
-struct ThinkingGuard;
+fn record_provider_latency(slug: &str, ms: u64) {
+    let lock = PROVIDER_LATENCY.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(mut guard) = lock.write() {
+        let entry = guard.entry(slug.to_string()).or_insert(ms);
+        *entry = (*entry * 7 + ms * 3) / 10;
+    }
+}
+
+fn provider_latency_ms(slug: &str) -> u64 {
+    PROVIDER_LATENCY
+        .get()
+        .and_then(|lock| lock.read().ok())
+        .and_then(|guard| guard.get(slug).copied())
+        .unwrap_or(u64::MAX / 2)
+}
+
+struct ThinkingGuard {
+    id: u64,
+}
 
 impl ThinkingGuard {
     fn start(provider_slug: &str, model: &str) -> Self {
-        let lock = ACTIVE_THINKING.get_or_init(|| RwLock::new(None));
+        let id = NEXT_THINKING_ID.fetch_add(1, Ordering::Relaxed);
+        let lock = ACTIVE_THINKING.get_or_init(|| RwLock::new(HashMap::new()));
         if let Ok(mut guard) = lock.write() {
-            *guard = Some(ActiveThinkingState {
-                provider_slug: provider_slug.to_string(),
-                model: model.to_string(),
-                started: Instant::now(),
-            });
+            guard.insert(
+                id,
+                ActiveThinkingState {
+                    provider_slug: provider_slug.to_string(),
+                    model: model.to_string(),
+                    started: Instant::now(),
+                },
+            );
         }
-        Self
+        Self { id }
     }
 }
 
 impl Drop for ThinkingGuard {
     fn drop(&mut self) {
-        if let Some(lock) = ACTIVE_THINKING.get() {
-            if let Ok(mut guard) = lock.write() {
-                *guard = None;
-            }
+        if let Some(lock) = ACTIVE_THINKING.get()
+            && let Ok(mut guard) = lock.write()
+        {
+            guard.remove(&self.id);
         }
     }
 }
@@ -52,11 +79,13 @@ impl Drop for ThinkingGuard {
 pub fn current_thinking() -> Option<Value> {
     let lock = ACTIVE_THINKING.get()?;
     let guard = lock.read().ok()?;
-    let state = guard.as_ref()?;
+    let active_count = guard.len();
+    let state = guard.values().max_by_key(|s| s.started)?;
     Some(json!({
         "provider_slug": state.provider_slug,
         "model": state.model,
         "elapsed_ms": state.started.elapsed().as_millis() as u64,
+        "active_count": active_count,
     }))
 }
 
@@ -98,7 +127,10 @@ pub enum ProxyOutcome {
         cached: bool,
         provider: String,
     },
-    Stream(EventStream),
+    Stream {
+        stream: EventStream,
+        provider: String,
+    },
     Error {
         status: StatusCode,
         message: String,
@@ -120,7 +152,7 @@ impl IntoResponse for ProxyOutcome {
                     .with_header("x-amv-provider", provider)
                     .into_response()
             }
-            ProxyOutcome::Stream(stream) => stream.into_response(),
+            ProxyOutcome::Stream { stream, provider } => stream.with_header("x-amv-provider", provider).into_response(),
             ProxyOutcome::Error { status, message } => {
                 (status, Json(json!({ "error": { "message": message } }))).into_response()
             }
@@ -148,37 +180,50 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
         });
     }
 
-    if let Some(ref skill_slug) = input.skill.clone().filter(|s| !s.trim().is_empty()) {
-        if let Some(skill) = Skill::query()
+    if !check_and_record_rpm(key.id, key.rpm_limit) {
+        return Ok(ProxyOutcome::Error {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            message: "Rate limit (RPM) exceeded for this gateway key.".to_string(),
+        });
+    }
+
+    if let Some(ref skill_slug) = input.skill.clone().filter(|s| !s.trim().is_empty())
+        && let Some(skill) = Skill::query()
             .filter(Skill::slug.eq(skill_slug.as_str()) & Skill::is_active.eq(true))
             .first()
             .await?
-        {
-            input.messages.insert(
-                0,
-                ChatMessage {
-                    role: "system".to_string(),
-                    content: Some(json!(skill.instructions)),
-                    tool_calls: None,
-                    tool_call_id: None,
-                    name: None,
-                },
-            );
-            if input.model.is_none() {
-                input.model = skill.default_model;
-            }
+    {
+        input.messages.insert(
+            0,
+            ChatMessage {
+                role: "system".to_string(),
+                content: Some(json!(skill.instructions)),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+            },
+        );
+        if input.model.is_none() {
+            input.model = skill.default_model;
         }
     }
 
-    let active_plugins = Plugin::query()
-        .filter(Plugin::is_active.eq(true))
-        .get()
-        .await?;
+    let active_plugins = Plugin::query().filter(Plugin::is_active.eq(true)).get().await?;
+
+    let mut cache_ttl_secs: u64 = 300;
+    let mut webhook_alerts: Vec<(String, Vec<i64>)> = Vec::new();
+    let mut routing_strategy = String::from("priority");
+    let mut model_aliases: HashMap<String, String> = HashMap::new();
 
     for plugin in active_plugins {
-        if plugin.slug == "system-guard" {
-            if let Ok(cfg) = serde_json::from_str::<Value>(&plugin.config_json) {
-                if let Some(prompt) = cfg.get("system_prompt").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        let cfg = serde_json::from_str::<Value>(&plugin.config_json).unwrap_or_else(|_| json!({}));
+        match plugin.slug.as_str() {
+            "system-guard" => {
+                if let Some(prompt) = cfg
+                    .get("system_prompt")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
                     input.messages.insert(
                         0,
                         ChatMessage {
@@ -191,20 +236,96 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
                     );
                 }
             }
+            "pii-redactor" => {
+                let redact_email = cfg.get("redact_email").and_then(|v| v.as_bool()).unwrap_or(true);
+                let redact_phone = cfg.get("redact_phone").and_then(|v| v.as_bool()).unwrap_or(true);
+                for msg in &mut input.messages {
+                    if let Some(Value::String(text)) = &mut msg.content {
+                        *text = redact_pii_text(text, redact_email, redact_phone);
+                    }
+                }
+            }
+            "response-cache" => {
+                if let Some(ttl) = cfg.get("ttl_seconds").and_then(|v| v.as_u64()) {
+                    cache_ttl_secs = ttl.clamp(10, 86_400);
+                }
+            }
+            "webhook-alert" => {
+                if let Some(url) = cfg
+                    .get("webhook_url")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let statuses = cfg
+                        .get("on_status")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| arr.iter().filter_map(|x| x.as_i64()).collect())
+                        .unwrap_or_else(|| vec![500, 502, 503]);
+                    webhook_alerts.push((url.to_string(), statuses));
+                }
+            }
+            "model-router" => {
+                if let Some(strategy) = cfg.get("strategy").and_then(|v| v.as_str()) {
+                    routing_strategy = strategy.trim().to_ascii_lowercase();
+                }
+                if let Some(aliases) = cfg.get("aliases").and_then(|v| v.as_object()) {
+                    for (alias, target) in aliases {
+                        if let Some(t) = target.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                            model_aliases.insert(alias.trim().to_ascii_lowercase(), t.to_string());
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
-    let providers = resolve_providers(input.provider.as_deref()).await?;
+    if let Some(ref mut m) = input.model {
+        let key_alias = m.trim().to_ascii_lowercase();
+        if let Some(mapped) = model_aliases.get(&key_alias) {
+            *m = mapped.clone();
+        }
+    }
+
+    let mut providers = resolve_providers(input.provider.as_deref()).await?;
+    providers.retain(|p| key.is_provider_allowed(&p.slug));
     if providers.is_empty() {
         return Ok(ProxyOutcome::Error {
-            status: StatusCode::SERVICE_UNAVAILABLE,
-            message: "No active AI providers configured in AMVGateway.".to_string(),
+            status: StatusCode::FORBIDDEN,
+            message: "No active or allowed AI providers configured for this gateway key.".to_string(),
         });
+    }
+
+    if routing_strategy == "lowest_latency" {
+        providers.sort_by_key(|p| (provider_latency_ms(&p.slug), p.priority, p.id));
+    }
+
+    let requested_model = input
+        .model
+        .clone()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"));
+
+    if let Some(ref model_name) = requested_model {
+        if !key.is_model_allowed(model_name) {
+            return Ok(ProxyOutcome::Error {
+                status: StatusCode::FORBIDDEN,
+                message: format!("Model '{model_name}' is not allowed for this gateway key."),
+            });
+        }
+    } else {
+        providers.retain(|p| key.is_model_allowed(&p.default_model));
+        if providers.is_empty() {
+            return Ok(ProxyOutcome::Error {
+                status: StatusCode::FORBIDDEN,
+                message: "No allowed models configured for this gateway key.".to_string(),
+            });
+        }
     }
 
     let is_stream = input.stream.unwrap_or(false);
     let has_tools = input.tools.as_ref().is_some_and(|t| !t.is_empty());
-    let requested_model = input.model.clone();
 
     if !is_stream && !has_tools {
         let cache_key = build_cache_key(&input, &providers[0]);
@@ -240,8 +361,19 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
 
     let started = Instant::now();
     let mut last_error = String::from("All upstream providers failed.");
+    let primary_slug = providers[0].slug.clone();
+    let primary_default_model = providers[0].default_model.clone();
+    let cache_key = build_cache_key(&input, &providers[0]);
+    let all_open = providers.iter().all(|p| is_circuit_open(&p.slug));
+    let total_providers = providers.len();
 
-    for (idx, provider) in providers.iter().enumerate() {
+    for (idx, provider) in providers.iter_mut().enumerate() {
+        let has_more_providers = idx + 1 < total_providers;
+        if !all_open && is_circuit_open(&provider.slug) {
+            continue;
+        }
+        refresh_provider_token_if_needed(provider).await;
+
         let model = if idx == 0 {
             requested_model
                 .clone()
@@ -250,121 +382,282 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
             provider.default_model.clone()
         };
         let _thinking = ThinkingGuard::start(&provider.slug, &model);
-        let endpoint = format!(
-            "{}/chat/completions",
-            provider.base_url.trim_end_matches('/')
-        );
+        let is_anthropic = provider.auth_type == "x_api_key" || provider.base_url.contains("api.anthropic.com");
+        let endpoint = if is_anthropic {
+            format!("{}/messages", provider.base_url.trim_end_matches('/'))
+        } else {
+            format!("{}/chat/completions", provider.base_url.trim_end_matches('/'))
+        };
 
-        let mut payload = json!({
-            "model": model,
-            "messages": input.messages,
-            "stream": is_stream,
-        });
-
-        if let Some(ref tools) = input.tools {
-            payload["tools"] = json!(tools);
-        }
-        if let Some(ref tool_choice) = input.tool_choice {
-            payload["tool_choice"] = json!(tool_choice);
-        }
-        if let Some(temp) = input.temperature {
-            payload["temperature"] = json!(temp);
-        }
-        if let Some(max) = input.max_tokens {
-            payload["max_tokens"] = json!(max);
-        }
+        let mut payload = if is_anthropic {
+            build_anthropic_payload(&model, &input, is_stream)
+        } else {
+            let mut p = json!({
+                "model": model,
+                "messages": input.messages,
+                "stream": is_stream,
+            });
+            if let Some(ref tools) = input.tools {
+                p["tools"] = json!(tools);
+            }
+            if let Some(ref tool_choice) = input.tool_choice {
+                p["tool_choice"] = json!(tool_choice);
+            }
+            if let Some(temp) = input.temperature {
+                p["temperature"] = json!(temp);
+            }
+            if let Some(max) = input.max_tokens {
+                p["max_tokens"] = json!(max);
+            }
+            p
+        };
 
         if is_stream {
-            let mut req = client::post(&endpoint).json(payload);
+            let mut req = client::post(&endpoint).json(payload.clone());
             if provider.auth_type == "x_api_key" {
                 if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
-                    req = req.header("x-api-key", api_key).header("anthropic-version", "2023-06-01");
+                    req = req
+                        .header("x-api-key", api_key)
+                        .header("anthropic-version", "2023-06-01");
                 }
-            } else if provider.auth_type != "none" {
-                if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
-                    req = req.token(api_key);
-                }
+            } else if provider.auth_type != "none"
+                && let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty())
+            {
+                req = req.token(api_key);
             }
 
             match req.ensure_successful().stream().await {
                 Ok(streamed) => {
                     let mut events = streamed.events();
                     let provider_slug = provider.slug.clone();
+                    let header_provider = provider.slug.clone();
                     let model_name = model.clone();
                     let key_id = key.id;
-                    let latency = started.elapsed().as_millis() as i64;
-
-                    let _ = LogGatewayRequest {
-                        gateway_key_id: key_id,
-                        provider_slug,
-                        model: model_name,
-                        prompt_tokens: 0,
-                        completion_tokens: 0,
-                        total_tokens: 0,
-                        latency_ms: latency,
-                        status_code: 200,
-                        cached: false,
-                        error_message: None,
-                    }
-                    .dispatch()
-                    .await;
 
                     let sse = EventStream::channel(async move |sender| {
+                        let mut prompt_tokens: i64 = 0;
+                        let mut completion_tokens: i64 = 0;
+                        let mut total_tokens: i64 = 0;
+
                         while let Some(event) = events.try_next().await? {
-                            if event.data() == "[DONE]" {
+                            let data = event.data();
+                            if data == "[DONE]" {
                                 break;
                             }
-                            sender.send(event.data()).await?;
+                            if is_anthropic {
+                                if let Some((out_chunk, p_tok, c_tok)) = translate_anthropic_sse(data, &model_name) {
+                                    if p_tok > 0 {
+                                        prompt_tokens = p_tok;
+                                    }
+                                    if c_tok > 0 {
+                                        completion_tokens = c_tok;
+                                    }
+                                    total_tokens = prompt_tokens + completion_tokens;
+                                    if let Some(line) = out_chunk {
+                                        sender.send(line).await?;
+                                    }
+                                }
+                                continue;
+                            }
+                            if let Ok(chunk) = serde_json::from_str::<Value>(data)
+                                && let Some(usage) = chunk.get("usage").filter(|u| u.is_object())
+                            {
+                                prompt_tokens = usage["prompt_tokens"].as_i64().unwrap_or(prompt_tokens);
+                                completion_tokens = usage["completion_tokens"].as_i64().unwrap_or(completion_tokens);
+                                total_tokens = usage["total_tokens"]
+                                    .as_i64()
+                                    .unwrap_or(prompt_tokens + completion_tokens);
+                            }
+                            sender.send(data).await?;
                         }
+
+                        let latency = started.elapsed().as_millis() as i64;
+                        record_provider_latency(&provider_slug, latency.max(0) as u64);
+                        let _ = LogGatewayRequest {
+                            gateway_key_id: key_id,
+                            provider_slug,
+                            model: model_name,
+                            prompt_tokens,
+                            completion_tokens,
+                            total_tokens,
+                            latency_ms: latency,
+                            status_code: 200,
+                            cached: false,
+                            error_message: None,
+                        }
+                        .dispatch()
+                        .await;
+
                         Ok(())
                     });
 
-                    return Ok(ProxyOutcome::Stream(sse));
+                    return Ok(ProxyOutcome::Stream {
+                        stream: sse,
+                        provider: header_provider,
+                    });
                 }
                 Err(err) => {
-                    last_error = format!("Provider '{}' stream error: {}", provider.slug, err);
+                    let err_str = err.to_string();
+                    let mut tried = vec![model.clone()];
+                    if err_str.contains("404") {
+                        sync_provider_models(provider).await;
+                    }
+                    if err_str.contains("404")
+                        || (!has_more_providers && (err_str.contains("503") || err_str.contains("429")))
+                    {
+                        let backups = fallback_models_for_provider(provider, &tried).await;
+                        let mut recovered = None;
+                        for alt_model in backups {
+                            tried.push(alt_model.clone());
+                            let alt_payload = if is_anthropic {
+                                build_anthropic_payload(&alt_model, &input, true)
+                            } else {
+                                let mut p = payload.clone();
+                                p["model"] = json!(alt_model);
+                                p
+                            };
+                            let mut alt_req = client::post(&endpoint).json(alt_payload);
+                            if provider.auth_type == "x_api_key" {
+                                if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
+                                    alt_req = alt_req
+                                        .header("x-api-key", api_key)
+                                        .header("anthropic-version", "2023-06-01");
+                                }
+                            } else if provider.auth_type != "none"
+                                && let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty())
+                            {
+                                alt_req = alt_req.token(api_key);
+                            }
+                            if let Ok(streamed) = alt_req.ensure_successful().stream().await {
+                                recovered = Some((streamed, alt_model));
+                                break;
+                            }
+                        }
+                        if let Some((streamed, alt_model)) = recovered {
+                            let mut events = streamed.events();
+                            let provider_slug = provider.slug.clone();
+                            let header_provider = provider.slug.clone();
+                            let key_id = key.id;
+                            let sse = EventStream::channel(async move |sender| {
+                                let mut prompt_tokens: i64 = 0;
+                                let mut completion_tokens: i64 = 0;
+                                let mut total_tokens: i64 = 0;
+                                while let Some(event) = events.try_next().await? {
+                                    let data = event.data();
+                                    if data == "[DONE]" {
+                                        break;
+                                    }
+                                    if let Ok(chunk) = serde_json::from_str::<Value>(data)
+                                        && let Some(usage) = chunk.get("usage").filter(|u| u.is_object())
+                                    {
+                                        prompt_tokens = usage["prompt_tokens"].as_i64().unwrap_or(prompt_tokens);
+                                        completion_tokens =
+                                            usage["completion_tokens"].as_i64().unwrap_or(completion_tokens);
+                                        total_tokens = usage["total_tokens"]
+                                            .as_i64()
+                                            .unwrap_or(prompt_tokens + completion_tokens);
+                                    }
+                                    sender.send(data).await?;
+                                }
+                                let latency = started.elapsed().as_millis() as i64;
+                        record_provider_latency(&provider_slug, latency.max(0) as u64);
+                                let _ = LogGatewayRequest {
+                                    gateway_key_id: key_id,
+                                    provider_slug,
+                                    model: alt_model,
+                                    prompt_tokens,
+                                    completion_tokens,
+                                    total_tokens,
+                                    latency_ms: latency,
+                                    status_code: 200,
+                                    cached: false,
+                                    error_message: None,
+                                }
+                                .dispatch()
+                                .await;
+                                Ok(())
+                            });
+                            return Ok(ProxyOutcome::Stream {
+                                stream: sse,
+                                provider: header_provider,
+                            });
+                        }
+                    }
+                    last_error = format!("Provider '{}' stream error: {}", provider.slug, err_str);
                     continue;
                 }
             }
         } else {
-            let build_req = |body_payload: &Value| {
+            let build_req = |p: &Provider, body_payload: &Value| {
                 let mut req = client::post(&endpoint).json(body_payload.clone());
-                if provider.auth_type == "x_api_key" {
-                    if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
-                        req = req.header("x-api-key", api_key).header("anthropic-version", "2023-06-01");
+                if p.auth_type == "x_api_key" {
+                    if let Some(api_key) = p.api_key.as_deref().filter(|k| !k.is_empty()) {
+                        req = req
+                            .header("x-api-key", api_key)
+                            .header("anthropic-version", "2023-06-01");
                     }
-                } else if provider.auth_type != "none" {
-                    if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
-                        req = req.token(api_key);
-                    }
+                } else if p.auth_type != "none"
+                    && let Some(api_key) = p.api_key.as_deref().filter(|k| !k.is_empty())
+                {
+                    req = req.token(api_key);
                 }
                 req
             };
 
             let mut active_model = model.clone();
-            let mut resp_res = build_req(&payload).send().await;
+            let mut resp_res = build_req(provider, &payload).send().await;
 
             if let Ok(ref resp) = resp_res {
                 let code = resp.status().as_u16();
                 if (code == 400 || code == 404) && active_model != provider.default_model {
                     active_model = provider.default_model.clone();
                     payload["model"] = json!(active_model);
-                    resp_res = build_req(&payload).send().await;
+                    resp_res = build_req(provider, &payload).send().await;
+                }
+            }
+
+            if let Ok(ref resp) = resp_res {
+                let code = resp.status().as_u16();
+                if code == 404 || (!has_more_providers && matches!(code, 429 | 503)) {
+                    let mut tried = vec![active_model.clone()];
+                    if code == 404 {
+                        sync_provider_models(provider).await;
+                    }
+                    for alt_model in fallback_models_for_provider(provider, &tried).await {
+                        tried.push(alt_model.clone());
+                        payload["model"] = json!(alt_model);
+                        let alt_res = build_req(provider, &payload).send().await;
+                        if let Ok(ref alt_resp) = alt_res
+                            && alt_resp.successful()
+                        {
+                            active_model = alt_model;
+                            resp_res = alt_res;
+                            break;
+                        }
+                    }
                 }
             }
 
             match resp_res {
                 Ok(resp) if resp.successful() => {
-                    let body: Value = resp.json()?;
+                    record_provider_success(&provider.slug);
+                    let raw_body: Value = resp.json()?;
+                    let body = if is_anthropic {
+                        translate_anthropic_response(&raw_body, &active_model)
+                    } else {
+                        raw_body
+                    };
                     let prompt_tokens = body["usage"]["prompt_tokens"].as_i64().unwrap_or(0);
                     let completion_tokens = body["usage"]["completion_tokens"].as_i64().unwrap_or(0);
                     let total_tokens = body["usage"]["total_tokens"]
                         .as_i64()
                         .unwrap_or(prompt_tokens + completion_tokens);
                     let latency = started.elapsed().as_millis() as i64;
+                    record_provider_latency(&provider.slug, latency.max(0) as u64);
 
-                    let cache_key = build_cache_key(&input, &providers[0]);
-                    let _ = cache::put(&cache_key, &body, 5.minutes()).await;
+                    if !has_tools {
+                        let _ = cache::put(&cache_key, &body, Duration::from_secs(cache_ttl_secs)).await;
+                    }
 
                     LogGatewayRequest {
                         gateway_key_id: key.id,
@@ -390,11 +683,10 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
                 }
                 Ok(resp) => {
                     let code = resp.status().as_u16() as i64;
-                    last_error = format!(
-                        "Provider '{}' returned HTTP {}",
-                        provider.slug,
-                        code
-                    );
+                    if code >= 500 || code == 429 {
+                        record_provider_failure(&provider.slug);
+                    }
+                    last_error = format!("Provider '{}' returned HTTP {}", provider.slug, code);
 
                     // Only fail fast on 400 Bad Request; retry/fallback on 401/403/429/5xx.
                     if code == 400 {
@@ -421,6 +713,7 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
                     }
                 }
                 Err(err) => {
+                    record_provider_failure(&provider.slug);
                     last_error = format!("Provider '{}' transport error: {}", provider.slug, err);
                 }
             }
@@ -428,10 +721,12 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
     }
 
     let latency = started.elapsed().as_millis() as i64;
+    dispatch_webhook_alerts(&webhook_alerts, &primary_slug, 502, &last_error);
+
     let _ = LogGatewayRequest {
         gateway_key_id: key.id,
-        provider_slug: providers[0].slug.clone(),
-        model: requested_model.unwrap_or_else(|| providers[0].default_model.clone()),
+        provider_slug: primary_slug,
+        model: requested_model.unwrap_or(primary_default_model),
         prompt_tokens: 0,
         completion_tokens: 0,
         total_tokens: 0,
@@ -447,6 +742,54 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
         status: StatusCode::BAD_GATEWAY,
         message: last_error,
     })
+}
+
+async fn fallback_models_for_provider(provider: &mut Provider, tried: &[String]) -> Vec<String> {
+    let cache_key = format!("amv:models:{}", provider.slug);
+    let mut models = cache::get::<Vec<String>>(&cache_key)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    if models.is_empty() {
+        models = sync_provider_models(provider).await;
+    }
+
+    let preferred = [
+        "gemini-flash-latest",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite-preview",
+        "gemini-pro-latest",
+        "gemma-4-26b-a4b-it",
+        "gpt-4o-mini",
+        "deepseek-chat",
+        "claude-3-5-sonnet-latest",
+    ];
+
+    let mut candidates: Vec<String> = Vec::new();
+    for p in preferred {
+        if models.iter().any(|m| m == p) && !tried.iter().any(|t| t == p) {
+            candidates.push(p.to_string());
+        }
+    }
+    for m in models {
+        let low = m.to_ascii_lowercase();
+        if !tried.iter().any(|t| t == &m)
+            && !candidates.iter().any(|c| c == &m)
+            && !low.contains("tts")
+            && !low.contains("image")
+            && !low.contains("embedding")
+            && !low.contains("whisper")
+            && !low.contains("banana")
+        {
+            candidates.push(m);
+        }
+        if !candidates.is_empty() {
+            break;
+        }
+    }
+    candidates.truncate(1);
+    candidates
 }
 
 async fn resolve_providers(preferred_slug: Option<&str>) -> laravel::Result<Vec<Provider>> {
@@ -473,10 +816,293 @@ fn build_cache_key(input: &ChatCompletionInput, primary: &Provider) -> String {
         "model": model,
         "provider": input.provider,
         "messages": input.messages,
+        "tools": input.tools,
+        "tool_choice": input.tool_choice,
         "temperature": input.temperature,
         "max_tokens": input.max_tokens,
     })
     .to_string();
 
     format!("amv:chat:{}", sha256_hex(&raw))
+}
+
+fn redact_pii_text(input: &str, redact_email: bool, redact_phone: bool) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for token in input.split(' ') {
+        if redact_email && token.contains('@') && token.contains('.') {
+            words.push("[REDACTED_EMAIL]".to_string());
+            continue;
+        }
+        if redact_phone {
+            let digits: usize = token.chars().filter(|c| c.is_ascii_digit()).count();
+            let valid_phone_chars = token
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '(' | ')' | '.'));
+            if digits >= 9 && valid_phone_chars {
+                words.push("[REDACTED_PHONE]".to_string());
+                continue;
+            }
+        }
+        words.push(token.to_string());
+    }
+    words.join(" ")
+}
+
+fn dispatch_webhook_alerts(alerts: &[(String, Vec<i64>)], provider: &str, status_code: i64, error: &str) {
+    for (url, statuses) in alerts {
+        if !statuses.contains(&status_code) || validate_external_url(url, false).is_err() {
+            continue;
+        }
+        let target = url.clone();
+        let payload = json!({
+            "event": "gateway_error",
+            "provider": provider,
+            "status_code": status_code,
+            "error": error,
+        });
+        tokio::spawn(async move {
+            let _ = client::post(&target).json(payload).send().await;
+        });
+    }
+}
+
+fn build_anthropic_payload(model: &str, input: &ChatCompletionInput, stream: bool) -> Value {
+    let mut system_parts: Vec<String> = Vec::new();
+    let mut messages: Vec<Value> = Vec::new();
+
+    for m in &input.messages {
+        let content_val = m.content.clone().unwrap_or_else(|| json!(""));
+        if m.role == "system" {
+            if let Some(s) = content_val.as_str() {
+                system_parts.push(s.to_string());
+            }
+        } else {
+            let role = if m.role == "assistant" { "assistant" } else { "user" };
+            messages.push(json!({ "role": role, "content": content_val }));
+        }
+    }
+
+    let mut payload = json!({
+        "model": model,
+        "max_tokens": input.max_tokens.unwrap_or(1024),
+        "messages": messages,
+        "stream": stream,
+    });
+    if !system_parts.is_empty() {
+        payload["system"] = json!(system_parts.join("\n\n"));
+    }
+    if let Some(temp) = input.temperature {
+        payload["temperature"] = json!(temp);
+    }
+    payload
+}
+
+fn translate_anthropic_response(raw: &Value, model: &str) -> Value {
+    let text = raw["content"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default();
+
+    let prompt_tokens = raw["usage"]["input_tokens"].as_i64().unwrap_or(0);
+    let completion_tokens = raw["usage"]["output_tokens"].as_i64().unwrap_or(0);
+
+    json!({
+        "id": raw["id"].as_str().unwrap_or("chatcmpl-anthropic"),
+        "object": "chat.completion",
+        "model": raw["model"].as_str().unwrap_or(model),
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": text,
+            },
+            "finish_reason": raw["stop_reason"].as_str().unwrap_or("stop"),
+        }],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        }
+    })
+}
+
+fn translate_anthropic_sse(data: &str, model: &str) -> Option<(Option<String>, i64, i64)> {
+    let v = serde_json::from_str::<Value>(data).ok()?;
+    let ev_type = v["type"].as_str().unwrap_or("");
+    match ev_type {
+        "message_start" => {
+            let p_tok = v["message"]["usage"]["input_tokens"].as_i64().unwrap_or(0);
+            Some((None, p_tok, 0))
+        }
+        "content_block_delta" => {
+            let text = v["delta"]["text"].as_str()?;
+            let chunk = json!({
+                "id": "chatcmpl-anthropic",
+                "object": "chat.completion.chunk",
+                "model": model,
+                "choices": [{
+                    "index": 0,
+                    "delta": { "content": text },
+                    "finish_reason": Value::Null,
+                }]
+            })
+            .to_string();
+            Some((Some(chunk), 0, 0))
+        }
+        "message_delta" => {
+            let c_tok = v["usage"]["output_tokens"].as_i64().unwrap_or(0);
+            Some((None, 0, c_tok))
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone, Default)]
+struct CircuitState {
+    failures: u32,
+    open_until: Option<Instant>,
+}
+
+static CIRCUIT_BREAKER: OnceLock<RwLock<HashMap<String, CircuitState>>> = OnceLock::new();
+static RPM_TRACKER: OnceLock<RwLock<HashMap<i64, Vec<Instant>>>> = OnceLock::new();
+
+fn is_circuit_open(slug: &str) -> bool {
+    let Some(lock) = CIRCUIT_BREAKER.get() else {
+        return false;
+    };
+    let Ok(guard) = lock.read() else {
+        return false;
+    };
+    matches!(guard.get(slug).and_then(|s| s.open_until), Some(until) if Instant::now() < until)
+}
+
+fn record_provider_success(slug: &str) {
+    let lock = CIRCUIT_BREAKER.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(mut guard) = lock.write() {
+        guard.remove(slug);
+    }
+}
+
+fn record_provider_failure(slug: &str) {
+    let lock = CIRCUIT_BREAKER.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(mut guard) = lock.write() {
+        let entry = guard.entry(slug.to_string()).or_default();
+        entry.failures += 1;
+        if entry.failures >= 3 {
+            entry.open_until = Some(Instant::now() + Duration::from_secs(30));
+        }
+    }
+}
+
+pub fn open_circuits_count() -> usize {
+    let Some(lock) = CIRCUIT_BREAKER.get() else {
+        return 0;
+    };
+    let Ok(guard) = lock.read() else {
+        return 0;
+    };
+    let now = Instant::now();
+    guard
+        .values()
+        .filter(|s| matches!(s.open_until, Some(until) if now < until))
+        .count()
+}
+
+fn check_and_record_rpm(key_id: i64, key_rpm_limit: i64) -> bool {
+    if key_rpm_limit <= 0 {
+        return true;
+    }
+    let limit = key_rpm_limit as usize;
+    let lock = RPM_TRACKER.get_or_init(|| RwLock::new(HashMap::new()));
+    let Ok(mut guard) = lock.write() else {
+        return true;
+    };
+    let now = Instant::now();
+    let window = Duration::from_secs(60);
+    let stamps = guard.entry(key_id).or_default();
+    stamps.retain(|t| now.duration_since(*t) < window);
+    if stamps.len() >= limit {
+        return false;
+    }
+    stamps.push(now);
+    true
+}
+
+pub async fn proxy_embeddings(key: GatewayKey, mut payload: Value) -> laravel::Result<Response> {
+    if !key.has_quota_remaining() || !check_and_record_rpm(key.id, key.rpm_limit) {
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": { "message": "Quota or RPM limit exceeded." } })),
+        )
+            .into_response());
+    }
+
+    let mut providers = resolve_providers(payload["provider"].as_str()).await?;
+    providers.retain(|p| key.is_provider_allowed(&p.slug));
+    if let Some(m) = payload.get("model").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty())
+        && !key.is_model_allowed(m)
+    {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": { "message": format!("Model '{m}' is not allowed for this gateway key.") } })),
+        )
+            .into_response());
+    }
+    if providers.is_empty() {
+        return Ok((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": { "message": "No active AI providers configured." } })),
+        )
+            .into_response());
+    }
+
+    let started = Instant::now();
+    for mut provider in providers {
+        refresh_provider_token_if_needed(&mut provider).await;
+        if payload.get("model").and_then(|v| v.as_str()).is_none() {
+            payload["model"] = json!(provider.default_model);
+        }
+        let endpoint = format!("{}/embeddings", provider.base_url.trim_end_matches('/'));
+        let mut req = client::post(&endpoint).json(payload.clone());
+        if provider.auth_type != "none"
+            && let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty())
+        {
+            req = req.token(api_key);
+        }
+        if let Ok(resp) = req.send().await
+            && resp.successful()
+            && let Ok(body) = resp.json::<Value>()
+        {
+            let total_tokens = body["usage"]["total_tokens"].as_i64().unwrap_or(0);
+            let _ = LogGatewayRequest {
+                gateway_key_id: key.id,
+                provider_slug: provider.slug.clone(),
+                model: payload["model"].as_str().unwrap_or("embeddings").to_string(),
+                prompt_tokens: body["usage"]["prompt_tokens"].as_i64().unwrap_or(total_tokens),
+                completion_tokens: 0,
+                total_tokens,
+                latency_ms: started.elapsed().as_millis() as i64,
+                status_code: 200,
+                cached: false,
+                error_message: None,
+            }
+            .dispatch()
+            .await;
+
+            return Ok((StatusCode::OK, Json(body))
+                .with_header("x-amv-provider", provider.slug)
+                .into_response());
+        }
+    }
+
+    Ok((
+        StatusCode::BAD_GATEWAY,
+        Json(json!({ "error": { "message": "All upstream embedding providers failed." } })),
+    )
+        .into_response())
 }

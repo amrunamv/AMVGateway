@@ -15,6 +15,12 @@ pub struct GatewayKey {
     #[default]
     pub tokens_used_today: i64,
     #[default]
+    pub rpm_limit: i64,
+    #[default]
+    pub allowed_providers: Option<String>,
+    #[default]
+    pub allowed_models: Option<String>,
+    #[default]
     pub is_active: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -26,6 +32,49 @@ pub struct GatewayKey {
 impl GatewayKey {
     pub fn has_quota_remaining(&self) -> bool {
         self.tokens_used_today < self.daily_token_limit
+    }
+
+    pub fn parsed_allowlist(raw: Option<&str>) -> Vec<String> {
+        let Some(text) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Vec::new();
+        };
+        if text.starts_with('[')
+            && let Ok(arr) = serde_json::from_str::<Vec<String>>(text)
+        {
+            return arr
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+        text.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    pub fn is_provider_allowed(&self, slug: &str) -> bool {
+        let allowlist = Self::parsed_allowlist(self.allowed_providers.as_deref());
+        if allowlist.is_empty() {
+            return true;
+        }
+        allowlist.iter().any(|allowed| allowed.eq_ignore_ascii_case(slug))
+    }
+
+    pub fn is_model_allowed(&self, model: &str) -> bool {
+        let allowlist = Self::parsed_allowlist(self.allowed_models.as_deref());
+        if allowlist.is_empty() {
+            return true;
+        }
+        let target = model.trim().to_ascii_lowercase();
+        allowlist.iter().any(|pattern| {
+            let pat = pattern.to_ascii_lowercase();
+            if let Some(prefix) = pat.strip_suffix('*') {
+                target.starts_with(prefix)
+            } else {
+                target == pat
+            }
+        })
     }
 }
 

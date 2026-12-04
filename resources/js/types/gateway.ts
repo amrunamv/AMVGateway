@@ -1,0 +1,146 @@
+export interface Provider {
+    id: number;
+    name: string;
+    slug: string;
+    base_url: string;
+    default_model: string;
+    priority: number;
+    is_active: boolean;
+    auth_type?: string;
+    auth_status?: string;
+    oauth_client_id?: string | null;
+    token_expires_at?: number | null;
+}
+
+export interface GatewayKey {
+    id: number;
+    name: string;
+    key_prefix: string;
+    daily_token_limit: number;
+    tokens_used_today: number;
+    is_active: boolean;
+}
+
+export interface Plugin {
+    id: number;
+    name: string;
+    slug: string;
+    version: string;
+    source: string;
+    hook: string;
+    description: string;
+    config_json: string;
+    is_active: boolean;
+}
+
+export interface Skill {
+    id: number;
+    name: string;
+    slug: string;
+    description: string;
+    source_url: string | null;
+    instructions: string;
+    default_model: string | null;
+    is_active: boolean;
+}
+
+export interface RequestLog {
+    id: number;
+    provider_slug: string;
+    model: string;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    latency_ms: number;
+    status_code: number;
+    cached: boolean;
+    error_message: string | null;
+}
+
+export interface ActiveThinking {
+    provider_slug: string;
+    model: string;
+    elapsed_ms: number;
+}
+
+export interface Stats {
+    totalRequests: number;
+    cacheHits: number;
+    totalTokens: number;
+    activeProviders: number;
+    activePlugins: number;
+    activeSkills: number;
+}
+
+export type TabKey = 'overview' | 'providers' | 'keys' | 'plugins' | 'skills' | 'logs';
+
+export function getCookie(name: string): string {
+    const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+    return match ? decodeURIComponent(match[1]) : '';
+}
+
+export const PROVIDER_PRESETS = [
+    { name: 'Muse AI', slug: 'muse', baseUrl: 'https://api.meta.ai/v1', model: 'muse-spark-1.3' },
+    { name: 'OpenAI', slug: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+    {
+        name: 'Google Gemini',
+        slug: 'gemini',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+        model: 'gemini-flash-latest',
+    },
+    {
+        name: 'Anthropic Claude',
+        slug: 'claude',
+        baseUrl: 'https://api.anthropic.com/v1',
+        model: 'claude-3-5-sonnet-latest',
+    },
+    { name: 'DeepSeek', slug: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    { name: 'Groq', slug: 'groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+    { name: 'OpenRouter', slug: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+    { name: 'Ollama Local', slug: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.2' },
+    {
+        name: 'Qwen',
+        slug: 'qwen',
+        baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+        model: 'qwen-plus',
+    },
+];
+
+export const PLUGIN_CATALOG = [
+    {
+        name: 'System Guard',
+        slug: 'system-guard',
+        version: '1.0.0',
+        source: 'catalog',
+        hook: 'pre_request',
+        description: 'Menyisipkan system prompt global ke setiap request chat completions yang masuk.',
+        config_json: JSON.stringify({ system_prompt: 'Jawab dengan ringkas, akurat, dan profesional.' }, null, 2),
+    },
+    {
+        name: 'PII Redactor',
+        slug: 'pii-redactor',
+        version: '1.0.0',
+        source: 'catalog',
+        hook: 'pre_request',
+        description: 'Menyaring email dan nomor telepon sensitif sebelum diteruskan ke upstream provider.',
+        config_json: JSON.stringify({ redact_email: true, redact_phone: true }, null, 2),
+    },
+    {
+        name: 'Response Cache Policy',
+        slug: 'response-cache',
+        version: '1.0.0',
+        source: 'catalog',
+        hook: 'cache',
+        description: 'Mengatur kebijakan TTL cache untuk request non-streaming agar hemat token.',
+        config_json: JSON.stringify({ ttl_seconds: 300 }, null, 2),
+    },
+    {
+        name: 'Webhook Alert',
+        slug: 'webhook-alert',
+        version: '1.0.0',
+        source: 'catalog',
+        hook: 'post_response',
+        description: 'Mengirim notifikasi webhook saat terjadi error 5xx atau kuota token hampir habis.',
+        config_json: JSON.stringify({ webhook_url: '', on_status: [500, 502, 503] }, null, 2),
+    },
+];

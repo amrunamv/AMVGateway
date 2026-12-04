@@ -13,10 +13,7 @@ pub fn routes(route: &mut Router) {
     route.post("/console/logout", auth::logout);
     route.get("/console/oauth/callback", providers::oauth_callback);
     route.get("/install.sh", async || {
-        (
-            StatusCode::OK,
-            include_str!("../../public/install.sh"),
-        )
+        (StatusCode::OK, include_str!("../../public/install.sh"))
             .with_header("content-type", "text/x-shellscript; charset=utf-8")
             .into_response()
     });

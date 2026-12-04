@@ -16,3 +16,7 @@
 .env
 /.cargo/config.local.toml
 /.amv
+
+# Python
+__pycache__/
+*.pyc

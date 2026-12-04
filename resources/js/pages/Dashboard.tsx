@@ -1,79 +1,19 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 
-interface Provider {
-    id: number;
-    name: string;
-    slug: string;
-    base_url: string;
-    default_model: string;
-    priority: number;
-    is_active: boolean;
-    auth_type?: string;
-    auth_status?: string;
-    oauth_client_id?: string | null;
-    token_expires_at?: number | null;
-}
-
-interface GatewayKey {
-    id: number;
-    name: string;
-    key_prefix: string;
-    daily_token_limit: number;
-    tokens_used_today: number;
-    is_active: boolean;
-}
-
-interface Plugin {
-    id: number;
-    name: string;
-    slug: string;
-    version: string;
-    source: string;
-    hook: string;
-    description: string;
-    config_json: string;
-    is_active: boolean;
-}
-
-interface Skill {
-    id: number;
-    name: string;
-    slug: string;
-    description: string;
-    source_url: string | null;
-    instructions: string;
-    default_model: string | null;
-    is_active: boolean;
-}
-
-interface RequestLog {
-    id: number;
-    provider_slug: string;
-    model: string;
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
-    latency_ms: number;
-    status_code: number;
-    cached: boolean;
-    error_message: string | null;
-}
-
-interface ActiveThinking {
-    provider_slug: string;
-    model: string;
-    elapsed_ms: number;
-}
-
-interface Stats {
-    totalRequests: number;
-    cacheHits: number;
-    totalTokens: number;
-    activeProviders: number;
-    activePlugins: number;
-    activeSkills: number;
-}
+import {
+    ActiveThinking,
+    GatewayKey,
+    PLUGIN_CATALOG,
+    PROVIDER_PRESETS,
+    Plugin,
+    Provider,
+    RequestLog,
+    Skill,
+    Stats,
+    TabKey,
+    getCookie,
+} from '../types/gateway';
 
 interface Props {
     providers: Provider[];
@@ -84,64 +24,6 @@ interface Props {
     consoleToken: string;
     stats: Stats;
 }
-
-type TabKey = 'overview' | 'providers' | 'keys' | 'plugins' | 'skills' | 'logs';
-
-function getCookie(name: string): string {
-    const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
-    return match ? decodeURIComponent(match[1]) : '';
-}
-
-const PROVIDER_PRESETS = [
-    { name: 'Muse AI', slug: 'muse', baseUrl: 'https://api.meta.ai/v1', model: 'muse-spark-1.3' },
-    { name: 'OpenAI', slug: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-    { name: 'Google Gemini', slug: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
-    { name: 'Anthropic Claude', slug: 'claude', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-3-5-sonnet-latest' },
-    { name: 'DeepSeek', slug: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-    { name: 'Groq', slug: 'groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
-    { name: 'OpenRouter', slug: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
-    { name: 'Ollama Local', slug: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.2' },
-    { name: 'Qwen', slug: 'qwen', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
-];
-
-const PLUGIN_CATALOG = [
-    {
-        name: 'System Guard',
-        slug: 'system-guard',
-        version: '1.0.0',
-        source: 'catalog',
-        hook: 'pre_request',
-        description: 'Menyisipkan system prompt global ke setiap request chat completions yang masuk.',
-        config_json: JSON.stringify({ system_prompt: 'Jawab dengan ringkas, akurat, dan profesional.' }, null, 2),
-    },
-    {
-        name: 'PII Redactor',
-        slug: 'pii-redactor',
-        version: '1.0.0',
-        source: 'catalog',
-        hook: 'pre_request',
-        description: 'Menyaring email dan nomor telepon sensitif sebelum diteruskan ke upstream provider.',
-        config_json: JSON.stringify({ redact_email: true, redact_phone: true }, null, 2),
-    },
-    {
-        name: 'Response Cache Policy',
-        slug: 'response-cache',
-        version: '1.0.0',
-        source: 'catalog',
-        hook: 'cache',
-        description: 'Mengatur kebijakan TTL cache untuk request non-streaming agar hemat token.',
-        config_json: JSON.stringify({ ttl_seconds: 300 }, null, 2),
-    },
-    {
-        name: 'Webhook Alert',
-        slug: 'webhook-alert',
-        version: '1.0.0',
-        source: 'catalog',
-        hook: 'post_response',
-        description: 'Mengirim notifikasi webhook saat terjadi error 5xx atau kuota token hampir habis.',
-        config_json: JSON.stringify({ webhook_url: '', on_status: [500, 502, 503] }, null, 2),
-    },
-];
 
 export default function Dashboard({
     providers,
@@ -361,7 +243,8 @@ export default function Dashboard({
         const modelToUse = defaultModel.trim() || 'gemini-2.5-flash';
 
         if (!oauthClientId.trim() || !oauthClientSecret.trim()) {
-            const msg = 'Masukkan OAuth Client ID dan OAuth Client Secret terlebih dahulu (atau gunakan Access Token manual di bawah).';
+            const msg =
+                'Masukkan OAuth Client ID dan OAuth Client Secret terlebih dahulu (atau gunakan Access Token manual di bawah).';
             setOauthError(msg);
             notifyError(msg);
             return;
@@ -643,11 +526,35 @@ export default function Dashboard({
     }
 
     const navItems: { key: TabKey; label: string; count?: number; icon: string }[] = [
-        { key: 'overview', label: 'Overview & Topology', icon: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z' },
-        { key: 'providers', label: 'AI Providers', count: providers.length, icon: 'M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5' },
-        { key: 'keys', label: 'Gateway Keys', count: gatewayKeys.length, icon: 'M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4' },
-        { key: 'plugins', label: 'Plugins', count: plugins.length, icon: 'M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83' },
-        { key: 'skills', label: 'Skills', count: skills.length, icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8' },
+        {
+            key: 'overview',
+            label: 'Overview & Topology',
+            icon: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z',
+        },
+        {
+            key: 'providers',
+            label: 'AI Providers',
+            count: providers.length,
+            icon: 'M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5',
+        },
+        {
+            key: 'keys',
+            label: 'Gateway Keys',
+            count: gatewayKeys.length,
+            icon: 'M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4',
+        },
+        {
+            key: 'plugins',
+            label: 'Plugins',
+            count: plugins.length,
+            icon: 'M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83',
+        },
+        {
+            key: 'skills',
+            label: 'Skills',
+            count: skills.length,
+            icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8',
+        },
         { key: 'logs', label: 'Request Logs', count: liveLogs.length, icon: 'M3 5h18M3 12h18M3 19h18' },
     ];
 
@@ -671,11 +578,7 @@ export default function Dashboard({
             >
                 <div className="flex items-center justify-between border-b border-indigo-100 px-5 py-4">
                     <Link href="/" className="flex items-center gap-3">
-                        <img
-                            src="/images/amv-logo.webp?v=4"
-                            alt="AMVGateway Logo"
-                            className="h-9 w-9 object-contain"
-                        />
+                        <img src="/images/amv-logo.webp?v=4" alt="AMVGateway Logo" className="h-9 w-9 object-contain" />
                         <div>
                             <p className="text-sm font-extrabold tracking-tight text-slate-950">
                                 <span className="bg-gradient-to-r from-indigo-600 to-pink-600 bg-clip-text text-transparent">
@@ -789,9 +692,7 @@ export default function Dashboard({
                             Menu
                         </button>
                         <div>
-                            <h1 className="text-base font-bold tracking-tight text-slate-900">
-                                {activeTitle}
-                            </h1>
+                            <h1 className="text-base font-bold tracking-tight text-slate-900">{activeTitle}</h1>
                             <p className="text-[11px] font-medium text-slate-500">
                                 Unified AI Router · Auto-Fallback · Realtime Telemetry
                             </p>
@@ -869,7 +770,8 @@ export default function Dashboard({
                                             AI Connectivity & Routing Tree
                                         </h2>
                                         <p className="text-xs text-slate-600">
-                                            Visualisasi rantai koneksi 9router-style dari Client Keys melalui AMVGateway ke Upstream AI Providers.
+                                            Visualisasi rantai koneksi 9router-style dari Client Keys melalui AMVGateway
+                                            ke Upstream AI Providers.
                                         </p>
                                     </div>
                                     {effectiveThinking ? (
@@ -897,9 +799,7 @@ export default function Dashboard({
                                                     {gatewayKeys.length} Keys
                                                 </span>
                                             </div>
-                                            <p className="mt-1.5 text-sm font-bold text-white">
-                                                Aplikasi & Agent
-                                            </p>
+                                            <p className="mt-1.5 text-sm font-bold text-white">Aplikasi & Agent</p>
                                             <p className="mt-0.5 text-xs text-slate-400">
                                                 OpenAI SDK · cURL · Playground
                                             </p>
@@ -1034,11 +934,15 @@ export default function Dashboard({
                                                                         {p.name}
                                                                     </span>
                                                                     <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                                                                        {idx === 0 ? 'Primary' : `Fallback #${p.priority}`}
+                                                                        {idx === 0
+                                                                            ? 'Primary'
+                                                                            : `Fallback #${p.priority}`}
                                                                     </span>
                                                                 </div>
                                                                 <p className="truncate text-[11px] text-slate-400">
-                                                                    {isThinking ? effectiveThinking.model : p.default_model}
+                                                                    {isThinking
+                                                                        ? effectiveThinking.model
+                                                                        : p.default_model}
                                                                 </p>
                                                             </div>
                                                         </div>
@@ -1071,7 +975,8 @@ export default function Dashboard({
                                 <section className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-3">
                                     <h2 className="text-base font-bold text-slate-900">Live API Playground</h2>
                                     <p className="mb-4 text-xs text-slate-600">
-                                        Uji endpoint <code>/api/v1/chat/completions</code> dan lihat animasi AI Thinking secara langsung di pohon konektivitas di atas.
+                                        Uji endpoint <code>/api/v1/chat/completions</code> dan lihat animasi AI Thinking
+                                        secara langsung di pohon konektivitas di atas.
                                     </p>
 
                                     <form onSubmit={handlePlaygroundSubmit} className="space-y-3">
@@ -1177,7 +1082,8 @@ export default function Dashboard({
                                                             {log.provider_slug} · {log.model}
                                                         </p>
                                                         <p className="tabular-nums text-[11px] text-slate-600">
-                                                            {log.total_tokens.toLocaleString()} tok · {log.latency_ms} ms
+                                                            {log.total_tokens.toLocaleString()} tok · {log.latency_ms}{' '}
+                                                            ms
                                                         </p>
                                                     </div>
                                                     <span
@@ -1202,7 +1108,8 @@ export default function Dashboard({
                         <section className="rounded-xl border border-slate-200 bg-white p-5">
                             <h2 className="text-base font-bold text-slate-900">Upstream Providers</h2>
                             <p className="mb-4 text-xs text-slate-600">
-                                Diurutkan berdasarkan prioritas terkecil untuk auto-fallback. Klik preset untuk isi otomatis.
+                                Diurutkan berdasarkan prioritas terkecil untuk auto-fallback. Klik preset untuk isi
+                                otomatis.
                             </p>
 
                             <div className="mb-4 flex flex-wrap gap-2">
@@ -1318,7 +1225,10 @@ export default function Dashboard({
                                 )}
                             </div>
 
-                            <form onSubmit={handleAddProvider} className="grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-4">
+                            <form
+                                onSubmit={handleAddProvider}
+                                className="grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-4"
+                            >
                                 <div className="col-span-2 flex flex-wrap items-center gap-2">
                                     <span className="text-xs font-semibold text-slate-700">Metode Auth:</span>
                                     {(
@@ -1384,7 +1294,8 @@ export default function Dashboard({
                                 {authType === 'oauth' ? (
                                     <div className="col-span-2 space-y-2.5 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
                                         <p className="text-[11px] font-semibold text-indigo-900">
-                                            OAuth 2.0 Redirect URI: <code>https://ai.amvsd.id/console/oauth/callback</code>
+                                            OAuth 2.0 Redirect URI:{' '}
+                                            <code>https://ai.amvsd.id/console/oauth/callback</code>
                                         </p>
                                         <div className="grid grid-cols-2 gap-2">
                                             <input
@@ -1407,7 +1318,9 @@ export default function Dashboard({
                                             onClick={handleStartOAuth}
                                             className="w-full cursor-pointer rounded-md bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 px-3 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50"
                                         >
-                                            {oauthLoading ? 'Mengarahkan ke OAuth...' : 'Hubungkan via Google / OAuth 2.0'}
+                                            {oauthLoading
+                                                ? 'Mengarahkan ke OAuth...'
+                                                : 'Hubungkan via Google / OAuth 2.0'}
                                         </button>
                                         {oauthError && (
                                             <p className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-700">
@@ -1415,7 +1328,8 @@ export default function Dashboard({
                                             </p>
                                         )}
                                         <p className="text-center text-[11px] text-slate-500">
-                                            — atau tempel OAuth Access Token &amp; Refresh Token secara manual di bawah —
+                                            — atau tempel OAuth Access Token &amp; Refresh Token secara manual di bawah
+                                            —
                                         </p>
                                         <input
                                             type="password"
@@ -1510,7 +1424,10 @@ export default function Dashboard({
                                 )}
                             </div>
 
-                            <form onSubmit={handleCreateKey} className="grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-4">
+                            <form
+                                onSubmit={handleCreateKey}
+                                className="grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-4"
+                            >
                                 <input
                                     required
                                     placeholder="Nama Aplikasi (e.g. Mobile App)"
@@ -1542,7 +1459,8 @@ export default function Dashboard({
                             <section className="rounded-xl border border-slate-200 bg-white p-5">
                                 <h2 className="text-base font-bold text-slate-900">Katalog Plugin Gateway</h2>
                                 <p className="mb-4 text-xs text-slate-600">
-                                    Install plugin siap pakai dalam satu klik untuk guardrail, redaksi PII, cache, atau webhook.
+                                    Install plugin siap pakai dalam satu klik untuk guardrail, redaksi PII, cache, atau
+                                    webhook.
                                 </p>
                                 <div className="grid gap-3 sm:grid-cols-2">
                                     {PLUGIN_CATALOG.map((item) => {
@@ -1554,7 +1472,9 @@ export default function Dashboard({
                                             >
                                                 <div>
                                                     <div className="flex items-center justify-between gap-2">
-                                                        <h3 className="text-sm font-bold text-slate-900">{item.name}</h3>
+                                                        <h3 className="text-sm font-bold text-slate-900">
+                                                            {item.name}
+                                                        </h3>
                                                         <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
                                                             {item.hook}
                                                         </span>
@@ -1729,7 +1649,8 @@ export default function Dashboard({
                             <section className="rounded-xl border border-slate-200 bg-white p-5">
                                 <h2 className="text-base font-bold text-slate-900">Installed Skills</h2>
                                 <p className="mb-4 text-xs text-slate-600">
-                                    Gunakan skill di API dengan parameter <code>{'"skill": "<slug>"'}</code> pada <code>/api/v1/chat/completions</code>.
+                                    Gunakan skill di API dengan parameter <code>{'"skill": "<slug>"'}</code> pada{' '}
+                                    <code>/api/v1/chat/completions</code>.
                                 </p>
 
                                 <div className="space-y-2.5">
@@ -1795,7 +1716,9 @@ export default function Dashboard({
                                             type="button"
                                             onClick={() => setSkillMode('url')}
                                             className={`rounded px-2.5 py-1 ${
-                                                skillMode === 'url' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                                                skillMode === 'url'
+                                                    ? 'bg-white text-slate-900 shadow-xs'
+                                                    : 'text-slate-600'
                                             }`}
                                         >
                                             Dari URL SKILL.md
@@ -1804,7 +1727,9 @@ export default function Dashboard({
                                             type="button"
                                             onClick={() => setSkillMode('manual')}
                                             className={`rounded px-2.5 py-1 ${
-                                                skillMode === 'manual' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                                                skillMode === 'manual'
+                                                    ? 'bg-white text-slate-900 shadow-xs'
+                                                    : 'text-slate-600'
                                             }`}
                                         >
                                             Buat Manual

@@ -28,10 +28,7 @@ pub struct UpdatePlugin {
 }
 
 pub async fn index() -> laravel::Result<Json<Vec<Plugin>>> {
-    let plugins = Plugin::query()
-        .order_by(Plugin::id.desc())
-        .get()
-        .await?;
+    let plugins = Plugin::query().order_by(Plugin::id.desc()).get().await?;
 
     Ok(Json(plugins))
 }
@@ -76,13 +73,13 @@ pub async fn update(
     mut plugin: Plugin,
     Valid(form): Valid<UpdatePlugin>,
 ) -> Result<Json<Plugin>, (StatusCode, Json<serde_json::Value>)> {
-    if let Some(ref cfg) = form.config_json {
-        if serde_json::from_str::<serde_json::Value>(cfg).is_err() {
-            return Err((
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(serde_json::json!({ "message": "config_json harus berupa JSON yang valid." })),
-            ));
-        }
+    if let Some(ref cfg) = form.config_json
+        && serde_json::from_str::<serde_json::Value>(cfg).is_err()
+    {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "message": "config_json harus berupa JSON yang valid." })),
+        ));
     }
 
     update!(plugin {
@@ -98,6 +95,39 @@ pub async fn update(
     })?;
 
     Ok(Json(plugin))
+}
+
+pub async fn v1_index(request: Request) -> laravel::Result<Response> {
+    let Some(_) = crate::actions::proxy_chat::authenticate_key(request.bearer_token()).await? else {
+        return Ok((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": { "message": "Invalid or inactive AMVGateway API key." } })),
+        )
+            .into_response());
+    };
+
+    let plugins = Plugin::query()
+        .filter(Plugin::is_active.eq(true))
+        .order_by(Plugin::id.desc())
+        .get()
+        .await?;
+
+    let items: Vec<serde_json::Value> = plugins
+        .into_iter()
+        .map(|p| {
+            serde_json::json!({
+                "slug": p.slug,
+                "name": p.name,
+                "version": p.version,
+                "source": p.source,
+                "hook": p.hook,
+                "description": p.description,
+                "is_active": p.is_active,
+            })
+        })
+        .collect();
+
+    Ok(Json(items).into_response())
 }
 
 pub async fn destroy(plugin: Plugin) -> laravel::Result<StatusCode> {

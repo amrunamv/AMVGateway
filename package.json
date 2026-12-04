@@ -2,9 +2,9 @@
     "name": "amv-gateway",
     "private": false,
     "description": "Open-source Unified AI Gateway built with Laravel for Rust",
-    "author": "Amrun Khakim <https://amvsd.id>",
-    "license": "MIT",
     "homepage": "https://ai.amvsd.id",
+    "license": "MIT",
+    "author": "Amrun Khakim <https://amvsd.id>",
     "repository": {
         "type": "git",
         "url": "https://github.com/amrunamv/AMVGateway.git"

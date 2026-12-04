@@ -2,7 +2,7 @@ use laravel::http::{IntoResponse, Next, StatusCode, middleware};
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::support::sha256_hex;
+use crate::support::{constant_time_eq, sha256_hex};
 
 pub const CONSOLE_SESSION_KEY: &str = "amv_console_authed";
 
@@ -41,8 +41,12 @@ pub fn is_api_authenticated(request: &Request) -> bool {
         .headers()
         .get("x-console-token")
         .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim() == expected)
+        .map(|v| constant_time_eq(v.trim(), &expected))
         .unwrap_or(false)
+}
+
+fn is_protected_web_path(path: &str) -> bool {
+    (path == "/console" || path.starts_with("/console/")) && path != "/console/login" && path != "/console/logout"
 }
 
 fn is_protected_api_path(path: &str) -> bool {
@@ -57,7 +61,7 @@ fn is_protected_api_path(path: &str) -> bool {
 pub async fn console_auth_middleware(request: Request, next: Next) -> Response {
     let path = request.uri().path().to_string();
 
-    if path == "/console" && !is_web_authenticated(&request) {
+    if is_protected_web_path(&path) && !is_web_authenticated(&request) {
         return (StatusCode::FOUND, "")
             .with_header("location", "/console/login")
             .into_response();

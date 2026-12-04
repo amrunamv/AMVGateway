@@ -5,22 +5,30 @@ use crate::http::handlers::{chat_completions, dashboard, gateway_keys, plugins, 
 
 pub fn routes(route: &mut Router) {
     route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
+    route.get("/metrics", dashboard::metrics);
 
     route.get("/console/telemetry", dashboard::telemetry);
 
     route.get("/v1/models", chat_completions::models);
     route.post("/v1/chat/completions", chat_completions::store);
+    route.post("/v1/messages", chat_completions::messages);
+    route.post("/v1/embeddings", chat_completions::embeddings);
+    route.get("/v1/usage", gateway_keys::usage);
+    route.get("/v1/skills", skills::v1_index);
+    route.get("/v1/plugins", plugins::v1_index);
 
     route.get("/providers", providers::index);
     route.post("/providers", providers::store);
     route.post("/providers/oauth/start", providers::oauth_start);
     route.post("/providers/{provider}/test", providers::test_connection);
+    route.post("/providers/{provider}/sync-models", providers::sync_models_endpoint);
     route.patch("/providers/{provider}", providers::update);
     route.delete("/providers/{provider}", providers::destroy);
 
     route.get("/keys", gateway_keys::index);
     route.post("/keys", gateway_keys::store);
-    route.delete("/keys/{key}", gateway_keys::destroy);
+    route.patch("/keys/{gateway_key}", gateway_keys::update);
+    route.delete("/keys/{gateway_key}", gateway_keys::destroy);
 
     route.get("/plugins", plugins::index);
     route.post("/plugins", plugins::store);

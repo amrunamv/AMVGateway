@@ -77,10 +77,7 @@ async fn chat_completions_proxies_caches_and_logs_tokens(app: Application) {
         }))
         .await;
     key_res.assert_created();
-    let plain_token = key_res.json()["plain_token"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let plain_token = key_res.json()["plain_token"].as_str().unwrap().to_string();
 
     let payload = json!({
         "messages": [{ "role": "user", "content": "Tes caching" }]
@@ -113,20 +110,18 @@ async fn chat_completions_proxies_caches_and_logs_tokens(app: Application) {
 
 #[laravel::test]
 async fn chat_completions_falls_back_to_secondary_provider(app: Application) {
-    let http = client::fake()
-        .with("primary.example.test/*", 503)
-        .with(
-            "backup.example.test/*",
-            json!({
-                "id": "chatcmpl-fallback",
-                "model": "llama-3.3-70b",
-                "choices": [{
-                    "index": 0,
-                    "message": { "role": "assistant", "content": "Fallback sukses!" }
-                }],
-                "usage": { "prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12 }
-            }),
-        );
+    let http = client::fake().with("primary.example.test/*", 503).with(
+        "backup.example.test/*",
+        json!({
+            "id": "chatcmpl-fallback",
+            "model": "llama-3.3-70b",
+            "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": "Fallback sukses!" }
+            }],
+            "usage": { "prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12 }
+        }),
+    );
 
     create!(Provider {
         name: "Primary Down".to_string(),
@@ -173,4 +168,118 @@ async fn chat_completions_falls_back_to_secondary_provider(app: Application) {
         .assert_ok()
         .assert_header("x-amv-provider", "backup-ok");
     http.assert_sent_count(2);
+}
+
+#[laravel::test]
+async fn gateway_key_rbac_and_usage_endpoint(app: Application) {
+    create!(Provider {
+        name: "Primary".to_string(),
+        slug: "openai".to_string(),
+        base_url: "https://openai.example.test/v1".to_string(),
+        api_key: Some("sk-1".to_string()),
+        default_model: "gpt-4o-mini".to_string(),
+        priority: 10,
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    let raw_token = "amv_rbac_test_key_123456";
+    create!(GatewayKey {
+        name: "Restricted App".to_string(),
+        key_prefix: "amv_rbac_tes".to_string(),
+        key_hash: sha256_hex(raw_token),
+        daily_token_limit: 5000,
+        tokens_used_today: 1200,
+        rpm_limit: 30,
+        allowed_providers: Some("openai".to_string()),
+        allowed_models: Some("gpt-4o-*".to_string()),
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    app.get("/api/v1/usage")
+        .header("authorization", format!("Bearer {raw_token}"))
+        .await
+        .assert_ok()
+        .assert_json_path("remaining_tokens", 3800);
+
+    app.get("/api/v1/skills")
+        .header("authorization", format!("Bearer {raw_token}"))
+        .await
+        .assert_ok();
+
+    app.get("/api/v1/plugins")
+        .header("authorization", format!("Bearer {raw_token}"))
+        .await
+        .assert_ok();
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {raw_token}"))
+        .json(json!({
+            "model": "claude-3-5-sonnet",
+            "messages": [{ "role": "user", "content": "Test" }]
+        }))
+        .await
+        .assert_status(403);
+}
+
+#[laravel::test]
+async fn anthropic_messages_endpoint_proxies_and_translates(app: Application) {
+    let http = client::fake().with(
+        "openai.example.test/v1/chat/completions",
+        json!({
+            "id": "chatcmpl-anth-1",
+            "model": "gpt-4o-mini",
+            "choices": [{
+                "index": 0,
+                "finish_reason": "stop",
+                "message": { "role": "assistant", "content": "Halo Anthropic!" }
+            }],
+            "usage": {
+                "prompt_tokens": 8,
+                "completion_tokens": 4,
+                "total_tokens": 12
+            }
+        }),
+    );
+
+    create!(Provider {
+        name: "OpenAI".to_string(),
+        slug: "openai".to_string(),
+        base_url: "https://openai.example.test/v1".to_string(),
+        api_key: Some("sk-1".to_string()),
+        default_model: "gpt-4o-mini".to_string(),
+        priority: 10,
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    let raw_token = "amv_anth_test_key_123456";
+    create!(GatewayKey {
+        name: "Claude Client".to_string(),
+        key_prefix: "amv_anth_tes".to_string(),
+        key_hash: sha256_hex(raw_token),
+        daily_token_limit: 5000,
+        tokens_used_today: 0,
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    app.post("/api/v1/messages")
+        .header("x-api-key", raw_token)
+        .json(json!({
+            "model": "gpt-4o-mini",
+            "system": "Be concise",
+            "messages": [{ "role": "user", "content": "Hi" }],
+            "max_tokens": 128
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path("type", "message")
+        .assert_json_path("content.0.text", "Halo Anthropic!");
+    http.assert_sent_count(1);
 }

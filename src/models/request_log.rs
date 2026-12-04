@@ -16,6 +16,8 @@ pub struct RequestLog {
     #[default]
     pub total_tokens: i64,
     #[default]
+    pub cost_usd_micros: i64,
+    #[default]
     pub latency_ms: i64,
     pub status_code: i64,
     #[default]

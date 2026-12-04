@@ -45,6 +45,8 @@ cd "$INSTALL_DIR"
 
 if [ ! -f .env ]; then
   cp .env.example .env
+  APP_SECRET="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+  sed -i "s|^APP_KEY=.*|APP_KEY=base64:${APP_SECRET}|" .env
 fi
 
 echo "Installing frontend dependencies & building assets..."

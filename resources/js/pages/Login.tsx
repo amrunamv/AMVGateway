@@ -71,10 +71,7 @@ export default function Login() {
 
                 <form onSubmit={handleSubmit} className="space-y-3">
                     <div>
-                        <label
-                            htmlFor="password"
-                            className="mb-1 block text-xs font-semibold text-slate-700"
-                        >
+                        <label htmlFor="password" className="mb-1 block text-xs font-semibold text-slate-700">
                             Dashboard Password
                         </label>
                         <input

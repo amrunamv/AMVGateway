@@ -2,13 +2,15 @@ use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use laravel::cache;
 use laravel::http::{IntoResponse, StatusCode, client};
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 use crate::models::Provider;
-use crate::support::sha256_hex;
+use crate::support::{sha256_hex, validate_external_url};
 
 #[derive(Clone)]
 struct PendingOAuth {
@@ -21,6 +23,7 @@ struct PendingOAuth {
     oauth_client_secret: String,
     token_url: String,
     redirect_uri: String,
+    created_at: i64,
 }
 
 static PENDING_OAUTH: OnceLock<RwLock<HashMap<String, PendingOAuth>>> = OnceLock::new();
@@ -68,12 +71,12 @@ fn url_decode(input: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
-                if let Ok(val) = u8::from_str_radix(hex, 16) {
-                    out.push(val);
-                    i += 3;
-                    continue;
-                }
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                && let Ok(val) = u8::from_str_radix(hex, 16)
+            {
+                out.push(val);
+                i += 3;
+                continue;
             }
         } else if bytes[i] == b'+' {
             out.push(b' ');
@@ -147,7 +150,11 @@ pub async fn index() -> laravel::Result<Json<Vec<Provider>>> {
 
 pub async fn store(
     Valid(form): Valid<StoreProvider>,
-) -> laravel::Result<(StatusCode, Json<Provider>)> {
+) -> Result<(StatusCode, Json<Provider>), (StatusCode, Json<Value>)> {
+    if let Err(msg) = validate_external_url(&form.base_url, true) {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": msg }))));
+    }
+
     let auth_type = form
         .auth_type
         .map(|s| s.trim().to_lowercase())
@@ -169,15 +176,18 @@ pub async fn store(
         token_expires_at: form.token_expires_at,
         auth_status: "configured".to_string(),
     })
-    .await?;
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "message": e.to_string() })),
+        )
+    })?;
 
     Ok((StatusCode::CREATED, Json(provider)))
 }
 
-pub async fn update(
-    mut provider: Provider,
-    Valid(form): Valid<ToggleProvider>,
-) -> laravel::Result<Json<Provider>> {
+pub async fn update(mut provider: Provider, Valid(form): Valid<ToggleProvider>) -> laravel::Result<Json<Provider>> {
     update!(provider { ..form }).await?;
 
     Ok(Json(provider))
@@ -190,6 +200,7 @@ pub async fn destroy(provider: Provider) -> laravel::Result<StatusCode> {
 }
 
 pub async fn test_connection(mut provider: Provider) -> laravel::Result<(StatusCode, Json<Value>)> {
+    refresh_provider_token_if_needed(&mut provider).await;
     let models_url = format!("{}/models", provider.base_url.trim_end_matches('/'));
     let started = Instant::now();
 
@@ -198,10 +209,10 @@ pub async fn test_connection(mut provider: Provider) -> laravel::Result<(StatusC
         if let Some(ref key) = provider.api_key {
             req = req.header("x-api-key", key).header("anthropic-version", "2023-06-01");
         }
-    } else if provider.auth_type != "none" {
-        if let Some(ref key) = provider.api_key {
-            req = req.token(key);
-        }
+    } else if provider.auth_type != "none"
+        && let Some(ref key) = provider.api_key
+    {
+        req = req.token(key);
     }
 
     match req.send().await {
@@ -213,7 +224,10 @@ pub async fn test_connection(mut provider: Provider) -> laravel::Result<(StatusC
             let models_count = body_val["data"].as_array().map(|a| a.len()).unwrap_or(0);
 
             let new_status = if ok { "connected" } else { "error" };
-            let _ = update!(provider { auth_status: new_status.to_string() }).await;
+            let _ = update!(provider {
+                auth_status: new_status.to_string()
+            })
+            .await;
 
             Ok((
                 if ok { StatusCode::OK } else { StatusCode::BAD_GATEWAY },
@@ -235,7 +249,10 @@ pub async fn test_connection(mut provider: Provider) -> laravel::Result<(StatusC
             ))
         }
         Err(err) => {
-            let _ = update!(provider { auth_status: "error".to_string() }).await;
+            let _ = update!(provider {
+                auth_status: "error".to_string()
+            })
+            .await;
             Ok((
                 StatusCode::BAD_GATEWAY,
                 Json(json!({
@@ -251,8 +268,8 @@ pub async fn test_connection(mut provider: Provider) -> laravel::Result<(StatusC
     }
 }
 
-pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Json<Value> {
-    let state = sha256_hex(&format!("{}:{}:{}", form.slug, form.oauth_client_id, now_epoch_secs()));
+pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = sha256_hex(&format!("{}:{}", laravel::str::random(32), now_epoch_secs()));
     let app_url = std::env::var("APP_URL").unwrap_or_else(|_| "https://ai.amvsd.id".to_string());
     let redirect_uri = format!("{}/console/oauth/callback", app_url.trim_end_matches('/'));
 
@@ -264,12 +281,22 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Json<Value> {
         .token_url
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "https://oauth2.googleapis.com/token".to_string());
+
+    if let Err(msg) = validate_external_url(&form.base_url, true)
+        .and_then(|_| validate_external_url(&auth_url, false))
+        .and_then(|_| validate_external_url(&token_url, false))
+    {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": msg }))));
+    }
+
     let scope = form
         .scope
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "https://www.googleapis.com/auth/generative-language.retriever https://www.googleapis.com/auth/cloud-platform".to_string());
 
+    let now = now_epoch_secs();
     if let Ok(mut guard) = oauth_store().write() {
+        guard.retain(|_, v| now - v.created_at <= 600);
         guard.insert(
             state.clone(),
             PendingOAuth {
@@ -282,6 +309,7 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Json<Value> {
                 oauth_client_secret: form.oauth_client_secret,
                 token_url,
                 redirect_uri: redirect_uri.clone(),
+                created_at: now,
             },
         );
     }
@@ -294,7 +322,145 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Json<Value> {
         url_encode(&state),
     );
 
-    Json(json!({ "authorize_url": authorize_url, "redirect_uri": redirect_uri }))
+    Ok(Json(
+        json!({ "authorize_url": authorize_url, "redirect_uri": redirect_uri }),
+    ))
+}
+
+pub async fn refresh_provider_token_if_needed(provider: &mut Provider) {
+    if provider.auth_type != "oauth" {
+        return;
+    }
+    let Some(expires_at) = provider.token_expires_at else {
+        return;
+    };
+    if expires_at > now_epoch_secs() + 60 {
+        return;
+    }
+    let (Some(refresh_tok), Some(client_id), Some(client_secret)) = (
+        provider.refresh_token.as_deref(),
+        provider.oauth_client_id.as_deref(),
+        provider.oauth_client_secret.as_deref(),
+    ) else {
+        return;
+    };
+
+    let form_body = format!(
+        "refresh_token={}&client_id={}&client_secret={}&grant_type=refresh_token",
+        url_encode(refresh_tok),
+        url_encode(client_id),
+        url_encode(client_secret),
+    );
+
+    let Ok(resp) = client::post("https://oauth2.googleapis.com/token")
+        .body(form_body, "application/x-www-form-urlencoded")
+        .send()
+        .await
+    else {
+        return;
+    };
+
+    if let Ok(token_json) = resp.json::<Value>()
+        && let Some(new_access) = token_json["access_token"].as_str().map(ToString::to_string)
+    {
+        let expires_in = token_json["expires_in"].as_i64().unwrap_or(3600);
+        let new_expires_at = now_epoch_secs() + expires_in;
+        let _ = update!(provider {
+            api_key: Some(new_access),
+            token_expires_at: Some(new_expires_at),
+            auth_status: "connected".to_string(),
+        })
+        .await;
+    }
+}
+
+fn pick_best_default_model(models: &[String]) -> Option<String> {
+    let preferred_exact = [
+        "gemini-flash-latest",
+        "gemini-3-flash-preview",
+        "gpt-4o-mini",
+        "deepseek-chat",
+        "claude-3-5-sonnet-latest",
+        "llama-3.3-70b-versatile",
+    ];
+    for p in preferred_exact {
+        if let Some(found) = models.iter().find(|m| m.as_str() == p) {
+            return Some(found.clone());
+        }
+    }
+    models
+        .iter()
+        .find(|m| {
+            let low = m.to_ascii_lowercase();
+            !low.contains("tts")
+                && !low.contains("image")
+                && !low.contains("embedding")
+                && !low.contains("whisper")
+                && !low.contains("banana")
+        })
+        .cloned()
+        .or_else(|| models.first().cloned())
+}
+
+pub async fn sync_provider_models(provider: &mut Provider) -> Vec<String> {
+    refresh_provider_token_if_needed(provider).await;
+    let models_url = format!("{}/models", provider.base_url.trim_end_matches('/'));
+    let mut req = client::get(&models_url);
+    if provider.auth_type == "x_api_key" {
+        if let Some(ref key) = provider.api_key {
+            req = req.header("x-api-key", key).header("anthropic-version", "2023-06-01");
+        }
+    } else if provider.auth_type != "none"
+        && let Some(ref key) = provider.api_key
+    {
+        req = req.token(key);
+    }
+
+    let Ok(resp) = req.send().await else {
+        return Vec::new();
+    };
+    if !resp.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(body_val) = resp.json::<Value>() else {
+        return Vec::new();
+    };
+    let mut models: Vec<String> = Vec::new();
+    if let Some(arr) = body_val["data"].as_array() {
+        for m in arr {
+            if let Some(id) = m["id"].as_str() {
+                let clean = id.strip_prefix("models/").unwrap_or(id).to_string();
+                if !models.contains(&clean) {
+                    models.push(clean);
+                }
+            }
+        }
+    }
+
+    if !models.is_empty() {
+        let _ = cache::put(&format!("amv:models:{}", provider.slug), &models, 360.minutes()).await;
+        if !models.iter().any(|m| m == &provider.default_model)
+            && let Some(best) = pick_best_default_model(&models)
+        {
+            let _ = update!(provider {
+                default_model: best,
+                auth_status: "connected".to_string(),
+            })
+            .await;
+        }
+    }
+
+    models
+}
+
+pub async fn sync_models_endpoint(mut provider: Provider) -> Json<Value> {
+    let models = sync_provider_models(&mut provider).await;
+    Json(json!({
+        "ok": !models.is_empty(),
+        "default_model": provider.default_model,
+        "models_count": models.len(),
+        "models": models,
+    }))
 }
 
 pub async fn oauth_callback(request: Request) -> Response {
@@ -310,10 +476,7 @@ pub async fn oauth_callback(request: Request) -> Response {
             .into_response();
     };
 
-    let pending = oauth_store()
-        .write()
-        .ok()
-        .and_then(|mut guard| guard.remove(&state));
+    let pending = oauth_store().write().ok().and_then(|mut guard| guard.remove(&state));
 
     let Some(pending) = pending else {
         return (StatusCode::FOUND, "")

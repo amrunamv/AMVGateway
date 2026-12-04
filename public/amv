@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 import argparse
 import difflib
+import fnmatch
 import gzip
 import html
+import ipaddress
 import json
 import os
 import re
+import select
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -15,6 +19,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+
+try:
+    import termios
+    import tty
+except ImportError:
+    termios = None
+    tty = None
 
 try:
     import readline  # noqa: F401
@@ -26,8 +37,13 @@ if os.name == "nt":
 
 CONFIG_PATH = os.path.expanduser("~/.config/amv/config.json")
 GLOBAL_SKILLS_DIR = os.path.expanduser("~/.config/amv/skills")
-CLI_VERSION = "2.5.0"
+CLI_VERSION = "2.7.0"
 CLI_CHANGELOG = [
+    ("2.6.0", "2026-12-04", [
+        "MCP Client (.amv/mcp.json & /mcp) untuk koneksi server MCP eksternal (stdio JSON-RPC)",
+        "Agent SSE Streaming di semua mode, Auto-Compact konteks, regex grep_search & atomik multi_edit",
+        "Interactive raw-TTY shortcuts (Alt+M, Ctrl+X, ESC, Ctrl+C, Ctrl+J/Alt+Enter multi-line) & amv update",
+    ]),
     ("2.5.0", "2026-12-03", [
         "/skill install|use|remove|list (install SKILL.md dari URL, GitHub owner/repo, atau path lokal)",
         "/hook list|add|remove|test (lifecycle hooks: pre_tool, post_tool, post_edit, on_session_start)",
@@ -77,9 +93,14 @@ def load_saved_config():
 
 
 def save_config(cfg):
-    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+    cfg_dir = os.path.dirname(CONFIG_PATH)
+    os.makedirs(cfg_dir, mode=0o700, exist_ok=True)
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
+    try:
+        os.chmod(CONFIG_PATH, 0o600)
+    except OSError:
+        pass
 
 
 _cfg = load_saved_config()
@@ -98,14 +119,27 @@ API_KEY = (
 
 ACTIVE_DIR = os.path.abspath(os.getcwd())
 UNDO_STACK = []
+MAX_UNDO_STACK = 50
+CURRENT_TURN_ID = 0
+READ_FILES_CACHE: set[str] = set()
 SERVER_MODELS = []
+
+
+def push_undo_snapshot(entry: dict) -> None:
+    entry.setdefault("turn_id", CURRENT_TURN_ID)
+    UNDO_STACK.append(entry)
+    if len(UNDO_STACK) > MAX_UNDO_STACK:
+        del UNDO_STACK[0]
 
 
 def record_recent_dir(path: str) -> None:
     recent = [d for d in _cfg.get("recent_dirs", []) if d != path and os.path.isdir(d)]
     recent.insert(0, path)
     _cfg["recent_dirs"] = recent[:8]
-    save_config(_cfg)
+    try:
+        save_config(_cfg)
+    except OSError:
+        pass
 
 
 def memory_dir_for(root: str) -> str:
@@ -685,6 +719,23 @@ READ_TOOLS = [
             "parameters": {"type": "object", "properties": {}},
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "grep_search",
+            "description": "Regex search across workspace files with optional glob filter and context lines.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Regular expression pattern"},
+                    "path": {"type": "string", "description": "Relative directory path (default '.')"},
+                    "glob": {"type": "string", "description": "Optional filename glob (e.g. '*.rs', '*.ts*')"},
+                    "context": {"type": "integer", "description": "Context lines before/after match (default 0, max 3)"},
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
 ]
 
 WRITE_TOOLS = [
@@ -714,8 +765,34 @@ WRITE_TOOLS = [
                     "path": {"type": "string", "description": "Relative file path"},
                     "target": {"type": "string", "description": "Exact existing text to replace"},
                     "replacement": {"type": "string", "description": "Replacement text"},
+                    "replace_all": {"type": "boolean", "description": "Replace all occurrences (default false)"},
                 },
                 "required": ["path", "target", "replacement"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "multi_edit",
+            "description": "Apply multiple exact target->replacement edits to a single file atomically.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Relative file path"},
+                    "edits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "target": {"type": "string"},
+                                "replacement": {"type": "string"},
+                            },
+                            "required": ["target", "replacement"],
+                        },
+                    },
+                },
+                "required": ["path", "edits"],
             },
         },
     },
@@ -764,9 +841,31 @@ WRITE_TOOLS = [
 ]
 
 
+def _validate_public_http_url(url: str) -> str | None:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return "URL harus diawali http:// atau https:// dengan host yang valid."
+    host = parsed.hostname.lower()
+    if host in ("localhost",) or host.endswith((".local", ".internal")):
+        return f"Akses ke host internal/lokal ditolak: {host}"
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return None
+    for info in infos:
+        ip_str = info[4][0].split("%")[0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified:
+                return f"Akses ke alamat IP internal/privat ditolak: {ip_str}"
+        except ValueError:
+            continue
+    return None
+
+
 def safe_workspace_path(rel_path: str) -> str:
-    root = os.path.abspath(ACTIVE_DIR)
-    target = os.path.abspath(os.path.join(root, rel_path or "."))
+    root = os.path.realpath(ACTIVE_DIR)
+    target = os.path.realpath(os.path.join(root, rel_path or "."))
     if not (target == root or target.startswith(root + os.sep)):
         raise ValueError(f"Akses ditolak di luar workspace ({ACTIVE_DIR}): {rel_path}")
     return target
@@ -915,9 +1014,157 @@ def perform_web_search(query: str, max_results: int = 6) -> list[dict]:
     return results[:max_results]
 
 
+MCP_TOOLS_CACHE: dict[str, list] = {}
+MCP_TOOL_MAP: dict[str, tuple[str, str]] = {}
+
+
+def load_mcp_servers(root: str) -> dict:
+    servers = {}
+    for cfg_path in (
+        os.path.expanduser("~/.config/amv/mcp.json"),
+        os.path.join(memory_dir_for(root), "mcp.json"),
+    ):
+        if os.path.isfile(cfg_path):
+            try:
+                with open(cfg_path, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                raw = data.get("mcpServers", data)
+                if isinstance(raw, dict):
+                    servers.update(raw)
+            except Exception:
+                pass
+    return servers
+
+
+def _mcp_stdio_request(server_cfg: dict, method: str, params: dict = None, timeout: int = 15):
+    cmd = server_cfg.get("command")
+    if not cmd:
+        raise RuntimeError("MCP server missing 'command'.")
+    args = server_cfg.get("args") or []
+    env = os.environ.copy()
+    for k, v in (server_cfg.get("env") or {}).items():
+        env[str(k)] = str(v)
+
+    proc = subprocess.Popen(
+        [cmd, *args],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=ACTIVE_DIR,
+        env=env,
+        text=True,
+    )
+    try:
+        msgs = [
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "amv-cli", "version": CLI_VERSION}}}),
+            json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": method, "params": params or {}}),
+        ]
+        out, _ = proc.communicate("\n".join(msgs) + "\n", timeout=timeout)
+        for line in out.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+                if msg.get("id") == 2:
+                    if "error" in msg:
+                        raise RuntimeError(str(msg["error"]))
+                    return msg.get("result", {})
+            except json.JSONDecodeError:
+                continue
+        return {}
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def _mcp_http_request(server_cfg: dict, method: str, params: dict = None, timeout: int = 15):
+    url = str(server_cfg.get("url") or "").strip()
+    if not url:
+        raise RuntimeError("MCP HTTP server missing 'url'.")
+    if not url.startswith(("http://", "https://")):
+        raise RuntimeError("MCP HTTP server url must start with http:// or https://.")
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": params or {},
+    }).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "User-Agent": f"AMV-CLI/{CLI_VERSION}",
+    }
+    for k, v in (server_cfg.get("headers") or {}).items():
+        headers[str(k)] = str(v)
+
+    req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        raw = resp.read().decode("utf-8", errors="replace")
+        if "text/event-stream" in ctype:
+            for line in raw.splitlines():
+                line = line.strip()
+                if line.startswith("data:"):
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        continue
+                    try:
+                        msg = json.loads(data_str)
+                        if "error" in msg:
+                            raise RuntimeError(str(msg["error"]))
+                        if "result" in msg:
+                            return msg.get("result", {})
+                    except json.JSONDecodeError:
+                        continue
+            return {}
+        msg = json.loads(raw)
+        if "error" in msg:
+            raise RuntimeError(str(msg["error"]))
+        return msg.get("result", {})
+
+
+def _mcp_request(server_cfg: dict, method: str, params: dict = None, timeout: int = 15):
+    transport = str(server_cfg.get("transport") or "").lower()
+    if server_cfg.get("url") or transport in ("http", "sse", "streamable-http"):
+        return _mcp_http_request(server_cfg, method, params=params, timeout=timeout)
+    return _mcp_stdio_request(server_cfg, method, params=params, timeout=timeout)
+
+
+def discover_mcp_tools(root: str, force: bool = False) -> list:
+    if not force and root in MCP_TOOLS_CACHE:
+        return MCP_TOOLS_CACHE[root]
+    servers = load_mcp_servers(root)
+    tools = []
+    for srv_name, srv_cfg in servers.items():
+        if not isinstance(srv_cfg, dict) or srv_cfg.get("disabled"):
+            continue
+        try:
+            res = _mcp_request(srv_cfg, "tools/list", {})
+            for t in res.get("tools", []):
+                tname = t.get("name", "")
+                if not tname:
+                    continue
+                full_name = f"mcp__{_slugify_skill(srv_name)}__{tname}"
+                MCP_TOOL_MAP[full_name] = (srv_name, tname)
+                tools.append({
+                    "type": "function",
+                    "function": {
+                        "name": full_name,
+                        "description": f"[MCP:{srv_name}] {t.get('description', tname)}",
+                        "parameters": t.get("inputSchema") or {"type": "object", "properties": {}},
+                    },
+                })
+        except Exception:
+            continue
+    MCP_TOOLS_CACHE[root] = tools
+    return tools
+
+
 def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
     global ACTIVE_DIR
-    mutating = name in ("write_file", "edit_file", "delete_file", "run_command")
+    mutating = name in ("write_file", "edit_file", "multi_edit", "delete_file", "run_command")
     if mode == "plan" and mutating:
         return f"Ditolak: mode saat ini adalah PLAN (read-only). Tidak boleh menjalankan {name}.", auto_approve
 
@@ -1064,9 +1311,10 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
 
         if name == "fetch_url":
             url = str(args["url"]).strip()
-            if not url.startswith(("http://", "https://")):
-                return "URL harus diawali http:// atau https://", auto_approve
-            req = urllib.request.Request(url, headers={"User-Agent": "AMVGateway-CLI/2.3"})
+            err_url = _validate_public_http_url(url)
+            if err_url:
+                return err_url, auto_approve
+            req = urllib.request.Request(url, headers={"User-Agent": f"AMVGateway-CLI/{CLI_VERSION}"})
             with urllib.request.urlopen(req, timeout=15) as resp:
                 text = resp.read().decode("utf-8", errors="replace")
             print(f"  {DIM}🌐 fetch_url({url}) -> {len(text)} chars{RESET}")
@@ -1074,6 +1322,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
 
         if name == "read_file":
             fp = safe_workspace_path(args["path"])
+            READ_FILES_CACHE.add(fp)
             with open(fp, "r", encoding="utf-8", errors="replace") as fh:
                 lines = fh.readlines()
             start = max(1, int(args.get("start_line", 1)))
@@ -1085,11 +1334,15 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
         if name == "write_file":
             fp = safe_workspace_path(args["path"])
             existed = os.path.isfile(fp)
+            if existed and fp not in READ_FILES_CACHE:
+                return (
+                    f"Ditolak: {args['path']} sudah ada. Baca terlebih dahulu dengan read_file sebelum menimpanya."
+                ), auto_approve
             old_text = ""
             if existed:
                 with open(fp, "r", encoding="utf-8", errors="replace") as fh:
                     old_text = fh.read()
-            UNDO_STACK.append({"path": fp, "existed": existed, "content": old_text})
+            push_undo_snapshot({"path": fp, "existed": existed, "content": old_text})
             parent = os.path.dirname(fp)
             if parent:
                 os.makedirs(parent, exist_ok=True)
@@ -1097,22 +1350,127 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 fh.write(args["content"])
             print(f"  {GREEN}⚡ write_file({args['path']}){RESET}")
             print_diff_preview(args["path"], old_text, args["content"])
+            ok_edit, msg_edit = run_hooks("post_edit", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": fp})
+            if msg_edit:
+                print(f"  {DIM}{msg_edit}{RESET}")
+            ok_post, msg_post = run_hooks("post_tool", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": fp})
+            if msg_post:
+                print(f"  {DIM}{msg_post}{RESET}")
+            if not ok_edit or not ok_post:
+                return f"Berhasil menulis {args['path']}, tetapi hook gagal: {msg_edit or msg_post}", auto_approve
             return f"Berhasil menulis {args['path']}.", auto_approve
 
         if name == "edit_file":
             fp = safe_workspace_path(args["path"])
+            if fp not in READ_FILES_CACHE:
+                return (
+                    f"Ditolak: Wajib baca {args['path']} dengan read_file terlebih dahulu sebelum mengedit."
+                ), auto_approve
             with open(fp, "r", encoding="utf-8", errors="replace") as fh:
                 old_text = fh.read()
             target = args["target"]
-            if target not in old_text:
+            occurrences = old_text.count(target)
+            if occurrences == 0:
                 return f"Gagal edit_file: target tidak ditemukan di {args['path']}.", auto_approve
-            updated = old_text.replace(target, args["replacement"], 1)
-            UNDO_STACK.append({"path": fp, "existed": True, "content": old_text})
+            if occurrences > 1 and not args.get("replace_all"):
+                return (
+                    f"Gagal edit_file: target ditemukan {occurrences} kali di {args['path']}. "
+                    "Sertakan konteks baris yang lebih unik."
+                ), auto_approve
+            updated = old_text.replace(target, args["replacement"], -1 if args.get("replace_all") else 1)
+            push_undo_snapshot({"path": fp, "existed": True, "content": old_text})
             with open(fp, "w", encoding="utf-8") as fh:
                 fh.write(updated)
             print(f"  {GREEN}⚡ edit_file({args['path']}){RESET}")
             print_diff_preview(args["path"], old_text, updated)
+            ok_edit, msg_edit = run_hooks("post_edit", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": fp})
+            if msg_edit:
+                print(f"  {DIM}{msg_edit}{RESET}")
+            ok_post, msg_post = run_hooks("post_tool", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": fp})
+            if msg_post:
+                print(f"  {DIM}{msg_post}{RESET}")
+            if not ok_edit or not ok_post:
+                return f"Berhasil mengedit {args['path']}, tetapi hook gagal: {msg_edit or msg_post}", auto_approve
             return f"Berhasil mengedit {args['path']}.", auto_approve
+
+        if name == "grep_search":
+            base = safe_workspace_path(args.get("path", "."))
+            pattern = str(args.get("pattern", ""))
+            glob_pat = str(args.get("glob", "")).strip()
+            ctx_lines = max(0, min(3, int(args.get("context", 0))))
+            rx = re.compile(pattern)
+            matches = []
+            for cur, dirs, files in os.walk(base):
+                dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+                for f in sorted(files):
+                    if glob_pat and not fnmatch.fnmatch(f, glob_pat):
+                        continue
+                    fp = os.path.join(cur, f)
+                    try:
+                        with open(fp, "r", encoding="utf-8", errors="ignore") as fh:
+                            file_lines = fh.readlines()
+                        for idx, line in enumerate(file_lines):
+                            if rx.search(line):
+                                rel = os.path.relpath(fp, ACTIVE_DIR)
+                                start_c = max(0, idx - ctx_lines)
+                                end_c = min(len(file_lines), idx + ctx_lines + 1)
+                                for c_idx in range(start_c, end_c):
+                                    prefix = ">" if c_idx == idx else " "
+                                    matches.append(f"{prefix}{rel}:{c_idx + 1}: {file_lines[c_idx].rstrip()[:140]}")
+                                if len(matches) >= 100:
+                                    break
+                    except Exception:
+                        pass
+                    if len(matches) >= 100:
+                        break
+                if len(matches) >= 100:
+                    break
+            print(f"  {DIM}🔍 grep_search({pattern}) -> {len(matches)} baris{RESET}")
+            return "\n".join(matches) if matches else "Tidak ada hasil regex yang cocok.", auto_approve
+
+        if name.startswith("mcp__") and name in MCP_TOOL_MAP:
+            srv_name, real_tool = MCP_TOOL_MAP[name]
+            srv_cfg = load_mcp_servers(ACTIVE_DIR).get(srv_name, {})
+            print(f"  {CYAN}🔌 mcp:{srv_name}.{real_tool}(){RESET}")
+            res = _mcp_request(srv_cfg, "tools/call", {"name": real_tool, "arguments": args}, timeout=30)
+            content_blocks = res.get("content", [])
+            text_out = "\n".join(
+                b.get("text", json.dumps(b)) if isinstance(b, dict) else str(b)
+                for b in content_blocks
+            )
+            return text_out[:6000] or json.dumps(res)[:6000], auto_approve
+
+        if name == "multi_edit":
+            fp = safe_workspace_path(args["path"])
+            if fp not in READ_FILES_CACHE:
+                return (
+                    f"Ditolak: Wajib baca {args['path']} dengan read_file terlebih dahulu sebelum multi_edit."
+                ), auto_approve
+            with open(fp, "r", encoding="utf-8", errors="replace") as fh:
+                old_text = fh.read()
+            edits = args.get("edits") or []
+            updated = old_text
+            for ed in edits:
+                tgt = ed.get("target", "")
+                rep = ed.get("replacement", "")
+                cnt = updated.count(tgt)
+                if cnt == 0:
+                    return f"Gagal multi_edit: target tidak ditemukan di {args['path']}: {tgt[:60]}", auto_approve
+                if cnt > 1:
+                    return f"Gagal multi_edit: target muncul {cnt} kali di {args['path']}.", auto_approve
+                updated = updated.replace(tgt, rep, 1)
+            push_undo_snapshot({"path": fp, "existed": True, "content": old_text})
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write(updated)
+            print(f"  {GREEN}⚡ multi_edit({args['path']}, {len(edits)} edits){RESET}")
+            print_diff_preview(args["path"], old_text, updated)
+            ok_edit, msg_edit = run_hooks("post_edit", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": fp})
+            if msg_edit:
+                print(f"  {DIM}{msg_edit}{RESET}")
+            ok_post, msg_post = run_hooks("post_tool", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": fp})
+            if msg_post:
+                print(f"  {DIM}{msg_post}{RESET}")
+            return f"Berhasil menerapkan {len(edits)} edit pada {args['path']}.", auto_approve
 
         if name == "delete_file":
             fp = safe_workspace_path(args["path"])
@@ -1120,9 +1478,15 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 return f"File tidak ditemukan: {args['path']}", auto_approve
             with open(fp, "r", encoding="utf-8", errors="replace") as fh:
                 old_text = fh.read()
-            UNDO_STACK.append({"path": fp, "existed": True, "content": old_text})
+            push_undo_snapshot({"path": fp, "existed": True, "content": old_text})
             os.remove(fp)
             print(f"  {RED}⚡ delete_file({args['path']}){RESET}")
+            ok_edit, msg_edit = run_hooks("post_edit", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": fp})
+            if msg_edit:
+                print(f"  {DIM}{msg_edit}{RESET}")
+            ok_post, msg_post = run_hooks("post_tool", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": fp})
+            if msg_post:
+                print(f"  {DIM}{msg_post}{RESET}")
             return f"Berhasil menghapus {args['path']}.", auto_approve
 
         if name == "run_command":
@@ -1164,9 +1528,11 @@ SLASH_COMMANDS = [
     "/sessions",
     "/resume",
     "/hook",
+    "/mcp",
     "/changelog",
     "/doctor",
     "/status",
+    "/usage",
     "/git",
     "/diff",
     "/undo",
@@ -1207,15 +1573,16 @@ SUB_RECOMMENDATIONS = {
         ("muse", "Muse AI"),
     ],
     "/model": [
-        ("gemini-2.5-flash", "Cepat & hemat (default Gemini)"),
-        ("gemini-2.5-pro", "Reasoning kompleks"),
+        ("auto", "Otomatis pilih model yang aktif & berfungsi di server"),
+        ("gemini-flash-latest", "Google Gemini Flash terbaru (auto-alias)"),
+        ("gemini-3-flash-preview", "Google Gemini 3 Flash Preview"),
         ("gpt-4o-mini", "OpenAI cepat"),
         ("claude-sonnet-4-20250514", "Anthropic Claude Sonnet"),
         ("deepseek-chat", "DeepSeek Chat"),
-        ("muse-spark-1.3", "Meta Muse Spark"),
     ],
     "/skill": [
         ("list", "Lihat daftar skill terpasang (global & workspace)"),
+        ("sync", "Sinkronisasi skill aktif dari server AMVGateway"),
         ("install", "Install skill: /skill install <url|owner/repo|path> [--local]"),
         ("use", "Aktifkan skill terpasang: /skill use <slug>"),
         ("remove", "Hapus skill terpasang: /skill remove <slug>"),
@@ -1277,6 +1644,22 @@ def setup_readline_completer() -> None:
         rl.parse_and_bind("tab: complete")
     except Exception:
         pass
+
+
+def fetch_gateway_json(endpoint_path: str, timeout: int = 10):
+    if not API_KEY:
+        raise RuntimeError("API key belum dikonfigurasi. Jalankan /login terlebih dahulu.")
+    url = f"{BASE_URL}/{endpoint_path.lstrip('/')}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {API_KEY}",
+            "User-Agent": f"AMVGateway-CLI/{CLI_VERSION}",
+        },
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
 
 
 def fetch_server_models() -> list:
@@ -1444,7 +1827,7 @@ def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {key}",
-            "User-Agent": "AMVGateway-CLI/2.1",
+            "User-Agent": f"AMVGateway-CLI/{CLI_VERSION}",
         },
         method="POST",
     )
@@ -1468,6 +1851,113 @@ def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
         except Exception:
             err_msg = err_body
         raise RuntimeError(f"HTTP {e.code}: {err_msg}")
+
+
+def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=None):
+    key = ensure_api_key()
+    payload = {"model": model, "messages": messages, "stream": True}
+    if provider:
+        payload["provider"] = provider
+    if skill:
+        payload["skill"] = skill
+    if tools:
+        payload["tools"] = tools
+
+    req = urllib.request.Request(
+        f"{BASE_URL}/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {key}",
+            "User-Agent": f"AMVGateway-CLI/{CLI_VERSION}",
+        },
+        method="POST",
+    )
+
+    started = time.time()
+    chunks = []
+    tc_acc: dict[int, dict] = {}
+    used_model = model
+    tokens = 0
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            used_provider = resp.headers.get("x-amv-provider", provider or "auto")
+            for raw_line in resp:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    ev = json.loads(data_str)
+                    used_model = ev.get("model") or used_model
+                    if isinstance(ev.get("usage"), dict):
+                        tokens = ev["usage"].get("total_tokens", tokens)
+                    delta = (ev.get("choices") or [{}])[0].get("delta") or {}
+                    content_part = delta.get("content")
+                    if content_part:
+                        if not chunks and sys.stdout.isatty():
+                            sys.stdout.write(f"\n{PINK}{BOLD}amv{RESET} {DIM}({used_model}) ›{RESET} ")
+                        sys.stdout.write(content_part)
+                        sys.stdout.flush()
+                        chunks.append(content_part)
+                    for tc_delta in delta.get("tool_calls") or []:
+                        idx = int(tc_delta.get("index", 0))
+                        slot = tc_acc.setdefault(
+                            idx,
+                            {"id": tc_delta.get("id") or f"call_{uuid.uuid4().hex[:8]}", "type": "function", "function": {"name": "", "arguments": ""}},
+                        )
+                        if tc_delta.get("id"):
+                            slot["id"] = tc_delta["id"]
+                        if tc_delta.get("extra_content"):
+                            slot["extra_content"] = tc_delta["extra_content"]
+                        if tc_delta.get("thought_signature"):
+                            slot["thought_signature"] = tc_delta["thought_signature"]
+                        fn = tc_delta.get("function") or {}
+                        if fn.get("name"):
+                            slot["function"]["name"] += fn["name"]
+                        if fn.get("arguments"):
+                            slot["function"]["arguments"] += fn["arguments"]
+                except Exception:
+                    continue
+        if chunks:
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+        elapsed_ms = int((time.time() - started) * 1000)
+        tool_calls = [tc_acc[k] for k in sorted(tc_acc)] if tc_acc else None
+        msg = {"role": "assistant", "content": "".join(chunks) or None}
+        if tool_calls:
+            msg["tool_calls"] = tool_calls
+        return msg, used_provider, used_model, "MISS", elapsed_ms, tokens
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"HTTP {e.code}: {err_body}")
+
+
+def perform_self_update() -> int:
+    update_url = f"{BASE_URL.rsplit('/api/v1', 1)[0]}/amv"
+    target = os.path.realpath(__file__)
+    tmp_path = f"{target}.tmp"
+    try:
+        req = urllib.request.Request(update_url, headers={"User-Agent": f"AMVGateway-CLI/{CLI_VERSION}"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = resp.read()
+        if not data.startswith(b"#!/usr/bin/env python3"):
+            print(f"{RED}Update gagal: respons bukan skrip AMV CLI yang valid.{RESET}", file=sys.stderr)
+            return 1
+        with open(tmp_path, "wb") as fh:
+            fh.write(data)
+        subprocess.run([sys.executable, "-m", "py_compile", tmp_path], check=True)
+        os.chmod(tmp_path, 0o755)
+        os.replace(tmp_path, target)
+        print(f"{GREEN}✓ AMV CLI berhasil diperbarui dari {update_url}{RESET}")
+        return 0
+    except Exception as exc:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        print(f"{RED}Update gagal:{RESET} {exc}", file=sys.stderr)
+        return 1
 
 
 def run_with_spinner(fn, label="AMVGateway sedang berpikir..."):
@@ -1504,7 +1994,26 @@ def run_with_spinner(fn, label="AMVGateway sedang berpikir..."):
     return result["ok"]
 
 
+def auto_compact_history(history: list, max_chars: int = 48000) -> bool:
+    total = sum(len(json.dumps(m, ensure_ascii=False)) for m in history)
+    if total <= max_chars or len(history) <= 10:
+        return False
+    head = history[:2]
+    tail = history[-6:]
+    middle_count = len(history) - 8
+    summary_msg = {
+        "role": "system",
+        "content": f"[Auto-Compact] {middle_count} pesan lama diringkas otomatis untuk menghemat context window.",
+    }
+    history[:] = head + [summary_msg] + tail
+    return True
+
+
 def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: str, auto_approve: bool):
+    global CURRENT_TURN_ID
+    CURRENT_TURN_ID += 1
+    if auto_compact_history(history):
+        print(f"  {DIM}🗜 Auto-compact: riwayat percakapan diringkas otomatis.{RESET}")
     ctx = detect_workspace_context(ACTIVE_DIR)
     idx_data = load_codebase_index(ACTIVE_DIR)
     arts = list_workspace_artifacts(ACTIVE_DIR)
@@ -1520,26 +2029,29 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
     skill_md = load_skill_content(skill, ACTIVE_DIR)
     if skill_md:
         ctx_summary += f"\nActive Skill Instructions ({skill}):\n{skill_md}"
+    gateway_skill = "" if skill_md else skill
 
+    mcp_tools = discover_mcp_tools(ACTIVE_DIR)
     if mode == "chat":
         tools = None
         sys_msg = None
     elif mode == "plan":
-        tools = READ_TOOLS
+        tools = READ_TOOLS + mcp_tools
         sys_msg = (
             f"Anda adalah AMVGateway Architect dalam MODE PLAN (read-only).\n{ctx_summary}\n"
-            "Gunakan list_files, search_text, dan read_file untuk memeriksa workspace secara terstruktur, "
+            "Gunakan list_files, search_text, grep_search, dan read_file untuk memeriksa workspace secara terstruktur, "
             "lalu susun rencana implementasi langkah-demi-langkah dalam Bahasa Indonesia. Jangan mengubah file."
         )
     else:
-        tools = READ_TOOLS + WRITE_TOOLS
+        tools = READ_TOOLS + WRITE_TOOLS + mcp_tools
         sys_msg = (
-            f"Anda adalah AMVGateway Coding Agent (Senior Engineer) yang fokus pada workspace aktif.\n{ctx_summary}\n"
-            "METODOLOGI PENYELESAIAN MASALAH WAJIB:\n"
-            "1. INSPEKSI: Selalu gunakan list_files, search_text, git_status_diff, atau read_file sebelum menyimpulkan atau mengedit.\n"
-            "2. EKSEKUSI BERSIH: Gunakan edit_file untuk perubahan terarah atau write_file untuk file baru. Jangan duplikasi logika.\n"
-            "3. VERIFIKASI MANDIRI: Setelah mengedit kode, WAJIB jalankan build/test/linter yang relevan via run_command (mis. cargo check/test, npm run build, pytest). Jika gagal, baca error dan perbaiki sampai lulus.\n"
-            "4. AKURASI: Hanya laporkan file, simbol, dan hasil test yang benar-benar Anda lihat dari output tool. Jawab ringkas dalam Bahasa Indonesia."
+            f"Anda adalah AMVGateway Coding Agent (Senior Engineer) dengan alur kerja ketat seperti Antigravity.\n{ctx_summary}\n"
+            "ALUR KERJA WAJIB (BACA → PELAJARI → EKSEKUSI → VERIFIKASI → LAPORKAN):\n"
+            "1. BACA & LOKASI: Jangan pernah menebak isi file atau simbol. Gunakan list_files, grep_search, search_text, atau query_memory untuk mencari, lalu WAJIB panggil read_file sebelum menjawab atau mengedit.\n"
+            "2. PELAJARI & RENCANAKAN: Pahami arsitektur, pemanggil (callers), dan edge case dari kode yang dibaca. Untuk tugas multi-langkah, nyatakan rencana singkat sebelum mengedit.\n"
+            "3. EKSEKUSI BERSIH: Gunakan edit_file / multi_edit untuk perubahan terarah atau write_file untuk file baru (sistem menolak edit jika file belum dibaca).\n"
+            "4. VERIFIKASI MANDIRI: Setelah mengubah kode, WAJIB jalankan build/test/linter yang relevan via run_command (mis. cargo check/test, npm run build, pytest). Jika gagal, baca error dan perbaiki sampai lulus.\n"
+            "5. AKURASI JAWABAN: Hanya laporkan path file, nama simbol, dan hasil test yang benar-benar terlihat di output tool. Jawab ringkas dalam Bahasa Indonesia."
         )
 
     total_tokens = 0
@@ -1548,12 +2060,34 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
     used_model = model
     cache = "MISS"
 
-    for _step in range(15):
+    if mode == "chat" and sys.stdout.isatty():
+        try:
+            msg, used_prov, used_model, cache, total_ms, total_tokens = call_gateway_stream(
+                history, model, provider, gateway_skill
+            )
+            content = msg.get("content") or ""
+            history.append({"role": "assistant", "content": content})
+            return content, used_prov, used_model, cache, total_ms, total_tokens, auto_approve
+        except Exception:
+            pass
+
+    for step_idx in range(1, 31):
         call_messages = ([{"role": "system", "content": sys_msg}] if sys_msg else []) + history
-        msg, used_prov, used_model, cache, ms, tok = run_with_spinner(
-            lambda: call_gateway(call_messages, model, provider, skill, tools),
-            label=f"AMVGateway ({mode} · {os.path.basename(ACTIVE_DIR)}) sedang berpikir...",
-        )
+        if sys.stdout.isatty():
+            try:
+                msg, used_prov, used_model, cache, ms, tok = call_gateway_stream(
+                    call_messages, model, provider, gateway_skill, tools
+                )
+            except Exception:
+                msg, used_prov, used_model, cache, ms, tok = run_with_spinner(
+                    lambda: call_gateway(call_messages, model, provider, gateway_skill, tools),
+                    label=f"AMVGateway ({mode} · {os.path.basename(ACTIVE_DIR)}) sedang berpikir...",
+                )
+        else:
+            msg, used_prov, used_model, cache, ms, tok = run_with_spinner(
+                lambda: call_gateway(call_messages, model, provider, gateway_skill, tools),
+                label=f"AMVGateway ({mode} · {os.path.basename(ACTIVE_DIR)}) sedang berpikir...",
+            )
         total_ms += ms
         total_tokens += tok
 
@@ -1569,6 +2103,25 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
             "tool_calls": tool_calls,
         })
 
+        phase_names = []
+        for tc in tool_calls:
+            tn = tc.get("function", {}).get("name", "")
+            if tn in ("list_files", "search_text", "grep_search", "read_file", "git_status_diff", "query_memory", "read_artifact", "list_artifacts"):
+                phase_names.append("Membaca & Mempelajari")
+            elif tn in ("write_file", "edit_file", "multi_edit", "delete_file"):
+                phase_names.append("Mengedit")
+            elif tn == "run_command":
+                phase_names.append("Verifikasi / Eksekusi")
+            else:
+                phase_names.append(tn)
+        phase_label = " · ".join(dict.fromkeys(phase_names))
+        print(f"  {DIM}[Langkah {step_idx}/30 · {phase_label}]{RESET}")
+
+        read_only_tools = {
+            "list_files", "search_text", "grep_search", "read_file",
+            "git_status_diff", "query_memory", "read_artifact", "list_artifacts", "search_web",
+        }
+        parsed_calls = []
         for tc in tool_calls:
             fn = tc.get("function", {})
             tname = fn.get("name", "")
@@ -1577,16 +2130,171 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
                 args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
             except Exception:
                 args = {}
+            parsed_calls.append((tc, tname, args))
 
-            result_str, auto_approve = execute_tool(tname, args, mode, auto_approve)
-            history.append({
-                "role": "tool",
-                "tool_call_id": tc.get("id", f"call_{uuid.uuid4().hex[:8]}"),
-                "name": tname,
-                "content": result_str,
-            })
+        if len(parsed_calls) > 1 and all(tn in read_only_tools for _, tn, _ in parsed_calls):
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(parsed_calls))) as pool:
+                futures = [pool.submit(execute_tool, tn, args, mode, auto_approve) for _, tn, args in parsed_calls]
+                results = [f.result() for f in futures]
+            for (tc, tname, _), (result_str, auto_approve) in zip(parsed_calls, results):
+                history.append({
+                    "role": "tool",
+                    "tool_call_id": tc.get("id", f"call_{uuid.uuid4().hex[:8]}"),
+                    "name": tname,
+                    "content": result_str,
+                })
+        else:
+            for tc, tname, args in parsed_calls:
+                result_str, auto_approve = execute_tool(tname, args, mode, auto_approve)
+                history.append({
+                    "role": "tool",
+                    "tool_call_id": tc.get("id", f"call_{uuid.uuid4().hex[:8]}"),
+                    "name": tname,
+                    "content": result_str,
+                })
 
-    return "Batas langkah agent (15 iterasi) tercapai.", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
+    return "Batas langkah agent (30 iterasi) tercapai.", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
+
+
+def read_interactive_input(prompt_str: str, cmd_history: list) -> tuple[str, str]:
+    if not (sys.stdin.isatty() and sys.stdout.isatty() and termios is not None and tty is not None):
+        try:
+            return "submit", input(prompt_str)
+        except (EOFError, KeyboardInterrupt):
+            return "exit", ""
+
+    fd = sys.stdin.fileno()
+    old_attrs = termios.tcgetattr(fd)
+    buf: list[str] = []
+    cursor = 0
+    hist_idx = len(cmd_history)
+
+    def redraw() -> None:
+        text = "".join(buf)
+        sys.stdout.write(f"\r\033[K{prompt_str}{text}")
+        tail = len(buf) - cursor
+        if tail > 0:
+            sys.stdout.write(f"\033[{tail}D")
+        sys.stdout.flush()
+
+    sys.stdout.write(prompt_str)
+    sys.stdout.flush()
+
+    try:
+        tty.setraw(fd)
+        while True:
+            ch = os.read(fd, 1)
+            if not ch:
+                return "exit", ""
+            b = ch[0]
+
+            if b == 13:  # Enter
+                sys.stdout.write("\r\n")
+                sys.stdout.flush()
+                return "submit", "".join(buf)
+            if b == 10:  # Ctrl+J (newline for multi-line input)
+                buf.insert(cursor, "\n")
+                cursor += 1
+                sys.stdout.write("\r\n  ")
+                sys.stdout.flush()
+                continue
+            if b == 3:  # Ctrl+C
+                sys.stdout.write("\r\n")
+                sys.stdout.flush()
+                if buf:
+                    return "cancel_line", ""
+                return "exit", ""
+            if b == 4:  # Ctrl+D
+                if not buf:
+                    sys.stdout.write("\r\n")
+                    sys.stdout.flush()
+                    return "exit", ""
+                continue
+            if b == 24:  # Ctrl+X
+                sys.stdout.write("\r\n")
+                sys.stdout.flush()
+                return "toggle_auto", "".join(buf)
+            if b == 9:  # Tab autocomplete for slash commands
+                current = "".join(buf)
+                if current.startswith("/") and " " not in current:
+                    matches = [c for c in SLASH_COMMANDS if c.startswith(current)]
+                    if len(matches) == 1:
+                        buf = list(matches[0] + " ")
+                        cursor = len(buf)
+                        redraw()
+                    elif len(matches) > 1:
+                        sys.stdout.write(f"\r\n  {DIM}{'  '.join(matches[:10])}{RESET}\r\n")
+                        redraw()
+                continue
+            if b in (127, 8):  # Backspace
+                if cursor > 0:
+                    del buf[cursor - 1]
+                    cursor -= 1
+                    redraw()
+                continue
+            if b == 27:  # ESC or escape sequence
+                ready, _, _ = select.select([fd], [], [], 0.04)
+                if not ready:
+                    buf.clear()
+                    cursor = 0
+                    sys.stdout.write(f"\r\033[K{DIM}(ESC: input dibersihkan){RESET}\r\n")
+                    sys.stdout.flush()
+                    return "escape", ""
+                nxt = os.read(fd, 1)
+                if nxt in (b"\r", b"\n"):  # Alt+Enter
+                    buf.insert(cursor, "\n")
+                    cursor += 1
+                    sys.stdout.write("\r\n  ")
+                    sys.stdout.flush()
+                    continue
+                if nxt in (b"m", b"M"):  # Alt+M
+                    sys.stdout.write("\r\n")
+                    sys.stdout.flush()
+                    return "cycle_mode", "".join(buf)
+                if nxt == b"[":
+                    seq = os.read(fd, 1)
+                    if seq == b"A":  # Up
+                        if cmd_history and hist_idx > 0:
+                            hist_idx -= 1
+                            buf = list(cmd_history[hist_idx])
+                            cursor = len(buf)
+                            redraw()
+                    elif seq == b"B":  # Down
+                        if hist_idx < len(cmd_history) - 1:
+                            hist_idx += 1
+                            buf = list(cmd_history[hist_idx])
+                        else:
+                            hist_idx = len(cmd_history)
+                            buf = []
+                        cursor = len(buf)
+                        redraw()
+                    elif seq == b"C":  # Right
+                        if cursor < len(buf):
+                            cursor += 1
+                            redraw()
+                    elif seq == b"D":  # Left
+                        if cursor > 0:
+                            cursor -= 1
+                            redraw()
+                continue
+
+            if b >= 32:
+                # Decode UTF-8 multi-byte character if needed
+                raw = ch
+                if b & 0xE0 == 0xC0:
+                    raw += os.read(fd, 1)
+                elif b & 0xF0 == 0xE0:
+                    raw += os.read(fd, 2)
+                elif b & 0xF8 == 0xF0:
+                    raw += os.read(fd, 3)
+                decoded = raw.decode("utf-8", errors="ignore")
+                for c in decoded:
+                    buf.insert(cursor, c)
+                    cursor += 1
+                redraw()
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
 
 
 def main() -> int:
@@ -1594,6 +2302,8 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("-C", "--dir", dest="target_dir", default=None)
+    parser.add_argument("--json", dest="json_out", action="store_true")
+    parser.add_argument("-q", "--quiet", dest="quiet", action="store_true")
     known, remaining = parser.parse_known_args()
     if known.target_dir:
         cand = os.path.abspath(os.path.expanduser(known.target_dir))
@@ -1606,27 +2316,77 @@ def main() -> int:
 
     record_recent_dir(ACTIVE_DIR)
 
-    model = os.environ.get("AMV_MODEL") or _cfg.get("model") or "gemini-2.5-flash"
+    model = os.environ.get("AMV_MODEL") or _cfg.get("model") or "auto"
     provider = os.environ.get("AMV_PROVIDER") or _cfg.get("provider") or ""
     skill = os.environ.get("AMV_SKILL") or _cfg.get("skill") or ""
     mode = _cfg.get("mode") or "agent"
     auto_approve = bool(_cfg.get("auto_approve", False))
 
-    if remaining:
-        prompt = " ".join(remaining).strip()
+    stdin_payload = ""
+    if not sys.stdin.isatty():
         try:
-            content, *_ = run_agent_turn(
-                [{"role": "user", "content": prompt}],
-                model,
-                provider,
-                skill,
-                mode,
-                auto_approve,
+            stdin_payload = sys.stdin.read().strip()
+        except Exception:
+            stdin_payload = ""
+
+    if remaining or stdin_payload:
+        if remaining and remaining[0] in ("--version", "-v"):
+            print(f"AMVGateway CLI v{CLI_VERSION}")
+            return 0
+        if remaining and remaining[0] in ("--help", "-h"):
+            print(
+                f"AMVGateway CLI v{CLI_VERSION}\n"
+                "Penggunaan:\n"
+                "  amv [-C <dir>]                       Masuk ke mode interaktif\n"
+                "  amv [-C <dir>] [--json] \"<prompt>\"   Jalankan satu prompt langsung\n"
+                "  git diff | amv \"review diff\"         Mode pipe stdin untuk CI/CD\n"
+                "  amv update                           Perbarui AMV CLI dari server gateway\n"
+                "  amv --version                        Tampilkan versi CLI"
             )
-            print(content)
+            return 0
+        if remaining and remaining[0] == "update":
+            return perform_self_update()
+        prompt = " ".join(remaining).strip()
+        if stdin_payload:
+            prompt = f"{prompt}\n\n---\n{stdin_payload}" if prompt else f"Analisis input berikut:\n\n{stdin_payload}"
+        try:
+            if known.json_out or known.quiet:
+                import contextlib
+                import io
+                sink = io.StringIO() if known.json_out else sys.stderr
+                with contextlib.redirect_stdout(sink):
+                    content, *_ = run_agent_turn(
+                        [{"role": "user", "content": prompt}],
+                        model,
+                        provider,
+                        skill,
+                        mode,
+                        auto_approve,
+                    )
+            else:
+                content, *_ = run_agent_turn(
+                    [{"role": "user", "content": prompt}],
+                    model,
+                    provider,
+                    skill,
+                    mode,
+                    auto_approve,
+                )
+            if known.json_out:
+                print(json.dumps({
+                    "ok": True,
+                    "model": model,
+                    "provider": provider or "auto",
+                    "content": content,
+                }, ensure_ascii=False))
+            else:
+                print(content)
             return 0
         except Exception as exc:
-            print(f"{RED}Error:{RESET} {exc}", file=sys.stderr)
+            if known.json_out:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+            else:
+                print(f"{RED}Error:{RESET} {exc}", file=sys.stderr)
             return 1
 
     print_amv_logo()
@@ -1643,17 +2403,43 @@ def main() -> int:
     session_tokens = 0
     setup_readline_completer()
     print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
+    ok_start, msg_start = run_hooks("on_session_start", ACTIVE_DIR)
+    if msg_start:
+        print(f"  {DIM}{msg_start}{RESET}")
+    if not ok_start:
+        print(f"  {YELLOW}⚠ on_session_start hook gagal.{RESET}")
 
+    cmd_history: list[str] = []
     while True:
         dir_name = os.path.basename(ACTIVE_DIR) or ACTIVE_DIR
-        try:
-            user_input = input(f"{INDIGO}{BOLD}you{RESET} {CYAN}[{dir_name}]{RESET} {DIM}({mode}){RESET} › ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print(f"\n{DIM}Sampai jumpa!{RESET}")
-            break
+        prompt_str = f"{INDIGO}{BOLD}you{RESET} {CYAN}[{dir_name}]{RESET} {DIM}({mode}){RESET} › "
+        action, raw_text = read_interactive_input(prompt_str, cmd_history)
 
+        if action == "exit":
+            print(f"{DIM}Sampai jumpa!{RESET}")
+            break
+        if action in ("escape", "cancel_line"):
+            continue
+        if action == "cycle_mode":
+            modes = ("agent", "plan", "chat")
+            mode = modes[(modes.index(mode) + 1) % len(modes)] if mode in modes else "agent"
+            _cfg["mode"] = mode
+            save_config(_cfg)
+            print(f"  {CYAN}↻ Mode berganti ke: {BOLD}{mode.upper()}{RESET} {DIM}(Alt+M){RESET}")
+            continue
+        if action == "toggle_auto":
+            auto_approve = not auto_approve
+            _cfg["auto_approve"] = auto_approve
+            save_config(_cfg)
+            state_lbl = f"{GREEN}ON{RESET}" if auto_approve else f"{YELLOW}OFF{RESET}"
+            print(f"  {CYAN}⚡ Auto-Approve: {state_lbl} {DIM}(Ctrl+X){RESET}")
+            continue
+
+        user_input = raw_text.strip()
         if not user_input:
             continue
+        if not cmd_history or cmd_history[-1] != user_input:
+            cmd_history.append(user_input)
 
         if user_input.startswith("/"):
             parts = user_input.split(maxsplit=1)
@@ -1700,6 +2486,23 @@ def main() -> int:
             if cmd == "/undo":
                 if not UNDO_STACK:
                     print(f"  {YELLOW}Tidak ada perubahan file untuk di-undo.{RESET}\n")
+                    continue
+                if arg.lower() == "turn":
+                    target_tid = UNDO_STACK[-1].get("turn_id", 0)
+                    restored = 0
+                    while UNDO_STACK and UNDO_STACK[-1].get("turn_id", 0) == target_tid:
+                        snap = UNDO_STACK.pop()
+                        if snap["existed"]:
+                            os.makedirs(os.path.dirname(snap["path"]), exist_ok=True)
+                            with open(snap["path"], "w", encoding="utf-8") as fh:
+                                fh.write(snap["content"])
+                            print(f"  {GREEN}↺ Dikembalikan:{RESET} {snap['path']}")
+                        else:
+                            if os.path.exists(snap["path"]):
+                                os.remove(snap["path"])
+                            print(f"  {GREEN}↺ Dihapus (file baru dibatalkan):{RESET} {snap['path']}")
+                        restored += 1
+                    print(f"  {GREEN}✓ Undo turn selesai ({restored} perubahan dikembalikan).{RESET}\n")
                     continue
                 snap = UNDO_STACK.pop()
                 if snap["existed"]:
@@ -1972,6 +2775,48 @@ def main() -> int:
             if cmd == "/status":
                 print_session_banner(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
                 continue
+            if cmd == "/usage":
+                try:
+                    info = fetch_gateway_json("usage")
+                    used = info.get("tokens_used_today", 0)
+                    limit = info.get("daily_token_limit", 0)
+                    rem = info.get("remaining_tokens", 0)
+                    rpm = info.get("rpm_limit", 60)
+                    ap = ", ".join(info.get("allowed_providers") or []) or "semua"
+                    am = ", ".join(info.get("allowed_models") or []) or "semua"
+                    print(f"\n  {BOLD}Kuota & Penggunaan Gateway Key ({info.get('name', '-')}):{RESET}")
+                    print(f"    • Terpakai Hari Ini : {CYAN}{used:,}{RESET} / {limit:,} token")
+                    print(f"    • Sisa Kuota        : {GREEN}{rem:,}{RESET} token")
+                    print(f"    • Batas RPM         : {CYAN}{rpm}{RESET} req/menit")
+                    print(f"    • Provider Diizinkan: {DIM}{ap}{RESET}")
+                    print(f"    • Model Diizinkan   : {DIM}{am}{RESET}\n")
+                except Exception as exc:
+                    print(f"  {RED}Gagal memuat kuota dari gateway:{RESET} {exc}\n")
+                continue
+            if cmd == "/mcp":
+                if arg.lower() == "sync":
+                    try:
+                        plugins = fetch_gateway_json("plugins")
+                        print(f"\n  {BOLD}Plugin Aktif di Server AMVGateway ({len(plugins)}):{RESET}")
+                        for p in plugins:
+                            print(f"    • {CYAN}{p.get('slug')}{RESET} ({p.get('name')}) — {DIM}{p.get('description', '')}{RESET}")
+                        print()
+                    except Exception as exc:
+                        print(f"  {RED}Gagal sinkronisasi plugin gateway:{RESET} {exc}\n")
+                    continue
+                reload_flag = arg.lower() in ("reload", "refresh")
+                discovered = discover_mcp_tools(ACTIVE_DIR, force=reload_flag)
+                servers = load_mcp_servers(ACTIVE_DIR)
+                if not servers:
+                    print(f"  {DIM}Belum ada MCP server di .amv/mcp.json atau ~/.config/amv/mcp.json.{RESET}\n")
+                else:
+                    print(f"  {BOLD}MCP Servers ({len(servers)}) · {len(discovered)} tools aktif:{RESET}")
+                    for sname in servers:
+                        cnt = sum(1 for k in MCP_TOOL_MAP.values() if k[0] == sname)
+                        print(f"  {CYAN}- {sname}{RESET} ({cnt} tools)")
+                    print()
+                continue
+
             if cmd == "/changelog":
                 print(f"\n  {BOLD}AMVGateway CLI Changelog (v{CLI_VERSION}):{RESET}")
                 for ver, dt, items in CLI_CHANGELOG:
@@ -2128,6 +2973,30 @@ def main() -> int:
                             mark = f"{GREEN}*{RESET}" if sk["name"] == skill else " "
                             print(f"   {mark} {CYAN}{sk['name']}{RESET} {DIM}[{sk['scope']}] ({sk['path']}){RESET}")
                         print()
+                elif sub == "sync":
+                    try:
+                        remote_skills = fetch_gateway_json("skills")
+                        os.makedirs(GLOBAL_SKILLS_DIR, exist_ok=True)
+                        synced = 0
+                        for rs in remote_skills:
+                            slug_r = _slugify_skill(rs.get("slug") or rs.get("name") or "")
+                            if not slug_r:
+                                continue
+                            sdir = os.path.join(GLOBAL_SKILLS_DIR, slug_r)
+                            os.makedirs(sdir, exist_ok=True)
+                            md = (
+                                f"---\n"
+                                f"name: {rs.get('name', slug_r)}\n"
+                                f"description: {rs.get('description', '')}\n"
+                                f"---\n\n"
+                                f"{rs.get('instructions', '')}\n"
+                            )
+                            with open(os.path.join(sdir, "SKILL.md"), "w", encoding="utf-8") as fh:
+                                fh.write(md)
+                            synced += 1
+                        print(f"  {GREEN}✓ Berhasil menyinkronkan {synced} skill aktif dari server AMVGateway.{RESET}\n")
+                    except Exception as exc:
+                        print(f"  {RED}Gagal sinkronisasi skill dari gateway:{RESET} {exc}\n")
                 elif sub == "install":
                     tokens_s = parts_s[1:]
                     is_local = "--local" in tokens_s
@@ -2192,6 +3061,8 @@ def main() -> int:
             session_tokens += tokens
             print(f"\n{PINK}{BOLD}amv ›{RESET} {content}\n")
             print(f"{DIM}  [{mode} · {dir_name} · {used_prov} · {used_model} · {ms} ms · {tokens} tok · cache:{cache}]{RESET}\n")
+        except KeyboardInterrupt:
+            print(f"\n{YELLOW}⚠ Request dibatalkan (Ctrl+C).{RESET}\n")
         except Exception as exc:
             print(f"\n{RED}Error:{RESET} {exc}\n")
 

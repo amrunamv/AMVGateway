@@ -127,20 +127,20 @@ export const TRANSLATIONS: Record<
             title: 'Fitur Utama',
             items: [
                 {
-                    title: 'Priority Auto-Fallback',
-                    desc: 'Otomatis beralih ke provider cadangan sesuai urutan prioritas saat terjadi error 429 atau 5xx.',
+                    title: 'Circuit Breaker & Auto-Fallback',
+                    desc: 'Otomatis beralih ke provider cadangan saat 429/5xx dan mengisolasi provider bermasalah selama 30 detik.',
                 },
                 {
-                    title: 'OpenAI-Compatible API',
-                    desc: 'Cukup ubah base URL ke /api/v1/chat/completions tanpa merombak kode SDK yang sudah ada.',
+                    title: 'OpenAI & Native Anthropic API',
+                    desc: 'Kompatibel dengan /api/v1/chat/completions, /api/v1/embeddings, serta translasi native Anthropic /v1/messages.',
                 },
                 {
                     title: 'SSE Streaming & Response Caching',
-                    desc: 'Mendukung respons real-time sekaligus menghemat biaya token melalui caching respons berulang.',
+                    desc: 'Mendukung live streaming sekaligus menghemat kuota token melalui caching respons berulang dengan TTL kustom.',
                 },
                 {
-                    title: 'Kontrol Kuota & Ekstensibilitas',
-                    desc: 'Batasi penggunaan token harian per API key dan perluas kapabilitas gateway melalui plugin serta SKILL.md.',
+                    title: 'RPM Limiter, Kuota & /api/metrics',
+                    desc: 'Kontrol kuota token harian, pembatas RPM per API key, reset otomatis, dan endpoint Prometheus /api/metrics.',
                 },
             ],
             mascotTitle: 'Siap Jalankan Gateway AI Anda?',
@@ -149,40 +149,50 @@ export const TRANSLATIONS: Record<
         },
         faq: {
             title: 'Pertanyaan Umum (FAQ)',
-            subtitle: 'Ringkasan teknis mengenai arsitektur, auto-fallback, caching, dan keamanan AMVGateway.',
+            subtitle: 'Ringkasan teknis mengenai arsitektur, auto-fallback, MCP, dan keamanan AMVGateway.',
             items: [
                 {
                     q: 'Apa itu AMVGateway?',
-                    a: 'Unified AI Gateway & Model Router open-source berbasis Rust yang kompatibel penuh dengan OpenAI (/api/v1/chat/completions) untuk menghubungkan Gemini, OpenAI, Claude, DeepSeek, Groq, OpenRouter, Muse AI, dan Ollama.',
+                    a: 'Unified AI Gateway & Model Router open-source berbasis Rust yang kompatibel penuh dengan OpenAI (/api/v1/chat/completions, /api/v1/embeddings, /api/v1/models) serta adapter native Anthropic /v1/messages.',
                 },
                 {
-                    q: 'Bagaimana cara kerja Auto-Fallback Lintas Provider?',
-                    a: 'Setiap provider memiliki prioritas. Jika provider utama gagal (402, 429, atau 5xx), AMVGateway otomatis berpindah ke provider cadangan berikutnya dan menyesuaikan default_model-nya.',
+                    q: 'Bagaimana cara kerja Circuit Breaker & Auto-Fallback?',
+                    a: 'Jika provider utama gagal 3 kali berturut-turut (429/5xx), circuit breaker menandainya cooldown 30 detik agar trafik langsung diarahkan ke provider cadangan tanpa membuang latensi.',
                 },
                 {
-                    q: 'Bagaimana cara menggunakan AMV Coding Agent CLI di Terminal?',
-                    a: 'Install via 1 baris perintah (install-cli.sh / install-cli.ps1), lalu jalankan `amv`. Tersedia mode AGENT (coding live baca/tulis/edit/run_command), PLAN (arsitek read-only), CHAT, Auto-Approve (/auto), dan pindah direktori (/cd).',
+                    q: 'Bagaimana cara menggunakan AMV Coding Agent CLI & Shortcut-nya?',
+                    a: 'Install via 1 baris perintah lalu jalankan `amv`. Tersedia mode AGENT (live streaming + grep_search + multi_edit), PLAN, CHAT, shortcut Alt+M (ganti mode), Ctrl+X (auto-approve), ESC (clear), Ctrl+C (batal), dan Ctrl+J / Alt+Enter (multi-line).',
                 },
                 {
-                    q: 'Apakah AMV CLI punya Codebase Memory, Web Search, Skill & Hook?',
-                    a: 'Ya. Tersedia /index & /memory (.amv/codebase_index.json), Artifact Store (/artifacts), pencarian web live (search_web & /web), installer skill (/skill install <url|owner/repo|path>), lifecycle hooks (/hook), serta /fork (/frok) & /resume.',
+                    q: 'Apakah AMV CLI mendukung MCP Server, Memory, Skill & Hook?',
+                    a: 'Ya. Mendukung MCP Client (.amv/mcp.json & /mcp), Codebase Memory (/index), Artifact Store (/artifacts), web search (/web), skill installer (/skill), serta lifecycle hooks (pre_tool, post_tool, post_edit, on_session_start).',
                 },
                 {
-                    q: 'Apakah mendukung OAuth, Caching, Kuota, Plugin & Skill?',
-                    a: 'Ya. Mendukung koneksi API Key & OAuth 2.0, response cache 5 menit (x-amv-cache: HIT), kuota token harian per key amv_..., plugin guardrail/webhook, serta impor SKILL.md.',
+                    q: 'Apakah tersedia Observability, Caching, Kuota & Plugin?',
+                    a: 'Ya. Tersedia endpoint Prometheus /api/metrics, response cache TTL kustom, kuota harian + RPM rate limiter per key amv_..., OAuth auto-refresh, serta plugin aktif (system-guard, pii-redactor, response-cache, webhook-alert).',
                 },
             ],
         },
         cliAgent: {
-            badge: 'AMV Coding Agent CLI v2.5.0',
-            title: 'Terminal Coding Agent Lengkap — Bukan Sekadar Chat',
+            badge: 'AMV Coding Agent CLI v2.6.0',
+            title: 'Terminal Coding Agent Lengkap — Setara Standar Industri',
             subtitle:
-                'Jalankan `amv` langsung di direktori proyek Anda dengan kemampuan baca/edit/uji kode mandiri, memori codebase persisten, pencarian web, skill installer, dan lifecycle hooks.',
+                'Jalankan `amv` di proyek Anda dengan live SSE streaming, MCP Client, regex grep_search, multi_edit, auto-compact context, dan shortcut interaktif.',
             items: [
                 {
-                    cmd: '/mode agent | plan | chat',
-                    title: 'Coding Live & Auto-Approve',
-                    desc: 'Inspeksi file, edit kode terarah, jalankan build/test otomatis, dan undo instan (/undo) dengan kontrol Auto-Approve (/auto on|off).',
+                    cmd: '/mode · Alt+M · Ctrl+X',
+                    title: 'Agent Streaming & Shortcut',
+                    desc: 'Live SSE streaming di mode agent/plan/chat, ganti mode cepat (Alt+M), toggle auto-approve (Ctrl+X), ESC clear, Ctrl+C cancel, dan Ctrl+J multi-line.',
+                },
+                {
+                    cmd: '/mcp · .amv/mcp.json',
+                    title: 'MCP Client & Tool Discovery',
+                    desc: 'Hubungkan AMV CLI ke MCP server eksternal (database, GitHub, browser, Docker) via stdio JSON-RPC dan jalankan tool-nya langsung di loop agent.',
+                },
+                {
+                    cmd: 'grep_search · multi_edit · /undo',
+                    title: 'Regex Grep, Multi-Edit & Auto-Compact',
+                    desc: 'Pencarian kode regex + glob filter, multi-edit atomik dalam 1 file, auto-compact konteks otomatis, serta /undo aman.',
                 },
                 {
                     cmd: '/index · /memory · /artifacts',
@@ -190,42 +200,33 @@ export const TRANSLATIONS: Record<
                     desc: 'Indeks simbol proyek per-workspace ke .amv/codebase_index.json serta simpan rencana & catatan arsitektur persisten di .amv/artifacts/.',
                 },
                 {
-                    cmd: '/web <query> · search_web',
-                    title: 'Pencarian Web Live & Fetch URL',
-                    desc: 'Agent dan pengguna dapat mencari dokumentasi, error, atau referensi terbaru langsung dari terminal lalu membaca kontennya via fetch_url.',
-                },
-                {
                     cmd: '/skill install <src> · /hook',
                     title: 'Skill Installer & Lifecycle Hooks',
-                    desc: 'Install SKILL.md dari URL, GitHub owner/repo, atau path lokal, serta pasang hook pre_tool, post_tool, dan on_session_start di .amv/hooks.json.',
+                    desc: 'Install SKILL.md dari URL, GitHub owner/repo, atau path lokal, serta pasang hook pre_tool, post_tool, post_edit, dan on_session_start.',
                 },
                 {
-                    cmd: '/fork · /sessions · /resume',
-                    title: 'Session Branching & Resume',
-                    desc: 'Buat cabang percakapan kapan saja (/fork atau /frok), daftar semua sesi workspace, dan pulihkan konteks sebelumnya dengan /resume.',
-                },
-                {
-                    cmd: '/model · /cd · /changelog · /doctor',
-                    title: 'Multi-Workspace & Diagnostik',
-                    desc: 'Pilih model langsung dari server (/model), berpindah antar proyek (/cd), pantau rilis & git log (/changelog), serta cek kesehatan gateway (/doctor).',
+                    cmd: '/fork · /web · /doctor · amv update',
+                    title: 'Session Fork, Web Search & Self-Update',
+                    desc: 'Branching sesi (/fork & /resume), pencarian web live (/web), diagnostik gateway (/doctor), dan pembaruan CLI instan via `amv update`.',
                 },
             ],
         },
         architecture: {
             title: 'Arsitektur & Keamanan Enterprise-Ready',
-            subtitle: 'Dirancang di atas Rust (Tokio + Axum) dengan jejak memori rendah dan kontrol penuh atas trafik AI Anda.',
+            subtitle:
+                'Dirancang di atas Rust (Tokio + Axum) dengan jejak memori rendah dan kontrol penuh atas trafik AI Anda.',
             items: [
                 {
-                    title: 'Endpoint Tunggal OpenAI-Compatible',
-                    desc: 'Gunakan SDK OpenAI, LangChain, cURL, atau AMV CLI ke /api/v1/chat/completions & /api/v1/models dengan dukungan penuh tool calling.',
+                    title: 'OpenAI + Anthropic + Embeddings',
+                    desc: 'Arahkan SDK OpenAI, LangChain, cURL, atau AMV CLI ke /api/v1/chat/completions, /api/v1/embeddings & /api/v1/models dengan translasi Anthropic otomatis.',
                 },
                 {
-                    title: 'Hash SHA-256 & Isolasi Kuota',
-                    desc: 'Setiap key amv_... di-hash SHA-256 di database dengan batas kuota token harian dan pencatatan penggunaan asinkron.',
+                    title: 'Circuit Breaker, RPM & Prometheus',
+                    desc: 'Setiap key amv_... di-hash SHA-256 dengan kuota harian, RPM limiter, circuit breaker 30 detik, dan metrik live di /api/metrics.',
                 },
                 {
-                    title: 'Plugin Guardrail & Webhook',
-                    desc: 'Aktifkan system-guard, pii-redactor, response-cache, dan webhook-alert langsung dari Console tanpa ubah kode aplikasi.',
+                    title: 'Plugin Guardrail & Proteksi SSRF',
+                    desc: 'Aktifkan system-guard, pii-redactor, response-cache, dan webhook-alert dari Console dengan validasi URL anti-SSRF.',
                 },
             ],
         },
@@ -287,20 +288,20 @@ export const TRANSLATIONS: Record<
             title: 'Core Features',
             items: [
                 {
-                    title: 'Priority Auto-Fallback',
-                    desc: 'Automatically switches to backup providers in priority order whenever 429 or 5xx errors occur.',
+                    title: 'Circuit Breaker & Auto-Fallback',
+                    desc: 'Automatically fails over on 429/5xx and isolates unhealthy providers for 30s to avoid wasted latency.',
                 },
                 {
-                    title: 'OpenAI-Compatible API',
-                    desc: 'Simply point your base URL to /api/v1/chat/completions without rewriting existing SDK code.',
+                    title: 'OpenAI & Native Anthropic API',
+                    desc: 'Compatible with /api/v1/chat/completions, /api/v1/embeddings, and native Anthropic /v1/messages translation.',
                 },
                 {
                     title: 'SSE Streaming & Response Caching',
-                    desc: 'Supports real-time streaming while cutting token costs through repeat response caching.',
+                    desc: 'Supports real-time streaming while cutting token costs through repeat caching with custom TTL.',
                 },
                 {
-                    title: 'Quota Control & Extensibility',
-                    desc: 'Enforce daily token limits per API key and extend gateway capabilities with plugins and SKILL.md.',
+                    title: 'RPM Limiter, Quotas & /api/metrics',
+                    desc: 'Enforce daily token quotas, per-key RPM rate limits, scheduled resets, and Prometheus /api/metrics.',
                 },
             ],
             mascotTitle: 'Ready to Run Your AI Gateway?',
@@ -309,40 +310,50 @@ export const TRANSLATIONS: Record<
         },
         faq: {
             title: 'Frequently Asked Questions',
-            subtitle: 'Technical overview of AMVGateway architecture, auto-fallback, caching, and security.',
+            subtitle: 'Technical overview of AMVGateway architecture, auto-fallback, MCP, and security.',
             items: [
                 {
                     q: 'What is AMVGateway?',
-                    a: 'An open-source Rust Unified AI Gateway & Model Router fully compatible with OpenAI (/api/v1/chat/completions) connecting Gemini, OpenAI, Claude, DeepSeek, Groq, OpenRouter, Muse AI, and Ollama.',
+                    a: 'An open-source Rust Unified AI Gateway & Model Router compatible with OpenAI (/api/v1/chat/completions, /api/v1/embeddings, /api/v1/models) plus a native Anthropic /v1/messages adapter.',
                 },
                 {
-                    q: 'How does Cross-Provider Auto-Fallback work?',
-                    a: 'Each provider has a priority number. If the primary provider fails (402, 429, or 5xx), AMVGateway automatically routes to the next active provider using its default_model.',
+                    q: 'How do Circuit Breaker & Auto-Fallback work?',
+                    a: 'After 3 consecutive 429/5xx failures, the circuit breaker cools down that provider for 30 seconds and routes directly to the next active provider.',
                 },
                 {
-                    q: 'How do I use AMV Coding Agent CLI in my Terminal?',
-                    a: 'Install with 1 command (install-cli.sh / install-cli.ps1) and run `amv`. Includes AGENT mode (live file read/write/edit/run_command), PLAN (read-only architect), CHAT, Auto-Approve (/auto), and directory switching (/cd).',
+                    q: 'How do I use AMV Coding Agent CLI & its Shortcuts?',
+                    a: 'Install in 1 line and run `amv`. Supports AGENT streaming + grep_search + multi_edit, PLAN, CHAT, Alt+M (cycle mode), Ctrl+X (auto-approve), ESC (clear), Ctrl+C (cancel), and Ctrl+J / Alt+Enter (multi-line).',
                 },
                 {
-                    q: 'Does AMV CLI include Codebase Memory, Web Search, Skills & Hooks?',
-                    a: 'Yes. Includes /index & /memory (.amv/codebase_index.json), Artifact Store (/artifacts), live web search (search_web & /web), skill installer (/skill install <url|owner/repo|path>), lifecycle hooks (/hook), and /fork & /resume.',
+                    q: 'Does AMV CLI support MCP Servers, Memory, Skills & Hooks?',
+                    a: 'Yes. Includes an MCP Client (.amv/mcp.json & /mcp), Codebase Memory (/index), Artifact Store (/artifacts), live web search (/web), skill installer (/skill), and lifecycle hooks (pre_tool, post_tool, post_edit, on_session_start).',
                 },
                 {
-                    q: 'Does it support OAuth, Caching, Quotas, Plugins & Skills?',
-                    a: 'Yes. Supports API Key & OAuth 2.0 connections, 5-minute response caching (x-amv-cache: HIT), daily token quotas per amv_... key, guardrail plugins, and SKILL.md imports.',
+                    q: 'Does it include Observability, Caching, Quotas & Plugins?',
+                    a: 'Yes. Exposes Prometheus /api/metrics, custom-TTL response cache, daily token quotas + RPM limiter per amv_... key, OAuth auto-refresh, and active plugins (system-guard, pii-redactor, response-cache, webhook-alert).',
                 },
             ],
         },
         cliAgent: {
-            badge: 'AMV Coding Agent CLI v2.5.0',
-            title: 'Full Terminal Coding Agent — Beyond Simple Chat',
+            badge: 'AMV Coding Agent CLI v2.6.0',
+            title: 'Full Terminal Coding Agent — Industry-Standard Parity',
             subtitle:
-                'Run `amv` directly inside any project directory with autonomous code inspection/editing/testing, persistent codebase memory, live web search, skill installer, and lifecycle hooks.',
+                'Run `amv` in any project with live agent SSE streaming, MCP Client, regex grep_search, multi_edit, auto-compact context, and interactive shortcuts.',
             items: [
                 {
-                    cmd: '/mode agent | plan | chat',
-                    title: 'Live Coding & Auto-Approve',
-                    desc: 'Inspect files, make surgical edits, run build/test checks, and instant /undo with configurable Auto-Approve (/auto on|off).',
+                    cmd: '/mode · Alt+M · Ctrl+X',
+                    title: 'Agent Streaming & Shortcuts',
+                    desc: 'Live SSE streaming across agent/plan/chat, cycle mode (Alt+M), toggle auto-approve (Ctrl+X), ESC clear, Ctrl+C cancel, and Ctrl+J multi-line.',
+                },
+                {
+                    cmd: '/mcp · .amv/mcp.json',
+                    title: 'MCP Client & Tool Discovery',
+                    desc: 'Connect AMV CLI to external MCP servers (databases, GitHub, browser, Docker) via stdio JSON-RPC right inside the agent loop.',
+                },
+                {
+                    cmd: 'grep_search · multi_edit · /undo',
+                    title: 'Regex Grep, Multi-Edit & Auto-Compact',
+                    desc: 'Regex search with glob filters, atomic multi-edit in a single file, automatic context compaction, and safe /undo.',
                 },
                 {
                     cmd: '/index · /memory · /artifacts',
@@ -350,42 +361,33 @@ export const TRANSLATIONS: Record<
                     desc: 'Index per-workspace symbols into .amv/codebase_index.json and persist plans & architecture notes in .amv/artifacts/.',
                 },
                 {
-                    cmd: '/web <query> · search_web',
-                    title: 'Live Web Search & URL Fetch',
-                    desc: 'Search docs, errors, and references live from the terminal or agent tool loop, then read pages via fetch_url.',
-                },
-                {
                     cmd: '/skill install <src> · /hook',
                     title: 'Skill Installer & Lifecycle Hooks',
-                    desc: 'Install SKILL.md from URLs, GitHub owner/repo, or local paths, and configure pre_tool, post_tool, and on_session_start hooks.',
+                    desc: 'Install SKILL.md from URLs, GitHub owner/repo, or local paths, and configure pre_tool, post_tool, post_edit, and on_session_start hooks.',
                 },
                 {
-                    cmd: '/fork · /sessions · /resume',
-                    title: 'Session Branching & Resume',
-                    desc: 'Branch any conversation (/fork or /frok), list workspace snapshots, and restore prior sessions with /resume.',
-                },
-                {
-                    cmd: '/model · /cd · /changelog · /doctor',
-                    title: 'Multi-Workspace & Diagnostics',
-                    desc: 'Pick live server models (/model), switch workspaces (/cd), inspect release & git history (/changelog), and run /doctor checks.',
+                    cmd: '/fork · /web · /doctor · amv update',
+                    title: 'Session Fork, Web Search & Self-Update',
+                    desc: 'Branch conversations (/fork & /resume), search the live web (/web), run /doctor diagnostics, and self-update via `amv update`.',
                 },
             ],
         },
         architecture: {
             title: 'Enterprise-Ready Architecture & Security',
-            subtitle: 'Built in Rust (Tokio + Axum) for minimal memory footprint and complete control over your AI traffic.',
+            subtitle:
+                'Built in Rust (Tokio + Axum) for minimal memory footprint and complete control over your AI traffic.',
             items: [
                 {
-                    title: 'Single OpenAI-Compatible Endpoint',
-                    desc: 'Point OpenAI SDK, LangChain, cURL, or AMV CLI to /api/v1/chat/completions & /api/v1/models with full tool-calling support.',
+                    title: 'OpenAI + Anthropic + Embeddings',
+                    desc: 'Point OpenAI SDK, LangChain, cURL, or AMV CLI to /api/v1/chat/completions, /api/v1/embeddings & /api/v1/models with native Anthropic translation.',
                 },
                 {
-                    title: 'SHA-256 Keys & Quota Isolation',
-                    desc: 'Every amv_... key is SHA-256 hashed in the database with per-key daily token limits and async usage logging.',
+                    title: 'Circuit Breaker, RPM & Prometheus',
+                    desc: 'SHA-256 hashed amv_... keys with daily token quotas, RPM rate limiting, 30s circuit breakers, and live /api/metrics.',
                 },
                 {
-                    title: 'Guardrail Plugins & Webhooks',
-                    desc: 'Enable system-guard, pii-redactor, response-cache, and webhook-alert from the Console without touching app code.',
+                    title: 'Guardrail Plugins & SSRF Protection',
+                    desc: 'Enable system-guard, pii-redactor, response-cache, and webhook-alert from the Console with built-in SSRF validation.',
                 },
             ],
         },
@@ -494,15 +496,25 @@ export const TRANSLATIONS: Record<
             ],
         },
         cliAgent: {
-            badge: 'AMV Coding Agent CLI v2.5.0',
-            title: '全功能终端编程助手 — 不止于聊天',
+            badge: 'AMV Coding Agent CLI v2.6.0',
+            title: '全功能终端编程助手 — 对标行业旗舰',
             subtitle:
-                '在任意项目目录直接运行 `amv`，具备自主读改测代码、持久化代码库记忆、实时网页搜索、Skill 安装器与生命周期 Hook。',
+                '在任意项目目录运行 `amv`，支持 Agent SSE 流式输出、MCP Client、正则 grep_search、multi_edit、自动上下文压缩与快捷键。',
             items: [
                 {
-                    cmd: '/mode agent | plan | chat',
-                    title: '实时编程与自动审批',
-                    desc: '检查代码、精准编辑、自动运行构建测试，并支持 /undo 撤销与 /auto on|off 权限控制。',
+                    cmd: '/mode · Alt+M · Ctrl+X',
+                    title: 'Agent 流式输出与快捷键',
+                    desc: 'agent/plan/chat 全模式实时流式输出，支持 Alt+M 切换模式、Ctrl+X 自动审批、ESC 清空、Ctrl+C 取消与 Ctrl+J 多行输入。',
+                },
+                {
+                    cmd: '/mcp · .amv/mcp.json',
+                    title: 'MCP Client 与工具发现',
+                    desc: '通过 stdio JSON-RPC 连接外部 MCP 服务（数据库、GitHub、浏览器、Docker），直接在 Agent 工具链中调用。',
+                },
+                {
+                    cmd: 'grep_search · multi_edit · /undo',
+                    title: '正则搜索、批量编辑与自动压缩',
+                    desc: '支持带 Glob 过滤的正则检索、单文件原子级 multi_edit、自动上下文压缩与安全 /undo。',
                 },
                 {
                     cmd: '/index · /memory · /artifacts',
@@ -510,24 +522,14 @@ export const TRANSLATIONS: Record<
                     desc: '将工作区符号索引至 .amv/codebase_index.json，并在 .amv/artifacts/ 持久化保存规划与架构笔记。',
                 },
                 {
-                    cmd: '/web <query> · search_web',
-                    title: '实时网页搜索与抓取',
-                    desc: '在终端或 Agent 工具链中实时搜索文档与报错信息，并通过 fetch_url 读取网页内容。',
-                },
-                {
                     cmd: '/skill install <src> · /hook',
                     title: 'Skill 安装器与生命周期 Hook',
-                    desc: '支持从 URL、GitHub owner/repo 或本地路径安装 SKILL.md，并在 .amv/hooks.json 配置 pre_tool / post_tool 钩子。',
+                    desc: '支持安装 SKILL.md，并配置 pre_tool、post_tool、post_edit 与 on_session_start 钩子。',
                 },
                 {
-                    cmd: '/fork · /sessions · /resume',
-                    title: '会话分支与恢复',
-                    desc: '随时通过 /fork（或 /frok）分支对话，查看工作区快照列表并用 /resume 恢复上下文。',
-                },
-                {
-                    cmd: '/model · /cd · /changelog · /doctor',
-                    title: '多工作区与诊断工具',
-                    desc: '实时拉取服务端模型列表（/model）、切换工作目录（/cd）、查看变更日志（/changelog）与网关体检（/doctor）。',
+                    cmd: '/fork · /web · /doctor · amv update',
+                    title: '会话分支、搜索与自更新',
+                    desc: '支持 /fork 与 /resume 会话分支、实时网页搜索（/web）、网关体检（/doctor）及 `amv update` 一键升级。',
                 },
             ],
         },
@@ -536,16 +538,16 @@ export const TRANSLATIONS: Record<
             subtitle: '基于 Rust（Tokio + Axum）打造，极低内存占用并完全掌控您的 AI 流量。',
             items: [
                 {
-                    title: '统一 OpenAI 兼容接口',
-                    desc: '支持 OpenAI SDK、LangChain、cURL 及 AMV CLI 直连 /api/v1/chat/completions 与 /api/v1/models，完整支持 Tool Calling。',
+                    title: 'OpenAI + Anthropic + Embeddings',
+                    desc: '支持 /api/v1/chat/completions、/api/v1/embeddings 与 /api/v1/models，内置 Anthropic 原生 /v1/messages 转换。',
                 },
                 {
-                    title: 'SHA-256 密钥与配额隔离',
-                    desc: '所有 amv_... 密钥均经 SHA-256 哈希存储，支持按密钥设置每日 Token 上限与异步用量统计。',
+                    title: '熔断器、RPM 限流与 Prometheus',
+                    desc: 'SHA-256 密钥隔离、每日配额自动重置、RPM 限流、30 秒熔断保护与 /api/metrics 实时监控指标。',
                 },
                 {
-                    title: '防护插件与 Webhook 告警',
-                    desc: '在控制台一键启用 system-guard、pii-redactor、response-cache 与 webhook-alert，无需改动业务代码。',
+                    title: '防护插件与 SSRF 防护',
+                    desc: '在控制台启用 system-guard、pii-redactor、response-cache 与 webhook-alert，内置防 SSRF URL 校验。',
                 },
             ],
         },

@@ -5,20 +5,60 @@ import InteractiveCliPreview from '../components/InteractiveCliPreview';
 import { Lang, TRANSLATIONS } from '../i18n/landing';
 
 const PROVIDERS = [
-    { name: 'OpenAI / ChatGPT', slug: 'openai', icon: '/images/providers/openai.svg', url: 'https://api.openai.com/v1' },
-    { name: 'Google Gemini', slug: 'gemini', icon: '/images/providers/gemini.svg', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
-    { name: 'Anthropic Claude', slug: 'claude', icon: '/images/providers/claude.svg', url: 'https://api.anthropic.com/v1' },
+    {
+        name: 'OpenAI / ChatGPT',
+        slug: 'openai',
+        icon: '/images/providers/openai.svg',
+        url: 'https://api.openai.com/v1',
+    },
+    {
+        name: 'Google Gemini',
+        slug: 'gemini',
+        icon: '/images/providers/gemini.svg',
+        url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    },
+    {
+        name: 'Anthropic Claude',
+        slug: 'claude',
+        icon: '/images/providers/claude.svg',
+        url: 'https://api.anthropic.com/v1',
+    },
     { name: 'DeepSeek', slug: 'deepseek', icon: '/images/providers/deepseek.svg', url: 'https://api.deepseek.com/v1' },
     { name: 'Groq', slug: 'groq', icon: '/images/providers/groq.svg', url: 'https://api.groq.com/openai/v1' },
     { name: 'Ollama', slug: 'ollama', icon: '/images/providers/ollama.svg', url: 'http://127.0.0.1:11434/v1' },
     { name: 'Mistral AI', slug: 'mistral', icon: '/images/providers/mistral.svg', url: 'https://api.mistral.ai/v1' },
     { name: 'xAI Grok', slug: 'grok', icon: '/images/providers/grok.svg', url: 'https://api.x.ai/v1' },
-    { name: 'Qwen', slug: 'qwen', icon: '/images/providers/qwen.svg', url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' },
+    {
+        name: 'Qwen',
+        slug: 'qwen',
+        icon: '/images/providers/qwen.svg',
+        url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    },
     { name: 'Muse AI', slug: 'muse', icon: '/images/providers/muse.svg', url: 'Custom / OpenAI-compatible' },
-    { name: 'OpenRouter', slug: 'openrouter', icon: '/images/providers/openrouter.svg', url: 'https://openrouter.ai/api/v1' },
-    { name: 'Perplexity', slug: 'perplexity', icon: '/images/providers/perplexity.svg', url: 'https://api.perplexity.ai' },
-    { name: 'Cohere', slug: 'cohere', icon: '/images/providers/cohere.svg', url: 'https://api.cohere.ai/compatibility/v1' },
-    { name: 'HuggingFace', slug: 'huggingface', icon: '/images/providers/huggingface.svg', url: 'https://router.huggingface.co/v1' },
+    {
+        name: 'OpenRouter',
+        slug: 'openrouter',
+        icon: '/images/providers/openrouter.svg',
+        url: 'https://openrouter.ai/api/v1',
+    },
+    {
+        name: 'Perplexity',
+        slug: 'perplexity',
+        icon: '/images/providers/perplexity.svg',
+        url: 'https://api.perplexity.ai',
+    },
+    {
+        name: 'Cohere',
+        slug: 'cohere',
+        icon: '/images/providers/cohere.svg',
+        url: 'https://api.cohere.ai/compatibility/v1',
+    },
+    {
+        name: 'HuggingFace',
+        slug: 'huggingface',
+        icon: '/images/providers/huggingface.svg',
+        url: 'https://router.huggingface.co/v1',
+    },
 ];
 
 const SNIPPETS: Record<string, string> = {
@@ -53,6 +93,13 @@ const res = await client.chat.completions.create({
   messages: [{ role: "user", content: "Hello from Node.js!" }],
 });
 console.log(res.choices[0].message.content);`,
+    Embeddings: `curl -X POST https://ai.amvsd.id/api/v1/embeddings \\
+  -H "Authorization: Bearer amv_your_gateway_key" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "text-embedding-3-small",
+    "input": "AMVGateway Unified AI Router"
+  }'`,
 };
 
 export default function Home() {
@@ -74,9 +121,12 @@ export default function Home() {
 
     const [cliTab, setCliTab] = useState<'unix' | 'win'>('unix');
     const [serverTab, setServerTab] = useState<'unix' | 'win' | 'git'>('unix');
-    const [codeTab, setCodeTab] = useState<'cURL' | 'Python' | 'Node.js'>('cURL');
+    const [codeTab, setCodeTab] = useState<'cURL' | 'Python' | 'Node.js' | 'Embeddings'>('cURL');
     const [copiedCli, setCopiedCli] = useState(false);
     const [copiedServer, setCopiedServer] = useState(false);
+    const [copiedCode, setCopiedCode] = useState(false);
+    const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+    const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
     const cliCmd =
         cliTab === 'unix'
@@ -91,23 +141,35 @@ export default function Home() {
               : 'git clone https://github.com/amrunamv/AMVGateway.git && cd AMVGateway && cp .env.example .env && npm install && npm run build && laravel migrate && npm run dev';
 
     function copyCli() {
-        navigator.clipboard?.writeText(cliCmd);
+        void navigator.clipboard?.writeText(cliCmd);
         setCopiedCli(true);
         setTimeout(() => setCopiedCli(false), 1800);
     }
 
     function copyServer() {
-        navigator.clipboard?.writeText(serverCmd);
+        void navigator.clipboard?.writeText(serverCmd);
         setCopiedServer(true);
         setTimeout(() => setCopiedServer(false), 1800);
     }
 
+    function copyCode() {
+        void navigator.clipboard?.writeText(SNIPPETS[codeTab]);
+        setCopiedCode(true);
+        setTimeout(() => setCopiedCode(false), 1800);
+    }
+
+    function copyProviderSlug(slug: string) {
+        void navigator.clipboard?.writeText(slug);
+        setCopiedSlug(slug);
+        setTimeout(() => setCopiedSlug((cur) => (cur === slug ? null : cur)), 1500);
+    }
+
     return (
-        <div className="min-h-screen bg-gradient-to-b from-indigo-50/50 via-slate-50 to-white text-slate-900">
+        <div className="min-h-screen overflow-x-hidden bg-gradient-to-b from-indigo-50/50 via-slate-50 to-white text-slate-900">
             <Head title="AMVGateway — Open-Source Rust AI Gateway & Model Router" />
 
             <header className="sticky top-0 z-20 border-b border-indigo-100 bg-white/90 backdrop-blur">
-                <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-3.5">
+                <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6 sm:py-3.5">
                     <Link href="/" className="flex shrink-0 items-center">
                         <img
                             src="/images/amv-gateway-logo.webp?v=4"
@@ -119,14 +181,14 @@ export default function Home() {
                         />
                     </Link>
 
-                    <nav className="flex flex-wrap items-center gap-2.5 text-xs font-semibold text-slate-700 sm:gap-4">
+                    <nav className="flex min-w-0 items-center gap-2 text-xs font-semibold text-slate-700 sm:gap-4">
                         <a href="#cli-agent" className="hidden hover:text-slate-950 md:inline">
                             {t.nav.cli}
                         </a>
-                        <Link href="/docs" className="hover:text-slate-950">
+                        <Link href="/docs" className="hidden hover:text-slate-950 sm:inline">
                             {t.nav.docs}
                         </Link>
-                        <Link href="/console" className="hover:text-slate-950">
+                        <Link href="/console" className="rounded-md px-1.5 py-1 hover:text-slate-950">
                             {t.nav.console}
                         </Link>
                         <a href="#faq" className="hidden hover:text-slate-950 md:inline">
@@ -162,6 +224,7 @@ export default function Home() {
                                 <button
                                     key={opt.code}
                                     type="button"
+                                    aria-pressed={lang === opt.code}
                                     onClick={() => switchLang(opt.code)}
                                     className={`rounded px-2 py-0.5 transition ${
                                         lang === opt.code
@@ -173,8 +236,70 @@ export default function Home() {
                                 </button>
                             ))}
                         </div>
+                        <button
+                            type="button"
+                            aria-expanded={mobileNavOpen}
+                            aria-label="Toggle navigation menu"
+                            onClick={() => setMobileNavOpen((prev) => !prev)}
+                            className="inline-flex items-center rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 md:hidden"
+                        >
+                            {mobileNavOpen ? '✕' : '☰'}
+                        </button>
                     </nav>
                 </div>
+                {mobileNavOpen && (
+                    <div className="border-t border-indigo-100 bg-white px-4 py-3 md:hidden">
+                        <div className="flex flex-wrap gap-3 text-xs font-semibold text-slate-700">
+                            <Link
+                                href="/docs"
+                                onClick={() => setMobileNavOpen(false)}
+                                className="hover:text-slate-950 sm:hidden"
+                            >
+                                {t.nav.docs}
+                            </Link>
+                            <a
+                                href="#cli-agent"
+                                onClick={() => setMobileNavOpen(false)}
+                                className="hover:text-slate-950"
+                            >
+                                {t.nav.cli}
+                            </a>
+                            <a
+                                href="#install-server"
+                                onClick={() => setMobileNavOpen(false)}
+                                className="hover:text-slate-950"
+                            >
+                                {t.serverInstall.title}
+                            </a>
+                            <a href="#faq" onClick={() => setMobileNavOpen(false)} className="hover:text-slate-950">
+                                {t.nav.faq}
+                            </a>
+                            <Link
+                                href="/sitemap"
+                                onClick={() => setMobileNavOpen(false)}
+                                className="hover:text-slate-950"
+                            >
+                                {t.nav.sitemap}
+                            </Link>
+                            <a
+                                href="https://github.com/amrunamv/AMVGateway.git"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="hover:text-slate-950"
+                            >
+                                GitHub
+                            </a>
+                            <a
+                                href="https://amvsd.id"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="hover:text-slate-950"
+                            >
+                                amvsd.id
+                            </a>
+                        </div>
+                    </div>
+                )}
             </header>
 
             <main className="mx-auto max-w-6xl space-y-12 overflow-x-hidden px-4 py-8 sm:space-y-16 sm:px-6 sm:py-12">
@@ -207,6 +332,7 @@ export default function Home() {
                             <div className="mb-3 flex flex-wrap gap-2">
                                 <button
                                     type="button"
+                                    aria-pressed={cliTab === 'unix'}
                                     onClick={() => setCliTab('unix')}
                                     className={`rounded-md px-3 py-1 text-xs font-semibold ${
                                         cliTab === 'unix'
@@ -218,6 +344,7 @@ export default function Home() {
                                 </button>
                                 <button
                                     type="button"
+                                    aria-pressed={cliTab === 'win'}
                                     onClick={() => setCliTab('win')}
                                     className={`rounded-md px-3 py-1 text-xs font-semibold ${
                                         cliTab === 'win'
@@ -240,44 +367,49 @@ export default function Home() {
                             >
                                 {t.hero.ctaGetStarted}
                             </a>
-                            <a
-                                href="https://github.com/amrunamv/AMVGateway"
-                                target="_blank"
-                                rel="noreferrer"
-                                className="rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 hover:bg-slate-100"
-                            >
-                                {t.hero.ctaGithub}
-                            </a>
                             <Link
                                 href="/console"
                                 className="rounded-lg border border-indigo-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 hover:bg-indigo-50/50"
                             >
                                 {t.hero.ctaConsole}
                             </Link>
-                            <Link
-                                href="/docs"
-                                className="rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-                            >
-                                {t.hero.ctaDocs}
-                            </Link>
+                            <div className="flex items-center gap-3 pl-1 text-xs font-semibold text-slate-600">
+                                <Link href="/docs" className="hover:text-slate-950">
+                                    {t.hero.ctaDocs}
+                                </Link>
+                                <span aria-hidden="true" className="text-slate-300">
+                                    •
+                                </span>
+                                <a
+                                    href="https://github.com/amrunamv/AMVGateway"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="hover:text-slate-950"
+                                >
+                                    {t.hero.ctaGithub}
+                                </a>
+                            </div>
                         </div>
                     </div>
 
-                    <div className="flex min-h-[272px] min-w-0 items-center justify-center sm:min-h-[336px] lg:col-span-5 lg:min-h-[400px]">
+                    <div className="flex min-h-[240px] min-w-0 items-center justify-center sm:min-h-[336px] lg:col-span-5 lg:min-h-[400px]">
                         <InteractiveMascot
                             src="/images/karakter-2.webp?v=3"
                             alt="AMVGateway AI Router Mascot"
                             width={888}
                             height={743}
                             fetchPriority="high"
-                            imgClassName="h-64 w-[306px] object-contain sm:h-80 sm:w-[382px] lg:h-96 lg:w-[459px]"
+                            imgClassName="h-auto w-[250px] max-w-full object-contain sm:w-[382px] lg:w-[459px]"
                         />
                     </div>
                 </section>
 
                 <InteractiveCliPreview lang={lang} />
 
-                <section id="cli-agent" className="scroll-mt-20 rounded-2xl border border-indigo-100 bg-white p-6 sm:p-8">
+                <section
+                    id="cli-agent"
+                    className="scroll-mt-20 rounded-2xl border border-indigo-100 bg-white p-6 sm:p-8"
+                >
                     <div className="mb-6">
                         <span className="inline-block rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-indigo-700">
                             {t.cliAgent.badge}
@@ -287,8 +419,11 @@ export default function Home() {
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                         {t.cliAgent.items.map((item) => (
-                            <div key={item.title} className="rounded-xl border border-slate-200 bg-slate-50/70 p-5">
-                                <code className="inline-block rounded bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                            <div
+                                key={item.title}
+                                className="min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5"
+                            >
+                                <code className="inline-block max-w-full break-all rounded bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
                                     {item.cmd}
                                 </code>
                                 <h3 className="mt-2.5 text-sm font-bold text-slate-950">{item.title}</h3>
@@ -298,27 +433,11 @@ export default function Home() {
                     </div>
                 </section>
 
-                <section id="architecture" className="scroll-mt-20">
-                    <div className="mb-6">
-                        <h2 className="text-2xl font-bold text-slate-950">{t.architecture.title}</h2>
-                        <p className="mt-1 text-sm text-slate-600">{t.architecture.subtitle}</p>
-                    </div>
-                    <div className="grid gap-4 sm:grid-cols-3">
-                        {t.architecture.items.map((item) => (
-                            <FeatureCard key={item.title} title={item.title} desc={item.desc} />
-                        ))}
-                    </div>
-                </section>
-
-                <section id="faq" className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6">
+                <section id="install-server" className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <div>
-                            <h2 className="text-lg font-bold text-slate-950">
-                                {t.serverInstall.title}
-                            </h2>
-                            <p className="text-xs text-slate-600">
-                                {t.serverInstall.subtitle}
-                            </p>
+                            <h2 className="text-lg font-bold text-slate-950">{t.serverInstall.title}</h2>
+                            <p className="text-xs text-slate-600">{t.serverInstall.subtitle}</p>
                         </div>
                         <button
                             type="button"
@@ -331,6 +450,7 @@ export default function Home() {
                     <div className="mb-3 flex flex-wrap gap-2">
                         <button
                             type="button"
+                            aria-pressed={serverTab === 'unix'}
                             onClick={() => setServerTab('unix')}
                             className={`rounded-md px-3 py-1 text-xs font-semibold ${
                                 serverTab === 'unix'
@@ -342,6 +462,7 @@ export default function Home() {
                         </button>
                         <button
                             type="button"
+                            aria-pressed={serverTab === 'win'}
                             onClick={() => setServerTab('win')}
                             className={`rounded-md px-3 py-1 text-xs font-semibold ${
                                 serverTab === 'win'
@@ -353,6 +474,7 @@ export default function Home() {
                         </button>
                         <button
                             type="button"
+                            aria-pressed={serverTab === 'git'}
                             onClick={() => setServerTab('git')}
                             className={`rounded-md px-3 py-1 text-xs font-semibold ${
                                 serverTab === 'git'
@@ -370,19 +492,18 @@ export default function Home() {
 
                 <section id="providers" className="scroll-mt-20">
                     <div className="mb-6 text-center">
-                        <h2 className="text-2xl font-bold text-slate-950">
-                            {t.providers.title}
-                        </h2>
-                        <p className="mt-1 text-sm text-slate-600">
-                            {t.providers.subtitle}
-                        </p>
+                        <h2 className="text-2xl font-bold text-slate-950">{t.providers.title}</h2>
+                        <p className="mt-1 text-sm text-slate-600">{t.providers.subtitle}</p>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7">
                         {PROVIDERS.map((p) => (
-                            <div
+                            <button
                                 key={p.slug}
-                                className="flex flex-col items-center rounded-xl border border-slate-200 bg-white p-4 text-center"
+                                type="button"
+                                title={p.url}
+                                onClick={() => copyProviderSlug(p.slug)}
+                                className="flex flex-col items-center rounded-xl border border-slate-200 bg-white p-4 text-center transition hover:border-indigo-300 hover:bg-indigo-50/30"
                             >
                                 <img
                                     src={p.icon}
@@ -393,43 +514,49 @@ export default function Home() {
                                     decoding="async"
                                     className="h-8 w-8 object-contain"
                                 />
-                                <span className="mt-2.5 text-xs font-bold text-slate-900">
-                                    {p.name}
-                                </span>
-                                <code className="mt-0.5 text-[11px] text-slate-500">{p.slug}</code>
-                            </div>
+                                <span className="mt-2.5 text-xs font-bold text-slate-900">{p.name}</span>
+                                <code className="mt-0.5 text-[11px] font-medium text-slate-600">
+                                    {copiedSlug === p.slug ? t.hero.copied : p.slug}
+                                </code>
+                            </button>
                         ))}
                     </div>
                 </section>
 
                 <section id="quickstart" className="scroll-mt-20 grid gap-6 lg:grid-cols-2">
                     <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
-                        <h2 className="text-lg font-bold text-slate-950">
-                            {t.quickstart.title}
-                        </h2>
+                        <h2 className="text-lg font-bold text-slate-950">{t.quickstart.title}</h2>
                         <p className="mt-1 text-xs text-slate-600">
                             {t.quickstart.subtitlePre}
-                            <code className="font-semibold text-slate-900">
-                                https://ai.amvsd.id/api/v1
-                            </code>
+                            <code className="font-semibold text-slate-900">https://ai.amvsd.id/api/v1</code>
                             {t.quickstart.subtitlePost}
                         </p>
 
-                        <div className="mt-4 flex gap-2">
-                            {(['cURL', 'Python', 'Node.js'] as const).map((tab) => (
-                                <button
-                                    key={tab}
-                                    type="button"
-                                    onClick={() => setCodeTab(tab)}
-                                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
-                                        codeTab === tab
-                                            ? 'bg-slate-900 text-white'
-                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                    }`}
-                                >
-                                    {tab}
-                                </button>
-                            ))}
+                        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex gap-2">
+                                {(['cURL', 'Python', 'Node.js', 'Embeddings'] as const).map((tab) => (
+                                    <button
+                                        key={tab}
+                                        type="button"
+                                        aria-pressed={codeTab === tab}
+                                        onClick={() => setCodeTab(tab)}
+                                        className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                                            codeTab === tab
+                                                ? 'bg-slate-900 text-white'
+                                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                        }`}
+                                    >
+                                        {tab}
+                                    </button>
+                                ))}
+                            </div>
+                            <button
+                                type="button"
+                                onClick={copyCode}
+                                className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                                {copiedCode ? t.hero.copied : t.hero.copy}
+                            </button>
                         </div>
 
                         <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-950 p-4 text-xs leading-relaxed text-slate-100">
@@ -438,7 +565,7 @@ export default function Home() {
                     </div>
 
                     <div className="grid min-w-0 items-center gap-6 lg:grid-cols-12">
-                        <div className="space-y-4 lg:col-span-8">
+                        <div className="min-w-0 space-y-4 lg:col-span-8">
                             <h2 className="text-lg font-bold text-slate-950">{t.features.title}</h2>
                             <div className="grid gap-4 sm:grid-cols-2">
                                 {t.features.items.map((item) => (
@@ -446,7 +573,7 @@ export default function Home() {
                                 ))}
                             </div>
                         </div>
-                        <div className="flex flex-col items-center p-4 text-center lg:col-span-4">
+                        <div className="flex min-w-0 flex-col items-center p-4 text-center lg:col-span-4">
                             <InteractiveMascot
                                 src="/images/karakter-1.webp?v=3"
                                 alt="AMVGateway Assistant Mascot"
@@ -455,12 +582,8 @@ export default function Home() {
                                 loading="lazy"
                                 imgClassName="h-56 w-[185px] object-contain"
                             />
-                            <p className="mt-3 text-sm font-bold text-slate-900">
-                                {t.features.mascotTitle}
-                            </p>
-                            <p className="mt-1 text-xs text-slate-600">
-                                {t.features.mascotDesc}
-                            </p>
+                            <p className="mt-3 text-sm font-bold text-slate-900">{t.features.mascotTitle}</p>
+                            <p className="mt-1 text-xs text-slate-600">{t.features.mascotDesc}</p>
                             <Link
                                 href="/console"
                                 className="mt-4 rounded-lg bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-95"
@@ -471,28 +594,26 @@ export default function Home() {
                     </div>
                 </section>
 
-                <section id="architecture" className="scroll-mt-20">
-                    <div className="mb-6">
-                        <h2 className="text-2xl font-bold text-slate-950">{t.architecture.title}</h2>
-                        <p className="mt-1 text-sm text-slate-600">{t.architecture.subtitle}</p>
-                    </div>
-                    <div className="grid gap-4 sm:grid-cols-3">
-                        {t.architecture.items.map((item) => (
-                            <FeatureCard key={item.title} title={item.title} desc={item.desc} />
-                        ))}
-                    </div>
-                </section>
-
-                <section id="faq" className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6">
+                <section id="install-server" className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6">
                     <div className="mb-6">
                         <h2 className="text-2xl font-bold text-slate-950">{t.faq.title}</h2>
-                        <p className="mt-1 text-sm text-slate-600">
-                            {t.faq.subtitle}
-                        </p>
+                        <p className="mt-1 text-sm text-slate-600">{t.faq.subtitle}</p>
                     </div>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                        {t.faq.items.map((item) => (
-                            <FeatureCard key={item.q} title={item.q} desc={item.a} />
+                    <div className="space-y-3">
+                        {t.faq.items.map((item, idx) => (
+                            <details
+                                key={item.q}
+                                open={idx === 0}
+                                className="group rounded-xl border border-slate-200 bg-slate-50/50 p-4 open:bg-white"
+                            >
+                                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-bold text-slate-950">
+                                    <span>{item.q}</span>
+                                    <span className="shrink-0 text-xs font-bold text-slate-500 transition-transform group-open:rotate-45">
+                                        +
+                                    </span>
+                                </summary>
+                                <p className="mt-2.5 text-xs leading-relaxed text-slate-600">{item.a}</p>
+                            </details>
                         ))}
                     </div>
                 </section>
@@ -512,8 +633,8 @@ export default function Home() {
                                 className="h-7 w-[79px] object-contain"
                             />
                             <p className="text-xs leading-relaxed text-slate-600">
-                                {t.footer.developedBy}{' '}
-                                <strong className="text-slate-900">Amrun Khakim</strong> — PT AMV Studio Development, Pekalongan, Indonesia.
+                                {t.footer.developedBy} <strong className="text-slate-900">Amrun Khakim</strong> — PT AMV
+                                Studio Development, Pekalongan, Indonesia.
                             </p>
                         </div>
 
@@ -522,10 +643,26 @@ export default function Home() {
                                 {t.footer.colPlatform}
                             </h3>
                             <ul className="mt-3 space-y-2 text-xs text-slate-600">
-                                <li><Link href="/console" className="hover:text-slate-950">{t.nav.console}</Link></li>
-                                <li><a href="#providers" className="hover:text-slate-950">{t.providers.title}</a></li>
-                                <li><a href="#quickstart" className="hover:text-slate-950">OpenAI SDK Quickstart</a></li>
-                                <li><a href="#architecture" className="hover:text-slate-950">{t.architecture.title}</a></li>
+                                <li>
+                                    <Link href="/console" className="hover:text-slate-950">
+                                        {t.nav.console}
+                                    </Link>
+                                </li>
+                                <li>
+                                    <a href="#providers" className="hover:text-slate-950">
+                                        {t.providers.title}
+                                    </a>
+                                </li>
+                                <li>
+                                    <a href="#quickstart" className="hover:text-slate-950">
+                                        OpenAI SDK Quickstart
+                                    </a>
+                                </li>
+                                <li>
+                                    <a href="#architecture" className="hover:text-slate-950">
+                                        {t.architecture.title}
+                                    </a>
+                                </li>
                             </ul>
                         </div>
 
@@ -534,10 +671,26 @@ export default function Home() {
                                 {t.footer.colCli}
                             </h3>
                             <ul className="mt-3 space-y-2 text-xs text-slate-600">
-                                <li><a href="#cli-agent" className="hover:text-slate-950">{t.cliAgent.badge}</a></li>
-                                <li><a href="#install-server" className="hover:text-slate-950">{t.serverInstall.title}</a></li>
-                                <li><Link href="/docs" className="hover:text-slate-950">{t.nav.docs}</Link></li>
-                                <li><a href="#faq" className="hover:text-slate-950">{t.nav.faq}</a></li>
+                                <li>
+                                    <a href="#cli-agent" className="hover:text-slate-950">
+                                        {t.cliAgent.badge}
+                                    </a>
+                                </li>
+                                <li>
+                                    <a href="#install-server" className="hover:text-slate-950">
+                                        {t.serverInstall.title}
+                                    </a>
+                                </li>
+                                <li>
+                                    <Link href="/docs" className="hover:text-slate-950">
+                                        {t.nav.docs}
+                                    </Link>
+                                </li>
+                                <li>
+                                    <a href="#faq" className="hover:text-slate-950">
+                                        {t.nav.faq}
+                                    </a>
+                                </li>
                             </ul>
                         </div>
 
@@ -546,11 +699,41 @@ export default function Home() {
                                 {t.footer.colResources}
                             </h3>
                             <ul className="mt-3 space-y-2 text-xs text-slate-600">
-                                <li><Link href="/sitemap" className="hover:text-slate-950">{t.footer.sitemapHtml}</Link></li>
-                                <li><a href="/sitemap.xml" className="hover:text-slate-950">{t.footer.sitemapXml}</a></li>
-                                <li><a href="/llms.txt" className="hover:text-slate-950">llms.txt</a></li>
-                                <li><a href="https://github.com/amrunamv/AMVGateway.git" target="_blank" rel="noreferrer" className="hover:text-slate-950">GitHub</a></li>
-                                <li><a href="https://amvsd.id" target="_blank" rel="noreferrer" className="hover:text-slate-950">amvsd.id</a></li>
+                                <li>
+                                    <Link href="/sitemap" className="hover:text-slate-950">
+                                        {t.footer.sitemapHtml}
+                                    </Link>
+                                </li>
+                                <li>
+                                    <a href="/sitemap.xml" className="hover:text-slate-950">
+                                        {t.footer.sitemapXml}
+                                    </a>
+                                </li>
+                                <li>
+                                    <a href="/llms.txt" className="hover:text-slate-950">
+                                        llms.txt
+                                    </a>
+                                </li>
+                                <li>
+                                    <a
+                                        href="https://github.com/amrunamv/AMVGateway.git"
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="hover:text-slate-950"
+                                    >
+                                        GitHub
+                                    </a>
+                                </li>
+                                <li>
+                                    <a
+                                        href="https://amvsd.id"
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="hover:text-slate-950"
+                                    >
+                                        amvsd.id
+                                    </a>
+                                </li>
                             </ul>
                         </div>
                     </div>
@@ -589,6 +772,9 @@ function InteractiveMascot({
     const [tilt, setTilt] = useState({ rx: 0, ry: 0, hovered: false });
 
     function handleMove(e: React.MouseEvent<HTMLDivElement>) {
+        if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+            return;
+        }
         const rect = e.currentTarget.getBoundingClientRect();
         const px = (e.clientX - rect.left) / rect.width - 0.5;
         const py = (e.clientY - rect.top) / rect.height - 0.5;
@@ -612,7 +798,7 @@ function InteractiveMascot({
                 }`}
             />
             <div
-                className="amv-float relative transition-transform duration-300 ease-out"
+                className="amv-float relative transition-transform duration-300 ease-out motion-reduce:animate-none"
                 style={{
                     transform: tilt.hovered
                         ? `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translateY(-10px) scale(1.06)`
