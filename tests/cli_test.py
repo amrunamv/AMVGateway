@@ -256,6 +256,14 @@ class AmvCliTests(unittest.TestCase):
             finally:
                 self.cli.ACTIVE_DIR = old_dir
 
+    def test_rtk_token_saver_compresses_diff_and_logs(self):
+        diff_lines = ["diff --git a/app.py b/app.py", "@@ -1,200 +1,200 @@"]
+        diff_lines.extend([f" context line {i}" for i in range(180)])
+        diff_lines.append("+important added line")
+        compressed = self.cli.compress_tool_output_rtk("\n".join(diff_lines), max_lines=40)
+        self.assertIn("+important added line", compressed)
+        self.assertLess(len(compressed), len("\n".join(diff_lines)))
+
 
 if __name__ == "__main__":
     unittest.main()

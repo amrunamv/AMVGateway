@@ -1,6 +1,6 @@
 # AMVGateway
 
-> Self-hosted, OpenAI-compatible Unified AI Gateway and Model Router built in Rust by PT AMV Studio Development (Pekalongan, Indonesia). Routes requests across 20+ cloud and local LLM providers with Model Combo Chains, priority auto-fallback (402/429/5xx), OpenAI Responses & Anthropic Messages API compatibility, native SSE streaming, response caching, multi-key rotation, per-key RBAC, and real-time USD cost tracking.
+> Self-hosted, OpenAI-compatible Unified AI Gateway and Model Router built in Rust by PT AMV Studio Development (Pekalongan, Indonesia). Routes requests across 42+ cloud and local LLM providers with Consumer Subscription OAuth (Codex, Claude, Copilot, OpenRouter PKCE), RTK Token Saver compression, Model Combo Chains, priority auto-fallback (402/429/5xx), OpenAI Responses & Anthropic Messages API compatibility, native SSE streaming, response caching, multi-key rotation, per-key RBAC, unlimited/custom daily token quotas, and real-time USD cost tracking.
 
 AMVGateway exposes unified `/api/v1/chat/completions`, `/api/v1/responses`, `/api/v1/messages`, and `/api/v1/embeddings` endpoints, plus the `amv` Coding Agent CLI (`v3.1.0`) featuring a Pure-ANSI TUI, live token streaming, AGENT/PLAN/CHAT modes, LSP diagnostics, Codebase Knowledge Graph, live web search, skill sync, and lifecycle hooks.
 

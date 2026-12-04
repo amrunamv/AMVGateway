@@ -291,6 +291,17 @@ pub async fn proxy_chat_with_format(
                     }
                 }
             }
+            "rtk-token-saver" => {
+                let max_lines = cfg.get("max_lines").and_then(|v| v.as_u64()).unwrap_or(140).clamp(40, 600) as usize;
+                let min_chars = cfg.get("min_chars").and_then(|v| v.as_u64()).unwrap_or(1800).clamp(400, 20_000) as usize;
+                for msg in &mut input.messages {
+                    if let Some(Value::String(text)) = &mut msg.content
+                        && text.len() >= min_chars
+                    {
+                        *text = compress_rtk_text(text, max_lines);
+                    }
+                }
+            }
             "response-cache" => {
                 if let Some(ttl) = cfg.get("ttl_seconds").and_then(|v| v.as_u64()) {
                     cache_ttl_secs = ttl.clamp(10, 86_400);
@@ -1014,6 +1025,60 @@ fn build_cache_key(input: &ChatCompletionInput, primary: &Provider) -> String {
     .to_string();
 
     format!("amv:chat:{}", sha256_hex(&raw))
+}
+
+fn compress_rtk_text(input: &str, max_lines: usize) -> String {
+    let lines: Vec<&str> = input.lines().collect();
+    if lines.len() <= max_lines {
+        return input.to_string();
+    }
+
+    // For unified diffs (`diff --git`), drop unchanged context lines first to preserve all +/- hunks.
+    let is_diff = lines.iter().any(|l| l.starts_with("diff --git ") || l.starts_with("@@ "));
+    let filtered: Vec<&str> = if is_diff {
+        let mut out = Vec::with_capacity(lines.len());
+        let mut skipped_ctx = 0usize;
+        for line in &lines {
+            let important = line.starts_with("diff --git ")
+                || line.starts_with("index ")
+                || line.starts_with("--- ")
+                || line.starts_with("+++ ")
+                || line.starts_with("@@ ")
+                || line.starts_with('+')
+                || line.starts_with('-');
+            if important {
+                if skipped_ctx > 0 {
+                    skipped_ctx = 0;
+                }
+                out.push(*line);
+            } else {
+                skipped_ctx += 1;
+                if skipped_ctx <= 1 {
+                    out.push(*line);
+                }
+            }
+        }
+        out
+    } else {
+        lines.into_iter().filter(|l| !l.trim().is_empty()).collect()
+    };
+
+    if filtered.len() <= max_lines {
+        return filtered.join("\n");
+    }
+
+    let head = max_lines / 2;
+    let tail = max_lines - head;
+    let omitted = filtered.len().saturating_sub(head + tail);
+    let mut result = Vec::with_capacity(max_lines + 1);
+    result.extend_from_slice(&filtered[..head]);
+    result.push("");
+    let marker = format!("[... RTK Token Saver: {omitted} lines omitted ...]");
+    let mut joined = result.join("\n");
+    joined.push_str(&marker);
+    joined.push('\n');
+    joined.push_str(&filtered[filtered.len() - tail..].join("\n"));
+    joined
 }
 
 fn redact_pii_text(input: &str, redact_email: bool, redact_phone: bool) -> String {

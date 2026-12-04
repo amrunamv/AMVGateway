@@ -18,15 +18,15 @@
 - `GET /.well-known/agent.json` — A2A Agent Card metadata.
 - `GET /.well-known/ai-plugin.json` — AI Plugin Manifest.
 
-## 20+ Supported Provider Slugs
-`openai`, `gemini`, `claude`, `deepseek`, `groq`, `ollama`, `mistral`, `grok`, `qwen`, `muse`, `openrouter`, `perplexity`, `cohere`, `huggingface`, `together`, `fireworks`, `cerebras`, `nvidia`, `sambanova`, `moonshot`.
+## 42+ Supported Provider Presets
+`openai`, `gemini`, `claude`, `deepseek`, `groq`, `ollama`, `mistral`, `grok`, `qwen`, `muse`, `openrouter`, `perplexity`, `cohere`, `huggingface`, `together`, `fireworks`, `cerebras`, `nvidia`, `sambanova`, `moonshot`, `zai`, `zhipu`, `minimax`, `siliconflow`, `deepinfra`, `novita`, `nebius`, `hyperbolic`, `chutes`, `featherless`, `kluster`, `lambda`, `lepton`, `ai21`, `reka`, `stepfun`, `yi`, `baichuan`, `doubao`, `github-models`, `lmstudio`, `vllm`.
 
 ## Key Features
-1. **Model Combo Chains & Priority Auto-Fallback**: Define ordered `combo:<slug>` chains or priority fallbacks; automatically routes to the next active provider/key on HTTP `402`, `429`, or `5xx` with 30s circuit breakers.
-2. **Multi-Key Rotation & 1-Click OpenRouter OAuth**: Attach multiple API keys per provider for round-robin/failover rotation, or connect OpenRouter in 1 click via Zero-Secret PKCE OAuth.
-3. **Response Caching**: Identical non-streaming prompts return cached responses with `x-amv-cache: HIT`.
-4. **Native Rust SSE Streaming**: Built on Tokio + Axum EventStream.
-5. **RBAC, Cost Tracking & Plugins**: Per-key model/provider allowlists, USD micro-cost logging, and guardrail plugins (`system-guard`, `pii-redactor`, `response-cache`, `webhook-alert`) plus `SKILL.md` prompt instructions.
+1. **Consumer Subscription OAuth & Multi-Key Rotation**: Connect OpenAI Codex (ChatGPT), Claude Pro/Max, GitHub Copilot (Device Flow), and OpenRouter (1-Click Zero-Secret PKCE) with automatic `refresh_token` renewal, plus multi-key rotation per provider.
+2. **RTK Token Saver**: Automatically compresses verbose `git diff`, directory trees, and CLI logs in both the gateway `rtk-token-saver` plugin and `amv` CLI (20-40% input token savings).
+3. **Model Combo Chains & Priority Auto-Fallback**: Define ordered `combo:<slug>` chains or priority fallbacks; automatically routes to the next active provider/key on HTTP `402`, `429`, or `5xx` with 30s circuit breakers.
+4. **Response Caching & Native Rust SSE Streaming**: Identical non-streaming prompts return `x-amv-cache: HIT`; streaming uses Tokio + Axum EventStream.
+5. **RBAC, Unlimited Quotas, Cost Tracking & Plugins**: Per-key model/provider allowlists, unlimited (`0`) or custom daily token quotas, USD micro-cost logging, and guardrail plugins (`system-guard`, `pii-redactor`, `rtk-token-saver`, `response-cache`, `webhook-alert`).
 
 ## AMV Coding Agent CLI (`v3.1.0`)
 - Install (Unix): `curl -fsSL https://ai.amvsd.id/install-cli.sh | sh`

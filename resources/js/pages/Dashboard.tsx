@@ -118,6 +118,16 @@ export default function Dashboard({
     const [logQuery, setLogQuery] = useState('');
     const [logCacheFilter, setLogCacheFilter] = useState<'all' | 'hit' | 'miss'>('all');
 
+    // Preset & Consumer OAuth state
+    const [presetQuery, setPresetQuery] = useState('');
+    const [showAllPresets, setShowAllPresets] = useState(false);
+    const [oauthActivePreset, setOauthActivePreset] = useState<string | null>(null);
+    const [oauthState, setOauthState] = useState<string | null>(null);
+    const [oauthAuthorizeUrl, setOauthAuthorizeUrl] = useState<string | null>(null);
+    const [oauthCodeInput, setOauthCodeInput] = useState('');
+    const [oauthUserCode, setOauthUserCode] = useState<string | null>(null);
+    const [oauthVerificationUri, setOauthVerificationUri] = useState<string | null>(null);
+
     useEffect(() => {
         setLiveLogs(initialLogs);
     }, [initialLogs]);
@@ -293,6 +303,75 @@ export default function Dashboard({
                 return;
             }
             window.location.href = data.authorize_url;
+        } finally {
+            setOauthLoading(false);
+        }
+    }
+
+    async function handleStartConsumerOAuth(preset: 'codex' | 'claude' | 'copilot') {
+        setOauthError(null);
+        setOauthLoading(true);
+        setOauthActivePreset(preset);
+        setOauthAuthorizeUrl(null);
+        setOauthUserCode(null);
+        setOauthVerificationUri(null);
+        setOauthCodeInput('');
+        try {
+            const res = await fetch('/api/providers/oauth/start', {
+                method: 'POST',
+                headers: apiHeaders(),
+                body: JSON.stringify({ preset }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const msg = data.message || `Gagal memulai OAuth ${preset}.`;
+                setOauthError(msg);
+                notifyError(msg);
+                return;
+            }
+            setOauthState(data.state || null);
+            if (data.mode === 'device_code') {
+                setOauthUserCode(data.user_code || null);
+                setOauthVerificationUri(data.verification_uri || 'https://github.com/login/device');
+                if (data.verification_uri) window.open(data.verification_uri, '_blank', 'noopener,noreferrer');
+            } else if (data.authorize_url) {
+                setOauthAuthorizeUrl(data.authorize_url);
+                window.open(data.authorize_url, '_blank', 'noopener,noreferrer');
+            }
+        } finally {
+            setOauthLoading(false);
+        }
+    }
+
+    async function handleExchangeConsumerOAuth() {
+        if (!oauthState) return;
+        setOauthError(null);
+        setOauthLoading(true);
+        try {
+            const res = await fetch('/api/providers/oauth/exchange', {
+                method: 'POST',
+                headers: apiHeaders(),
+                body: JSON.stringify({
+                    state: oauthState,
+                    code: oauthCodeInput.trim() || undefined,
+                    preset: oauthActivePreset || undefined,
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const msg = data.message || 'Gagal menukar token OAuth.';
+                setOauthError(msg);
+                notifyError(msg);
+                return;
+            }
+            setOauthActivePreset(null);
+            setOauthState(null);
+            setOauthAuthorizeUrl(null);
+            setOauthUserCode(null);
+            setOauthVerificationUri(null);
+            setOauthCodeInput('');
+            notifySuccess(`Provider OAuth (${data.name || 'Connected'}) berhasil dihubungkan.`);
+            router.reload();
         } finally {
             setOauthLoading(false);
         }
@@ -972,208 +1051,304 @@ export default function Dashboard({
                                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                                     <div>
                                         <h2 className="text-base font-bold text-slate-900">
-                                            AI Connectivity & Routing Tree
+                                            AI Connectivity &amp; Routing Tree
                                         </h2>
                                         <p className="text-xs text-slate-600">
-                                            Visualisasi rantai koneksi 9router-style dari Client Keys melalui AMVGateway
-                                            ke Upstream AI Providers.
+                                            Topologi 4-tahap real-time: Ingress Clients → Guardrail &amp; RTK Pipeline →
+                                            AMVGateway Rust Router → Upstream AI Providers.
                                         </p>
                                     </div>
-                                    {effectiveThinking ? (
-                                        <span className="inline-flex items-center gap-2 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-bold text-sky-800">
-                                            <span className="h-2 w-2 animate-ping rounded-full bg-sky-500" />
-                                            Thinking: {effectiveThinking.provider_slug} ({effectiveThinking.model})
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-slate-700">
+                                            {sortedProviders.filter((p) => p.is_active).length}/{sortedProviders.length} Providers Online
                                         </span>
-                                    ) : (
-                                        <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
-                                            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                                            Router Idle · Siap Menerima Request
-                                        </span>
-                                    )}
+                                        {effectiveThinking ? (
+                                            <span className="inline-flex items-center gap-2 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-bold text-sky-800">
+                                                <span className="h-2 w-2 animate-ping rounded-full bg-sky-500" />
+                                                Routing: {effectiveThinking.provider_slug} ({effectiveThinking.model})
+                                            </span>
+                                        ) : (
+                                            <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+                                                <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+                                                Router Active · Auto-Fallback Siaga
+                                            </span>
+                                        )}
+                                    </div>
                                 </div>
 
-                                <div className="grid items-center gap-6 rounded-xl border border-slate-200 bg-slate-950 p-6 text-slate-100 lg:grid-cols-11">
-                                    {/* Left Node: Client & Gateway Keys */}
-                                    <div className="lg:col-span-3">
-                                        <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-4">
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
-                                                    Ingress Clients
-                                                </span>
-                                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-slate-300">
-                                                    {gatewayKeys.length} Keys
-                                                </span>
-                                            </div>
-                                            <p className="mt-1.5 text-sm font-bold text-white">Aplikasi & Agent</p>
-                                            <p className="mt-0.5 text-xs text-slate-400">
-                                                OpenAI SDK · cURL · Playground
-                                            </p>
-                                            <div className="mt-3 flex flex-wrap gap-1.5">
-                                                {gatewayKeys.slice(0, 3).map((k) => (
-                                                    <span
-                                                        key={k.id}
-                                                        className="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-200"
-                                                    >
-                                                        {k.name}
-                                                    </span>
-                                                ))}
-                                                {gatewayKeys.length === 0 && (
-                                                    <span className="text-[11px] text-slate-500">
-                                                        Belum ada key aktif
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Connector 1 */}
-                                    <div className="hidden items-center justify-center lg:col-span-1 lg:flex">
-                                        <svg className="h-10 w-full" viewBox="0 0 80 40" fill="none">
-                                            <path
-                                                d="M0 20 H80"
-                                                stroke={effectiveThinking ? '#38bdf8' : '#334155'}
-                                                strokeWidth="2.5"
-                                                className={effectiveThinking ? 'amv-flow-active' : ''}
-                                            />
-                                        </svg>
-                                    </div>
-
-                                    {/* Center Hub: AMVGateway Core */}
-                                    <div className="lg:col-span-3">
-                                        <div
-                                            className={`relative rounded-2xl border p-4 transition ${
-                                                effectiveThinking
-                                                    ? 'border-sky-400 bg-slate-900 shadow-lg shadow-sky-500/20'
-                                                    : 'border-slate-700 bg-slate-900'
-                                            }`}
-                                        >
-                                            <div className="flex items-center gap-3">
-                                                <img
-                                                    src="/images/amv-logo.webp?v=4"
-                                                    alt="AMVGateway"
-                                                    className="h-11 w-11 rounded-full bg-white p-1 object-contain"
-                                                />
-                                                <div>
-                                                    <p className="text-sm font-bold text-white">AMVGateway Hub</p>
-                                                    <p className="text-[11px] text-sky-400">
-                                                        {effectiveThinking
-                                                            ? 'Sedang merutekan & berpikir...'
-                                                            : 'Auto-Fallback & Cache'}
-                                                    </p>
-                                                </div>
-                                            </div>
-
-                                            <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
-                                                <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1.5">
-                                                    <span className="text-slate-400">Plugins</span>
-                                                    <p className="font-bold tabular-nums text-white">
-                                                        {liveStats.activePlugins} Aktif
-                                                    </p>
-                                                </div>
-                                                <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1.5">
-                                                    <span className="text-slate-400">Skills</span>
-                                                    <p className="font-bold tabular-nums text-white">
-                                                        {liveStats.activeSkills} Aktif
-                                                    </p>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Connector 2 (Tree Branching) */}
-                                    <div className="hidden items-center justify-center lg:col-span-1 lg:flex">
-                                        <svg className="h-32 w-full" viewBox="0 0 80 120" fill="none">
-                                            <path
-                                                d="M0 60 C35 60, 40 20, 80 20"
-                                                stroke={effectiveThinking ? '#38bdf8' : '#334155'}
-                                                strokeWidth="2"
-                                                className={effectiveThinking ? 'amv-flow-active' : ''}
-                                            />
-                                            <path
-                                                d="M0 60 H80"
-                                                stroke={effectiveThinking ? '#38bdf8' : '#334155'}
-                                                strokeWidth="2"
-                                                className={effectiveThinking ? 'amv-flow-active' : ''}
-                                            />
-                                            <path
-                                                d="M0 60 C35 60, 40 100, 80 100"
-                                                stroke="#334155"
-                                                strokeWidth="2"
-                                                strokeDasharray="4 4"
-                                            />
-                                        </svg>
-                                    </div>
-
-                                    {/* Right Nodes: Upstream AI Providers Tree */}
-                                    <div className="space-y-2.5 lg:col-span-3">
-                                        {sortedProviders.length === 0 ? (
-                                            <div className="rounded-xl border border-dashed border-slate-700 p-4 text-center text-xs text-slate-400">
-                                                Belum ada AI Provider terhubung. Tambahkan di menu AI Providers.
-                                            </div>
-                                        ) : (
-                                            sortedProviders.map((p, idx) => {
-                                                const isThinking = effectiveThinking?.provider_slug === p.slug;
-                                                return (
-                                                    <div
-                                                        key={p.id}
-                                                        className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition ${
-                                                            isThinking
-                                                                ? 'border-sky-400 bg-sky-950/50 shadow-md shadow-sky-500/20'
-                                                                : p.is_active
-                                                                  ? 'border-slate-700 bg-slate-900/90'
-                                                                  : 'border-slate-800 bg-slate-900/40 opacity-55'
-                                                        }`}
-                                                    >
-                                                        <div className="flex min-w-0 items-center gap-2.5">
-                                                            <img
-                                                                src={`/images/providers/${p.slug}.svg`}
-                                                                alt=""
-                                                                onError={(e) => {
-                                                                    e.currentTarget.style.display = 'none';
-                                                                }}
-                                                                className="h-5 w-5 shrink-0 rounded bg-white/90 p-0.5 object-contain"
-                                                            />
-                                                            <div className="min-w-0">
-                                                                <div className="flex items-center gap-1.5">
-                                                                    <span className="truncate text-xs font-bold text-white">
-                                                                        {p.name}
-                                                                    </span>
-                                                                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                                                                        {idx === 0
-                                                                            ? 'Primary'
-                                                                            : `Fallback #${p.priority}`}
+                                {(() => {
+                                    const visibleProviders = sortedProviders.slice(0, 6);
+                                    const extraCount = Math.max(0, sortedProviders.length - visibleProviders.length);
+                                    const rtkActive = plugins.some((pl) => pl.slug === 'rtk-token-saver' && pl.is_active);
+                                    const guardActive = plugins.some(
+                                        (pl) => (pl.slug === 'system-guard' || pl.slug === 'pii-redactor') && pl.is_active,
+                                    );
+                                    const cacheActive = plugins.some((pl) => pl.slug === 'response-cache' && pl.is_active);
+                                    const comboCount = Object.keys(parsedRouterConfig.combos || {}).length;
+                                    return (
+                                        <div className="amv-grid-bg relative overflow-hidden rounded-xl border border-slate-800 bg-slate-950 p-5 text-slate-100">
+                                            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(56,189,248,0.12),transparent_60%)]" />
+                                            <div className="relative grid items-center gap-4 lg:grid-cols-12">
+                                                {/* Stage 1: Ingress Channels & Gateway Keys */}
+                                                <div className="space-y-2.5 lg:col-span-3">
+                                                    <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3.5 backdrop-blur">
+                                                        <div className="flex items-center justify-between">
+                                                            <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                                                                1. Ingress Clients
+                                                            </span>
+                                                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-slate-300">
+                                                                {gatewayKeys.length} Keys
+                                                            </span>
+                                                        </div>
+                                                        <div className="mt-2 flex flex-wrap gap-1">
+                                                            {['/v1/chat', '/v1/responses', '/v1/messages', 'amv CLI'].map((ep) => (
+                                                                <span
+                                                                    key={ep}
+                                                                    className="rounded border border-sky-500/20 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300"
+                                                                >
+                                                                    {ep}
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                        <div className="mt-2.5 space-y-1">
+                                                            {gatewayKeys.slice(0, 3).map((k) => (
+                                                                <div
+                                                                    key={k.id}
+                                                                    className="flex items-center justify-between rounded border border-slate-800 bg-slate-950/70 px-2 py-1 text-[11px]"
+                                                                >
+                                                                    <span className="truncate font-medium text-slate-200">{k.name}</span>
+                                                                    <span
+                                                                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                                                            k.daily_token_limit <= 0
+                                                                                ? 'bg-emerald-500/15 text-emerald-300'
+                                                                                : 'bg-slate-800 text-slate-300'
+                                                                        }`}
+                                                                    >
+                                                                        {k.daily_token_limit <= 0 ? 'Unlimited' : `${k.rpm_limit ?? 60} RPM`}
                                                                     </span>
                                                                 </div>
-                                                                <p className="truncate text-[11px] text-slate-400">
-                                                                    {isThinking
-                                                                        ? effectiveThinking.model
-                                                                        : p.default_model}
+                                                            ))}
+                                                            {gatewayKeys.length === 0 && (
+                                                                <span className="text-[11px] text-slate-500">Belum ada key aktif</span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                {/* Connector 1 -> 2 */}
+                                                <div className="hidden items-center justify-center lg:col-span-1 lg:flex">
+                                                    <svg className="h-14 w-full" viewBox="0 0 80 56" fill="none">
+                                                        <path
+                                                            id="amv-path-in-1"
+                                                            d="M0 28 C25 28, 55 28, 80 28"
+                                                            stroke={effectiveThinking ? '#38bdf8' : '#334155'}
+                                                            strokeWidth="2.5"
+                                                            className={effectiveThinking ? 'amv-flow-active' : 'amv-flow-idle'}
+                                                        />
+                                                        <circle r="3" fill={effectiveThinking ? '#38bdf8' : '#64748b'}>
+                                                            <animateMotion dur={effectiveThinking ? '0.9s' : '2.6s'} repeatCount="indefinite">
+                                                                <mpath href="#amv-path-in-1" />
+                                                            </animateMotion>
+                                                        </circle>
+                                                    </svg>
+                                                </div>
+
+                                                {/* Stage 2: Guardrail, RTK & Router Hub */}
+                                                <div className="lg:col-span-4">
+                                                    <div
+                                                        className={`relative rounded-2xl border p-4 transition-all duration-300 ${
+                                                            effectiveThinking
+                                                                ? 'border-sky-400 bg-slate-900/95 shadow-xl shadow-sky-500/20'
+                                                                : 'border-slate-700/90 bg-slate-900/90'
+                                                        }`}
+                                                    >
+                                                        <div className="flex items-center gap-3">
+                                                            <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
+                                                                <span
+                                                                    className={`amv-orbit-ring absolute inset-0 rounded-full border-2 border-dashed ${
+                                                                        effectiveThinking ? 'border-sky-400' : 'border-indigo-500/50'
+                                                                    }`}
+                                                                />
+                                                                <img
+                                                                    src="/images/amv-logo.webp?v=4"
+                                                                    alt="AMVGateway"
+                                                                    className="h-9 w-9 rounded-full bg-white p-0.5 object-contain"
+                                                                />
+                                                            </div>
+                                                            <div className="min-w-0">
+                                                                <p className="text-sm font-bold text-white">AMVGateway Rust Core</p>
+                                                                <p className="truncate text-[11px] text-sky-400">
+                                                                    {effectiveThinking
+                                                                        ? `Routing -> ${effectiveThinking.provider_slug}`
+                                                                        : 'Tokio + Axum · 402/429/5xx Auto-Fallback'}
                                                                 </p>
                                                             </div>
                                                         </div>
 
-                                                        {isThinking ? (
-                                                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-sky-500/20 px-2 py-1 text-[10px] font-bold text-sky-300">
-                                                                <span className="h-1.5 w-1.5 animate-ping rounded-full bg-sky-400" />
-                                                                Thinking
-                                                            </span>
-                                                        ) : (
-                                                            <span
-                                                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                                                    p.is_active
-                                                                        ? 'bg-emerald-500/15 text-emerald-300'
-                                                                        : 'bg-slate-800 text-slate-400'
-                                                                }`}
-                                                            >
-                                                                {p.is_active ? 'Ready' : 'Off'}
-                                                            </span>
-                                                        )}
+                                                        <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
+                                                            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
+                                                                <span className="text-slate-400">RBAC &amp; Quota</span>
+                                                                <span className="font-bold text-emerald-400">ON</span>
+                                                            </div>
+                                                            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
+                                                                <span className="text-slate-400">RTK Saver</span>
+                                                                <span className={rtkActive ? 'font-bold text-emerald-400' : 'font-semibold text-slate-500'}>
+                                                                    {rtkActive ? 'ON' : 'OFF'}
+                                                                </span>
+                                                            </div>
+                                                            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
+                                                                <span className="text-slate-400">Guardrail</span>
+                                                                <span className={guardActive ? 'font-bold text-emerald-400' : 'font-semibold text-slate-500'}>
+                                                                    {guardActive ? 'ON' : 'OFF'}
+                                                                </span>
+                                                            </div>
+                                                            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5">
+                                                                <span className="text-slate-400">Cache / Combo</span>
+                                                                <span className="font-bold tabular-nums text-sky-300">
+                                                                    {cacheActive ? 'HIT' : 'STD'} · {comboCount}
+                                                                </span>
+                                                            </div>
+                                                        </div>
                                                     </div>
-                                                );
-                                            })
-                                        )}
-                                    </div>
-                                </div>
+                                                </div>
+
+                                                {/* Connector 2 -> 3: Dynamic Multi-Branch Bezier Tree */}
+                                                <div className="hidden items-center justify-center lg:col-span-1 lg:flex">
+                                                    <svg
+                                                        className="h-56 w-full"
+                                                        viewBox="0 0 90 220"
+                                                        preserveAspectRatio="none"
+                                                        fill="none"
+                                                    >
+                                                        {(visibleProviders.length > 0 ? visibleProviders : [{ id: 0, slug: 'idle', is_active: true }]).map(
+                                                            (p, idx, arr) => {
+                                                                const count = arr.length;
+                                                                const targetY =
+                                                                    count === 1 ? 110 : 22 + (idx * 176) / Math.max(1, count - 1);
+                                                                const d = `M0 110 C42 110, 48 ${targetY}, 90 ${targetY}`;
+                                                                const isThinkingBranch = effectiveThinking?.provider_slug === p.slug;
+                                                                const pathId = `amv-branch-${p.id}-${idx}`;
+                                                                return (
+                                                                    <g key={pathId}>
+                                                                        <path
+                                                                            id={pathId}
+                                                                            d={d}
+                                                                            stroke={
+                                                                                isThinkingBranch
+                                                                                    ? '#38bdf8'
+                                                                                    : p.is_active
+                                                                                      ? '#475569'
+                                                                                      : '#1e293b'
+                                                                            }
+                                                                            strokeWidth={isThinkingBranch ? '2.5' : '1.75'}
+                                                                            className={
+                                                                                isThinkingBranch
+                                                                                    ? 'amv-flow-active'
+                                                                                    : p.is_active
+                                                                                      ? 'amv-flow-idle'
+                                                                                      : ''
+                                                                            }
+                                                                        />
+                                                                        {p.is_active && (
+                                                                            <circle
+                                                                                r={isThinkingBranch ? '3.5' : '2'}
+                                                                                fill={isThinkingBranch ? '#38bdf8' : '#818cf8'}
+                                                                            >
+                                                                                <animateMotion
+                                                                                    dur={isThinkingBranch ? '0.85s' : `${2.2 + idx * 0.35}s`}
+                                                                                    repeatCount="indefinite"
+                                                                                >
+                                                                                    <mpath href={`#${pathId}`} />
+                                                                                </animateMotion>
+                                                                            </circle>
+                                                                        )}
+                                                                    </g>
+                                                                );
+                                                            },
+                                                        )}
+                                                    </svg>
+                                                </div>
+
+                                                {/* Stage 4: Upstream AI Providers Tree */}
+                                                <div className="space-y-2 lg:col-span-3">
+                                                    {sortedProviders.length === 0 ? (
+                                                        <div className="rounded-xl border border-dashed border-slate-700 p-4 text-center text-xs text-slate-400">
+                                                            Belum ada AI Provider terhubung. Tambahkan di menu AI Providers.
+                                                        </div>
+                                                    ) : (
+                                                        <>
+                                                            {visibleProviders.map((p, idx) => {
+                                                                const isThinking = effectiveThinking?.provider_slug === p.slug;
+                                                                return (
+                                                                    <div
+                                                                        key={p.id}
+                                                                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-all duration-200 ${
+                                                                            isThinking
+                                                                                ? 'scale-[1.01] border-sky-400 bg-sky-950/60 shadow-md shadow-sky-500/20'
+                                                                                : p.is_active
+                                                                                  ? 'border-slate-700/80 bg-slate-900/90 hover:border-slate-600'
+                                                                                  : 'border-slate-800 bg-slate-900/40 opacity-50'
+                                                                        }`}
+                                                                    >
+                                                                        <div className="flex min-w-0 items-center gap-2">
+                                                                            <img
+                                                                                src={`/images/providers/${p.slug}.svg`}
+                                                                                alt=""
+                                                                                onError={(e) => {
+                                                                                    e.currentTarget.style.display = 'none';
+                                                                                }}
+                                                                                className="h-5 w-5 shrink-0 rounded bg-white/90 p-0.5 object-contain"
+                                                                            />
+                                                                            <div className="min-w-0">
+                                                                                <div className="flex items-center gap-1.5">
+                                                                                    <span className="truncate text-xs font-bold text-white">
+                                                                                        {p.name}
+                                                                                    </span>
+                                                                                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                                                                                        {idx === 0 ? 'P1' : `P${p.priority}`}
+                                                                                    </span>
+                                                                                </div>
+                                                                                <p className="truncate text-[10px] text-slate-400">
+                                                                                    {isThinking ? effectiveThinking.model : p.default_model}
+                                                                                </p>
+                                                                            </div>
+                                                                        </div>
+
+                                                                        {isThinking ? (
+                                                                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-300">
+                                                                                <span className="h-1.5 w-1.5 animate-ping rounded-full bg-sky-400" />
+                                                                                Active
+                                                                            </span>
+                                                                        ) : (
+                                                                            <span
+                                                                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                                                                    p.is_active
+                                                                                        ? 'bg-emerald-500/15 text-emerald-300'
+                                                                                        : 'bg-slate-800 text-slate-400'
+                                                                                }`}
+                                                                            >
+                                                                                {p.auth_type === 'oauth'
+                                                                                    ? 'OAuth'
+                                                                                    : p.is_active
+                                                                                      ? 'Ready'
+                                                                                      : 'Off'}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                            {extraCount > 0 && (
+                                                                <p className="text-right text-[11px] font-semibold text-slate-400">
+                                                                    +{extraCount} provider lainnya aktif di routing pool
+                                                                </p>
+                                                            )}
+                                                        </>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })()}
                             </section>
 
                             <div className="grid gap-6 lg:grid-cols-5">
@@ -1317,8 +1492,39 @@ export default function Dashboard({
                                 otomatis.
                             </p>
 
+                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                <input
+                                    type="search"
+                                    value={presetQuery}
+                                    onChange={(e) => setPresetQuery(e.target.value)}
+                                    placeholder={`Cari dari ${PROVIDER_PRESETS.length} preset provider (e.g. deepinfra, zai, cerebras)...`}
+                                    className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                />
+                                {!presetQuery.trim() && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowAllPresets((prev) => !prev)}
+                                        className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                    >
+                                        {showAllPresets
+                                            ? 'Ringkas (14 Utama)'
+                                            : `Lihat Semua (${PROVIDER_PRESETS.length})`}
+                                    </button>
+                                )}
+                            </div>
+
                             <div className="mb-4 flex flex-wrap gap-2">
-                                {PROVIDER_PRESETS.map((preset) => (
+                                {PROVIDER_PRESETS.filter((preset) => {
+                                    const q = presetQuery.trim().toLowerCase();
+                                    if (!q) return true;
+                                    return (
+                                        preset.name.toLowerCase().includes(q) ||
+                                        preset.slug.toLowerCase().includes(q) ||
+                                        preset.model.toLowerCase().includes(q)
+                                    );
+                                })
+                                    .slice(0, presetQuery.trim() || showAllPresets ? PROVIDER_PRESETS.length : 14)
+                                    .map((preset) => (
                                     <button
                                         key={preset.slug}
                                         type="button"
@@ -1327,9 +1533,13 @@ export default function Dashboard({
                                             setProviderSlug(preset.slug);
                                             setBaseUrl(preset.baseUrl);
                                             setDefaultModel(preset.model);
-                                            if (preset.slug === 'ollama') setAuthType('none');
-                                            else if (preset.slug === 'claude') setAuthType('x_api_key');
-                                            else setAuthType('api_key');
+                                            if (preset.slug === 'ollama' || preset.slug === 'lmstudio' || preset.slug === 'vllm') {
+                                                setAuthType('none');
+                                            } else if (preset.slug === 'claude') {
+                                                setAuthType('x_api_key');
+                                            } else {
+                                                setAuthType('api_key');
+                                            }
                                         }}
                                         className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
                                     >
@@ -1541,16 +1751,90 @@ export default function Dashboard({
                                                 className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs"
                                             />
                                         </div>
-                                        <button
-                                            type="button"
-                                            disabled={oauthLoading}
-                                            onClick={handleStartOpenRouterOAuth}
-                                            className="w-full cursor-pointer rounded-md border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
-                                        >
-                                            {oauthLoading
-                                                ? 'Mengarahkan ke OpenRouter...'
-                                                : '1-Klik Connect OpenRouter (Zero-Secret PKCE)'}
-                                        </button>
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <button
+                                                type="button"
+                                                disabled={oauthLoading}
+                                                onClick={handleStartOpenRouterOAuth}
+                                                className="cursor-pointer rounded-md border border-indigo-200 bg-white px-2.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                                            >
+                                                1-Klik OpenRouter (PKCE)
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={oauthLoading}
+                                                onClick={() => handleStartConsumerOAuth('codex')}
+                                                className="cursor-pointer rounded-md border border-emerald-200 bg-white px-2.5 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                                            >
+                                                Login ChatGPT / Codex
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={oauthLoading}
+                                                onClick={() => handleStartConsumerOAuth('claude')}
+                                                className="cursor-pointer rounded-md border border-amber-200 bg-white px-2.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-50"
+                                            >
+                                                Login Claude Pro / Max
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={oauthLoading}
+                                                onClick={() => handleStartConsumerOAuth('copilot')}
+                                                className="cursor-pointer rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                                            >
+                                                Login GitHub Copilot
+                                            </button>
+                                        </div>
+                                        {oauthState && oauthActivePreset && (
+                                            <div className="space-y-2 rounded-md border border-indigo-200 bg-indigo-50/60 p-2.5 text-xs">
+                                                {oauthUserCode && oauthVerificationUri ? (
+                                                    <p className="text-slate-800">
+                                                        Buka{' '}
+                                                        <a
+                                                            href={oauthVerificationUri}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="font-semibold text-indigo-700 underline"
+                                                        >
+                                                            {oauthVerificationUri}
+                                                        </a>{' '}
+                                                        dan masukkan kode:{' '}
+                                                        <code className="rounded bg-white px-1.5 py-0.5 font-bold text-slate-900">
+                                                            {oauthUserCode}
+                                                        </code>
+                                                    </p>
+                                                ) : (
+                                                    <>
+                                                        <p className="text-slate-700">
+                                                            Login di tab baru (atau{' '}
+                                                            <a
+                                                                href={oauthAuthorizeUrl || '#'}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                className="font-semibold text-indigo-700 underline"
+                                                            >
+                                                                buka halaman login {oauthActivePreset}
+                                                            </a>
+                                                            ), lalu tempel URL redirect atau <code className="font-mono">code</code> di bawah:
+                                                        </p>
+                                                        <input
+                                                            value={oauthCodeInput}
+                                                            onChange={(e) => setOauthCodeInput(e.target.value)}
+                                                            placeholder="Tempel authorization code atau redirect URL..."
+                                                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                                                        />
+                                                    </>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    disabled={oauthLoading}
+                                                    onClick={handleExchangeConsumerOAuth}
+                                                    className="w-full rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                                                >
+                                                    Selesaikan &amp; Simpan Token OAuth
+                                                </button>
+                                            </div>
+                                        )}
                                         <button
                                             type="button"
                                             disabled={oauthLoading}
@@ -1791,12 +2075,10 @@ export default function Dashboard({
                                     </p>
                                 ) : (
                                     gatewayKeys.map((k) => {
-                                        const pct = Math.min(
-                                            100,
-                                            k.daily_token_limit > 0
-                                                ? Math.round((k.tokens_used_today / k.daily_token_limit) * 100)
-                                                : 0,
-                                        );
+                                        const isUnlimited = k.daily_token_limit <= 0;
+                                        const pct = isUnlimited
+                                            ? 0
+                                            : Math.min(100, Math.round((k.tokens_used_today / k.daily_token_limit) * 100));
                                         return (
                                             <div key={k.id} className="rounded-lg border border-slate-200 px-3 py-2.5">
                                                 <div className="flex items-center justify-between gap-3">
@@ -1808,11 +2090,18 @@ export default function Dashboard({
                                                             <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
                                                                 {k.key_prefix}...
                                                             </code>
+                                                            {isUnlimited && (
+                                                                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                                                    Unlimited
+                                                                </span>
+                                                            )}
                                                         </div>
                                                         <p className="text-xs tabular-nums text-slate-600">
                                                             Kuota: {k.tokens_used_today.toLocaleString()} /{' '}
-                                                            {k.daily_token_limit.toLocaleString()} token ({pct}%)
-                                                            {' · '}RPM: {k.rpm_limit ?? 60}
+                                                            {isUnlimited
+                                                                ? 'Unlimited'
+                                                                : `${k.daily_token_limit.toLocaleString()} token (${pct}%)`}
+                                                            {' · '}RPM: {k.rpm_limit === 0 ? 'Unlimited' : (k.rpm_limit ?? 60)}
                                                             {k.allowed_providers ? ` · Providers: ${k.allowed_providers}` : ''}
                                                             {k.allowed_models ? ` · Models: ${k.allowed_models}` : ''}
                                                         </p>
@@ -1854,15 +2143,28 @@ export default function Dashboard({
                                     onChange={(e) => setKeyName(e.target.value)}
                                     className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
                                 />
-                                <input
-                                    required
-                                    type="number"
-                                    min={100}
-                                    placeholder="Limit Token/Hari"
-                                    value={dailyLimit}
-                                    onChange={(e) => setDailyLimit(Number(e.target.value))}
-                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs"
-                                />
+                                <div className="flex items-center gap-1.5">
+                                    <input
+                                        required
+                                        type="number"
+                                        min={0}
+                                        placeholder="Limit Token/Hari (0 = unlimited)"
+                                        value={dailyLimit}
+                                        onChange={(e) => setDailyLimit(Number(e.target.value))}
+                                        className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setDailyLimit(0)}
+                                        className={`shrink-0 rounded-md border px-2 py-1.5 text-[11px] font-semibold ${
+                                            dailyLimit === 0
+                                                ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                                        }`}
+                                    >
+                                        Unlimited
+                                    </button>
+                                </div>
                                 <input
                                     type="number"
                                     min={0}

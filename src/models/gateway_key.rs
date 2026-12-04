@@ -31,7 +31,7 @@ pub struct GatewayKey {
 
 impl GatewayKey {
     pub fn has_quota_remaining(&self) -> bool {
-        self.tokens_used_today < self.daily_token_limit
+        self.daily_token_limit <= 0 || self.tokens_used_today < self.daily_token_limit
     }
 
     pub fn parsed_allowlist(raw: Option<&str>) -> Vec<String> {

@@ -13,7 +13,7 @@ use crate::support::generate_gateway_token;
 pub struct StoreGatewayKey {
     #[validate(required, max_length(100))]
     pub name: String,
-    #[validate(min_value(100))]
+    #[validate(min_value(0))]
     pub daily_token_limit: Option<i64>,
     #[validate(min_value(0))]
     pub rpm_limit: Option<i64>,
@@ -26,7 +26,7 @@ pub struct StoreGatewayKey {
 pub struct UpdateGatewayKey {
     #[validate(max_length(100))]
     pub name: Option<String>,
-    #[validate(min_value(100))]
+    #[validate(min_value(0))]
     pub daily_token_limit: Option<i64>,
     #[validate(min_value(0))]
     pub rpm_limit: Option<i64>,
@@ -116,12 +116,18 @@ pub async fn usage(request: Request) -> laravel::Result<Response> {
             .into_response());
     };
 
-    let remaining = (key.daily_token_limit - key.tokens_used_today).max(0);
+    let is_unlimited = key.daily_token_limit <= 0;
+    let remaining: Option<i64> = if is_unlimited {
+        None
+    } else {
+        Some((key.daily_token_limit - key.tokens_used_today).max(0))
+    };
     Ok(Json(json!({
         "id": key.id,
         "name": key.name,
         "key_prefix": key.key_prefix,
         "daily_token_limit": key.daily_token_limit,
+        "is_unlimited": is_unlimited,
         "tokens_used_today": key.tokens_used_today,
         "remaining_tokens": remaining,
         "rpm_limit": key.rpm_limit,

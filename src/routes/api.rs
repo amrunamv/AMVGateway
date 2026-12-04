@@ -21,6 +21,7 @@ pub fn routes(route: &mut Router) {
     route.get("/providers", providers::index);
     route.post("/providers", providers::store);
     route.post("/providers/oauth/start", providers::oauth_start);
+    route.post("/providers/oauth/exchange", providers::oauth_exchange);
     route.post("/providers/{provider}/test", providers::test_connection);
     route.post("/providers/{provider}/sync-models", providers::sync_models_endpoint);
     route.patch("/providers/{provider}", providers::update);

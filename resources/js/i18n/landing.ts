@@ -115,7 +115,7 @@ export const TRANSLATIONS: Record<
             tabGit: 'Manual Git Clone',
         },
         providers: {
-            title: '20+ Provider AI yang Didukung',
+            title: '42+ Provider AI yang Didukung',
             subtitle: 'Rutekan permintaan ke berbagai model cloud maupun lokal dari satu endpoint terpadu.',
         },
         quickstart: {
@@ -276,7 +276,7 @@ export const TRANSLATIONS: Record<
             tabGit: 'Manual Git Clone',
         },
         providers: {
-            title: '20+ Supported AI Providers',
+            title: '42+ Supported AI Providers',
             subtitle: 'Route seamlessly across cloud and local AI models from one unified endpoint.',
         },
         quickstart: {
@@ -437,7 +437,7 @@ export const TRANSLATIONS: Record<
             tabGit: '手动 Git 克隆',
         },
         providers: {
-            title: '支持 20+ 主流 AI 模型提供商',
+            title: '支持 42+ 主流与本地 AI 模型提供商',
             subtitle: '通过单一统一接口无缝路由云端与本地大模型。',
         },
         quickstart: {

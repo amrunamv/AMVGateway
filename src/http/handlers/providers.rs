@@ -345,7 +345,124 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
             url_encode(&callback_with_state),
             url_encode(&challenge),
         );
-        return Ok(Json(json!({ "authorize_url": authorize_url, "redirect_uri": callback_with_state })));
+        return Ok(Json(json!({ "authorize_url": authorize_url, "redirect_uri": callback_with_state, "state": state, "preset": "openrouter", "mode": "redirect" })));
+    }
+
+    if matches!(preset.as_str(), "codex" | "claude" | "copilot") {
+        let verifier = laravel::str::random(64);
+        let challenge = pkce_challenge_s256(&verifier);
+        let now = now_epoch_secs();
+
+        if preset == "copilot" {
+            let client_id = form
+                .oauth_client_id
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "Iv1.b507a08c87ecfe98".to_string());
+            let body = format!("client_id={}&scope=read:user", url_encode(&client_id));
+            let resp = client::post("https://github.com/login/device/code")
+                .header("Accept", "application/json")
+                .body(body, "application/x-www-form-urlencoded")
+                .send()
+                .await
+                .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "message": format!("Gagal meminta device code GitHub Copilot: {e}") }))))?;
+            let dev_json: Value = resp
+                .json()
+                .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "message": format!("Respon device code Copilot tidak valid: {e}") }))))?;
+            let Some(device_code) = dev_json["device_code"].as_str().map(ToString::to_string) else {
+                return Err((StatusCode::BAD_GATEWAY, Json(json!({ "message": dev_json["error_description"].as_str().unwrap_or("Gagal memulai GitHub Copilot Device Flow.") }))));
+            };
+            if let Ok(mut guard) = oauth_store().write() {
+                guard.retain(|_, v| now - v.created_at <= 600);
+                guard.insert(
+                    state.clone(),
+                    PendingOAuth {
+                        name: form.name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "GitHub Copilot".to_string()),
+                        slug: form.slug.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "copilot".to_string()),
+                        base_url: form.base_url.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "https://api.githubcopilot.com".to_string()),
+                        default_model: form.default_model.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "gpt-4o".to_string()),
+                        priority: form.priority.unwrap_or(15),
+                        oauth_client_id: client_id,
+                        oauth_client_secret: String::new(),
+                        token_url: "https://github.com/login/oauth/access_token".to_string(),
+                        redirect_uri: String::new(),
+                        preset: "copilot".to_string(),
+                        code_verifier: Some(device_code.clone()),
+                        created_at: now,
+                    },
+                );
+            }
+            return Ok(Json(json!({
+                "mode": "device_code",
+                "preset": "copilot",
+                "state": state,
+                "device_code": device_code,
+                "user_code": dev_json["user_code"],
+                "verification_uri": dev_json["verification_uri"].as_str().unwrap_or("https://github.com/login/device"),
+            })));
+        }
+
+        let (def_name, def_slug, def_base, def_model, def_cid, auth_base, tok_url, def_redirect, def_scope) = if preset == "codex" {
+            (
+                "OpenAI Codex (ChatGPT OAuth)",
+                "codex",
+                "https://chatgpt.com/backend-api/codex/responses",
+                "gpt-5.3-codex",
+                "app_EMoamEEZ73f0CkXaXp7hrann",
+                "https://auth.openai.com/oauth/authorize",
+                "https://auth.openai.com/oauth/token",
+                "http://localhost:1455/auth/callback",
+                "openid profile email offline_access",
+            )
+        } else {
+            (
+                "Anthropic Claude (Pro/Max OAuth)",
+                "claude-oauth",
+                "https://api.anthropic.com/v1",
+                "claude-sonnet-4-20250514",
+                "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+                "https://claude.ai/oauth/authorize",
+                "https://console.anthropic.com/v1/oauth/token",
+                "https://console.anthropic.com/oauth/code/callback",
+                "org:create_api_key user:profile user:inference",
+            )
+        };
+        let client_id = form.oauth_client_id.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| def_cid.to_string());
+        let custom_redirect = form.auth_url.filter(|_| false).unwrap_or_else(|| def_redirect.to_string());
+        if let Ok(mut guard) = oauth_store().write() {
+            guard.retain(|_, v| now - v.created_at <= 600);
+            guard.insert(
+                state.clone(),
+                PendingOAuth {
+                    name: form.name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| def_name.to_string()),
+                    slug: form.slug.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| def_slug.to_string()),
+                    base_url: form.base_url.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| def_base.to_string()),
+                    default_model: form.default_model.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| def_model.to_string()),
+                    priority: form.priority.unwrap_or(10),
+                    oauth_client_id: client_id.clone(),
+                    oauth_client_secret: String::new(),
+                    token_url: tok_url.to_string(),
+                    redirect_uri: custom_redirect.clone(),
+                    preset: preset.clone(),
+                    code_verifier: Some(verifier),
+                    created_at: now,
+                },
+            );
+        }
+        let authorize_url = format!(
+            "{auth_base}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}",
+            url_encode(&client_id),
+            url_encode(&custom_redirect),
+            url_encode(def_scope),
+            url_encode(&challenge),
+            url_encode(&state),
+        );
+        return Ok(Json(json!({
+            "mode": "pkce_paste",
+            "preset": preset,
+            "state": state,
+            "authorize_url": authorize_url,
+            "redirect_uri": custom_redirect,
+        })));
     }
 
     let name = form.name.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
@@ -423,6 +540,20 @@ pub async fn oauth_start(Valid(form): Valid<OAuthStartInput>) -> Result<Json<Val
     ))
 }
 
+fn oauth_token_url_for_provider(provider: &Provider) -> &'static str {
+    let slug = provider.slug.to_ascii_lowercase();
+    let base = provider.base_url.to_ascii_lowercase();
+    if slug.contains("codex") || base.contains("chatgpt.com") || base.contains("openai.com") {
+        "https://auth.openai.com/oauth/token"
+    } else if slug.contains("claude") || base.contains("anthropic.com") {
+        "https://console.anthropic.com/v1/oauth/token"
+    } else if slug.contains("copilot") || base.contains("githubcopilot.com") {
+        "https://github.com/login/oauth/access_token"
+    } else {
+        "https://oauth2.googleapis.com/token"
+    }
+}
+
 pub async fn refresh_provider_token_if_needed(provider: &mut Provider) {
     if provider.auth_type != "oauth" {
         return;
@@ -433,22 +564,24 @@ pub async fn refresh_provider_token_if_needed(provider: &mut Provider) {
     if expires_at > now_epoch_secs() + 60 {
         return;
     }
-    let (Some(refresh_tok), Some(client_id), Some(client_secret)) = (
+    let (Some(refresh_tok), Some(client_id)) = (
         provider.refresh_token.as_deref(),
         provider.oauth_client_id.as_deref(),
-        provider.oauth_client_secret.as_deref(),
     ) else {
         return;
     };
 
-    let form_body = format!(
-        "refresh_token={}&client_id={}&client_secret={}&grant_type=refresh_token",
+    let mut form_body = format!(
+        "refresh_token={}&client_id={}&grant_type=refresh_token",
         url_encode(refresh_tok),
         url_encode(client_id),
-        url_encode(client_secret),
     );
+    if let Some(secret) = provider.oauth_client_secret.as_deref().filter(|s| !s.trim().is_empty()) {
+        form_body.push_str(&format!("&client_secret={}", url_encode(secret)));
+    }
 
-    let Ok(resp) = client::post("https://oauth2.googleapis.com/token")
+    let Ok(resp) = client::post(oauth_token_url_for_provider(provider))
+        .header("Accept", "application/json")
         .body(form_body, "application/x-www-form-urlencoded")
         .send()
         .await
@@ -717,4 +850,169 @@ pub async fn oauth_callback(request: Request) -> Response {
     (StatusCode::FOUND, "")
         .with_header("location", "/console?oauth=connected")
         .into_response()
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct OAuthExchangeInput {
+    pub state: Option<String>,
+    pub code: Option<String>,
+    pub access_token: Option<String>,
+    pub refresh_token: Option<String>,
+    pub preset: Option<String>,
+    pub name: Option<String>,
+    pub slug: Option<String>,
+    pub base_url: Option<String>,
+    pub default_model: Option<String>,
+    pub priority: Option<i64>,
+}
+
+pub async fn oauth_exchange(Valid(form): Valid<OAuthExchangeInput>) -> Result<Json<Provider>, (StatusCode, Json<Value>)> {
+    if let Some(direct_access) = form.access_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let slug = form.slug.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "consumer-oauth".to_string());
+        let name = form.name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| slug.clone());
+        let base_url = form.base_url.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "https://api.openai.com/v1".to_string());
+        let default_model = form.default_model.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "gpt-4o-mini".to_string());
+        let refresh = form.refresh_token.filter(|s| !s.trim().is_empty());
+        let expires_at = now_epoch_secs() + 3600;
+        let saved = if let Ok(Some(mut existing)) = Provider::query().filter(Provider::slug.eq(slug.as_str())).first().await {
+            let _ = update!(existing {
+                api_key: Some(direct_access.to_string()),
+                refresh_token: refresh.or_else(|| existing.refresh_token.clone()),
+                token_expires_at: Some(expires_at),
+                auth_type: "oauth".to_string(),
+                auth_status: "connected".to_string(),
+                is_active: true,
+            })
+            .await;
+            existing
+        } else {
+            create!(Provider {
+                name,
+                slug,
+                base_url,
+                api_key: Some(direct_access.to_string()),
+                default_model,
+                priority: form.priority.unwrap_or(10),
+                is_active: true,
+                auth_type: "oauth".to_string(),
+                refresh_token: refresh,
+                oauth_client_id: None,
+                oauth_client_secret: None,
+                token_expires_at: Some(expires_at),
+                auth_status: "connected".to_string(),
+            })
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "message": format!("Gagal menyimpan provider: {e}") }))))?
+        };
+        return Ok(Json(saved));
+    }
+
+    let state = form.state.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "Parameter state OAuth wajib diisi." })))
+    })?;
+    let pending = oauth_store()
+        .write()
+        .ok()
+        .and_then(|mut g| g.remove(&state))
+        .ok_or_else(|| {
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "Sesi OAuth kedaluwarsa atau tidak ditemukan. Ulangi login." })))
+        })?;
+
+    let mut form_body = if pending.preset == "copilot" {
+        let dev_code = pending.code_verifier.as_deref().unwrap_or("");
+        format!(
+            "client_id={}&device_code={}&grant_type=urn:ietf:params:oauth:grant-type:device_code",
+            url_encode(&pending.oauth_client_id),
+            url_encode(dev_code),
+        )
+    } else {
+        let raw_code = form.code.as_deref().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "message": "Authorization code wajib diisi." })))
+        })?;
+        // Support pasting full redirect URL or `code#state`
+        let clean_code = raw_code
+            .split("code=")
+            .nth(1)
+            .unwrap_or(raw_code)
+            .split('&')
+            .next()
+            .unwrap_or(raw_code)
+            .split('#')
+            .next()
+            .unwrap_or(raw_code)
+            .trim();
+        let verifier = pending.code_verifier.as_deref().unwrap_or("");
+        format!(
+            "grant_type=authorization_code&client_id={}&code={}&redirect_uri={}&code_verifier={}",
+            url_encode(&pending.oauth_client_id),
+            url_encode(clean_code),
+            url_encode(&pending.redirect_uri),
+            url_encode(verifier),
+        )
+    };
+    if !pending.oauth_client_secret.is_empty() {
+        form_body.push_str(&format!("&client_secret={}", url_encode(&pending.oauth_client_secret)));
+    }
+
+    let resp = client::post(&pending.token_url)
+        .header("Accept", "application/json")
+        .body(form_body, "application/x-www-form-urlencoded")
+        .send()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "message": format!("Gagal menukar token OAuth: {e}") }))))?;
+
+    let token_json: Value = resp
+        .json()
+        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "message": format!("Respon token OAuth tidak valid: {e}") }))))?;
+    let Some(access_token) = token_json["access_token"].as_str().map(ToString::to_string) else {
+        let msg = token_json["error_description"]
+            .as_str()
+            .or_else(|| token_json["error"].as_str())
+            .unwrap_or("Token OAuth belum tersedia atau otorisasi ditolak.");
+        return Err((StatusCode::BAD_GATEWAY, Json(json!({ "message": msg }))));
+    };
+
+    let refresh_token = token_json["refresh_token"].as_str().map(ToString::to_string);
+    let expires_in = token_json["expires_in"].as_i64().unwrap_or(3600);
+    let expires_at = now_epoch_secs() + expires_in;
+
+    let saved = if let Ok(Some(mut existing)) = Provider::query()
+        .filter(Provider::slug.eq(pending.slug.as_str()))
+        .first()
+        .await
+    {
+        let _ = update!(existing {
+            api_key: Some(access_token),
+            refresh_token: refresh_token.or_else(|| existing.refresh_token.clone()),
+            oauth_client_id: Some(pending.oauth_client_id),
+            oauth_client_secret: (!pending.oauth_client_secret.is_empty()).then_some(pending.oauth_client_secret),
+            token_expires_at: Some(expires_at),
+            auth_type: "oauth".to_string(),
+            auth_status: "connected".to_string(),
+            is_active: true,
+        })
+        .await;
+        existing
+    } else {
+        create!(Provider {
+            name: pending.name,
+            slug: pending.slug,
+            base_url: pending.base_url,
+            api_key: Some(access_token),
+            default_model: pending.default_model,
+            priority: pending.priority,
+            is_active: true,
+            auth_type: "oauth".to_string(),
+            refresh_token,
+            oauth_client_id: Some(pending.oauth_client_id),
+            oauth_client_secret: (!pending.oauth_client_secret.is_empty()).then_some(pending.oauth_client_secret),
+            token_expires_at: Some(expires_at),
+            auth_status: "connected".to_string(),
+        })
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "message": format!("Gagal menyimpan provider OAuth: {e}") }))))?
+    };
+
+    Ok(Json(saved))
 }

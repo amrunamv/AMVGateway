@@ -490,3 +490,131 @@ async fn openrouter_pkce_oauth_start_generates_authorize_url(app: Application) {
     assert!(auth_url.starts_with("https://openrouter.ai/auth?callback_url="));
     assert!(auth_url.contains("code_challenge_method=S256"));
 }
+
+#[laravel::test]
+async fn gateway_key_zero_daily_limit_is_unlimited(app: Application) {
+    let created = app
+        .post("/api/keys")
+        .json(json!({
+            "name": "Unlimited Key",
+            "daily_token_limit": 0,
+            "rpm_limit": 0
+        }))
+        .await;
+    created.assert_status(201);
+    let created_json: serde_json::Value = created.json();
+    let plain_token = created_json["plain_token"].as_str().unwrap().to_string();
+    let key_id = created_json["key"]["id"].as_i64().unwrap();
+    assert_eq!(created_json["key"]["daily_token_limit"], 0);
+
+    let key = GatewayKey::find(key_id).await.unwrap().unwrap();
+    assert!(key.has_quota_remaining());
+
+    let usage = app
+        .get("/api/v1/usage")
+        .header("authorization", format!("Bearer {plain_token}"))
+        .await;
+    usage.assert_ok();
+    let usage_json: serde_json::Value = usage.json();
+    assert_eq!(usage_json["daily_token_limit"], 0);
+    assert_eq!(usage_json["is_unlimited"], true);
+    assert!(usage_json["remaining_tokens"].is_null());
+}
+
+#[laravel::test]
+async fn consumer_oauth_presets_and_rtk_token_saver_work(app: Application) {
+    let codex = app
+        .post("/api/providers/oauth/start")
+        .json(json!({ "preset": "codex" }))
+        .await;
+    codex.assert_ok();
+    let codex_json: serde_json::Value = codex.json();
+    assert_eq!(codex_json["mode"], "pkce_paste");
+    assert!(codex_json["authorize_url"]
+        .as_str()
+        .unwrap_or("")
+        .starts_with("https://auth.openai.com/oauth/authorize?"));
+
+    let claude = app
+        .post("/api/providers/oauth/start")
+        .json(json!({ "preset": "claude" }))
+        .await;
+    claude.assert_ok();
+    let claude_json: serde_json::Value = claude.json();
+    assert!(claude_json["authorize_url"]
+        .as_str()
+        .unwrap_or("")
+        .starts_with("https://claude.ai/oauth/authorize?"));
+
+    // Test RTK Token Saver plugin compressing oversized unified diff before forwarding
+    let http = client::fake().with(
+        "rtk.example.test/v1/chat/completions",
+        json!({
+            "id": "chatcmpl-rtk",
+            "model": "gpt-4o-mini",
+            "choices": [{ "index": 0, "message": { "role": "assistant", "content": "ok" }, "finish_reason": "stop" }],
+            "usage": { "prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25 }
+        }),
+    );
+
+    create!(Provider {
+        name: "RTK Upstream".to_string(),
+        slug: "rtk-upstream".to_string(),
+        base_url: "https://rtk.example.test/v1".to_string(),
+        api_key: Some("sk-rtk".to_string()),
+        default_model: "gpt-4o-mini".to_string(),
+        priority: 1,
+        is_active: true,
+        auth_type: "api_key".to_string(),
+        auth_status: "configured".to_string(),
+    })
+    .await
+    .unwrap();
+
+    create!(app::models::Plugin {
+        name: "RTK Token Saver".to_string(),
+        slug: "rtk-token-saver".to_string(),
+        version: "1.0.0".to_string(),
+        source: "catalog".to_string(),
+        hook: "pre_request".to_string(),
+        description: "RTK Token Saver".to_string(),
+        config_json: json!({ "max_lines": 40, "min_chars": 400 }).to_string(),
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    let raw_token = "amv_rtk_test_key_123456";
+    create!(GatewayKey {
+        name: "RTK Client".to_string(),
+        key_prefix: "amv_rtk_test".to_string(),
+        key_hash: sha256_hex(raw_token),
+        daily_token_limit: 0,
+        tokens_used_today: 0,
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    let mut big_diff = String::from("diff --git a/src/main.rs b/src/main.rs\n@@ -1,200 +1,200 @@\n");
+    for i in 0..160 {
+        big_diff.push_str(&format!(" unchanged context line number {i} with padding text\n"));
+    }
+    big_diff.push_str("+added important line\n");
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {raw_token}"))
+        .json(json!({
+            "model": "gpt-4o-mini",
+            "messages": [{ "role": "user", "content": big_diff }]
+        }))
+        .await
+        .assert_ok();
+
+    http.assert_sent_count(1);
+    http.assert_sent(|req| {
+        let body = String::from_utf8_lossy(req.body());
+        body.contains("+added important line")
+            && !body.contains("unchanged context line number 150")
+    });
+}

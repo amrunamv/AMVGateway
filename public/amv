@@ -1948,6 +1948,39 @@ def run_diagnostics(rel_path: str, root: str, fast_only: bool = False) -> str:
         return "" if fast_only else f"Gagal menjalankan diagnostics: {exc}"
 
 
+def compress_tool_output_rtk(text: str, max_lines: int = 140, max_chars: int = 6000) -> str:
+    """RTK Token Saver: compress verbose git diffs, directory trees, and logs while keeping important lines."""
+    if not text or (len(text) <= 1800 and text.count("\n") <= max_lines):
+        return text
+    lines = text.splitlines()
+    is_diff = any(l.startswith(("diff --git ", "@@ ")) for l in lines[:80])
+    if is_diff:
+        filtered = []
+        ctx_run = 0
+        for line in lines:
+            if line.startswith(("diff --git ", "index ", "--- ", "+++ ", "@@ ", "+", "-")):
+                ctx_run = 0
+                filtered.append(line)
+            else:
+                ctx_run += 1
+                if ctx_run <= 1:
+                    filtered.append(line)
+    else:
+        filtered = [l for l in lines if l.strip()]
+
+    if len(filtered) > max_lines:
+        head = max_lines // 2
+        tail = max_lines - head
+        omitted = len(filtered) - (head + tail)
+        filtered = filtered[:head] + [f"[... RTK Token Saver: {omitted} lines omitted ...]"] + filtered[-tail:]
+
+    out = "\n".join(filtered)
+    if len(out) > max_chars:
+        half = (max_chars - 64) // 2
+        out = out[:half] + "\n[... RTK Token Saver: truncated middle ...]\n" + out[-half:]
+    return out
+
+
 def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
     global ACTIVE_DIR
     mutating = name in ("write_file", "edit_file", "multi_edit", "delete_file", "run_command")
@@ -2402,9 +2435,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 text=True,
                 timeout=90,
             )
-            combined = (proc.stdout + proc.stderr).strip()
-            if len(combined) > 6000:
-                combined = combined[:6000] + "\n...(truncated)"
+            combined = compress_tool_output_rtk((proc.stdout + proc.stderr).strip())
             ok_post, msg_post = run_hooks("post_tool", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": ""})
             if msg_post:
                 print(f"  {DIM}{msg_post}{RESET}")
@@ -3865,7 +3896,16 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 if text == "/usage":
                     try:
                         info = fetch_gateway_json("usage")
-                        history.append({"role": "assistant", "content": f"Kuota Key ({info.get('name', '-')}): {info.get('tokens_used_today', 0):,} / {info.get('daily_token_limit', 0):,} token (sisa {info.get('remaining_tokens', 0):,}, RPM {info.get('rpm_limit', 60)})"})
+                        lim = info.get("daily_token_limit", 0)
+                        used = info.get("tokens_used_today", 0)
+                        rem = info.get("remaining_tokens")
+                        if lim <= 0 or info.get("is_unlimited"):
+                            quota_str = f"{used:,} / Unlimited"
+                        else:
+                            quota_str = f"{used:,} / {lim:,} token (sisa {int(rem or 0):,})"
+                        rpm = info.get("rpm_limit", 60)
+                        rpm_str = "Unlimited" if rpm == 0 else str(rpm)
+                        history.append({"role": "assistant", "content": f"Kuota Key ({info.get('name', '-')}): {quota_str}, RPM {rpm_str}"})
                     except Exception as exc:
                         history.append({"role": "assistant", "content": f"Gagal memuat kuota: {exc}"})
                     history_ver += 1
@@ -4724,14 +4764,15 @@ def main() -> int:
                     info = fetch_gateway_json("usage")
                     used = info.get("tokens_used_today", 0)
                     limit = info.get("daily_token_limit", 0)
-                    rem = info.get("remaining_tokens", 0)
+                    rem = info.get("remaining_tokens")
+                    is_unlim = limit <= 0 or info.get("is_unlimited")
                     rpm = info.get("rpm_limit", 60)
                     ap = ", ".join(info.get("allowed_providers") or []) or "semua"
                     am = ", ".join(info.get("allowed_models") or []) or "semua"
                     print(f"\n  {BOLD}Kuota & Penggunaan Gateway Key ({info.get('name', '-')}):{RESET}")
-                    print(f"    • Terpakai Hari Ini : {CYAN}{used:,}{RESET} / {limit:,} token")
-                    print(f"    • Sisa Kuota        : {GREEN}{rem:,}{RESET} token")
-                    print(f"    • Batas RPM         : {CYAN}{rpm}{RESET} req/menit")
+                    print(f"    • Terpakai Hari Ini : {CYAN}{used:,}{RESET} / {'Unlimited' if is_unlim else f'{limit:,} token'}")
+                    print(f"    • Sisa Kuota        : {GREEN}{'Unlimited' if is_unlim else f'{int(rem or 0):,} token'}{RESET}")
+                    print(f"    • Batas RPM         : {CYAN}{'Unlimited' if rpm == 0 else f'{rpm} req/menit'}{RESET}")
                     print(f"    • Provider Diizinkan: {DIM}{ap}{RESET}")
                     print(f"    • Model Diizinkan   : {DIM}{am}{RESET}\n")
                 except Exception as exc:
