@@ -1427,7 +1427,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             os.chdir(ACTIVE_DIR)
             record_recent_dir(ACTIVE_DIR)
             ctx = detect_workspace_context(ACTIVE_DIR)
-            print(f"  {CYAN}📁 Fokus pindah ke: {BOLD}{ACTIVE_DIR}{RESET} {DIM}({', '.join(ctx['stacks'])}){RESET}")
+            print(f"  {CYAN}▸ Fokus pindah ke: {BOLD}{ACTIVE_DIR}{RESET} {DIM}({', '.join(ctx['stacks'])}){RESET}")
             return f"Workspace berpindah ke {ACTIVE_DIR} (stack: {', '.join(ctx['stacks'])}).", auto_approve
 
         if name == "list_files":
@@ -1445,7 +1445,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                         break
                 if len(out) >= 250:
                     break
-            print(f"  {DIM}📂 list_files({args.get('path', '.')}) -> {len(out)} item{RESET}")
+            print(f"  {DIM}• list_files({args.get('path', '.')}) -> {len(out)} item{RESET}")
             return "\n".join(out) if out else "(direktori kosong)", auto_approve
 
         if name == "search_text":
@@ -1470,7 +1470,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                         break
                 if len(matches) >= 80:
                     break
-            print(f"  {DIM}🔍 search_text({pattern}) -> {len(matches)} cocok{RESET}")
+            print(f"  {DIM}• search_text({pattern}) -> {len(matches)} cocok{RESET}")
             return "\n".join(matches) if matches else "Tidak ada hasil yang cocok.", auto_approve
 
         if name == "git_status_diff":
@@ -1482,7 +1482,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 text=True,
                 timeout=10,
             )
-            print(f"  {DIM}🔀 git_status_diff(){RESET}")
+            print(f"  {DIM}• git_status_diff(){RESET}")
             return (st.stdout + st.stderr).strip() or "Bukan repositori git.", auto_approve
 
         if name == "query_memory":
@@ -1496,7 +1496,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 for s in syms
                 if q in s["name"].lower() or q in s["file"].lower()
             ]
-            print(f"  {DIM}🧠 query_memory({q}) -> {len(hits)} simbol{RESET}")
+            print(f"  {DIM}• query_memory({q}) -> {len(hits)} simbol{RESET}")
             return "\n".join(hits[:60]) if hits else "Tidak ada simbol yang cocok di codebase memory.", auto_approve
 
         if name == "save_artifact":
@@ -1506,7 +1506,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             ap = os.path.join(adir, raw_name)
             with open(ap, "w", encoding="utf-8") as fh:
                 fh.write(str(args.get("content", "")))
-            print(f"  {GREEN}💾 save_artifact(.amv/artifacts/{raw_name}){RESET}")
+            print(f"  {GREEN}✓ save_artifact(.amv/artifacts/{raw_name}){RESET}")
             return f"Artifak tersimpan di .amv/artifacts/{raw_name}", auto_approve
 
         if name == "read_artifact":
@@ -1516,12 +1516,12 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 return f"Artifak tidak ditemukan: {raw_name}", auto_approve
             with open(ap, "r", encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
-            print(f"  {DIM}📄 read_artifact(.amv/artifacts/{raw_name}){RESET}")
+            print(f"  {DIM}• read_artifact(.amv/artifacts/{raw_name}){RESET}")
             return text[:6000], auto_approve
 
         if name == "list_artifacts":
             arts = list_workspace_artifacts(ACTIVE_DIR)
-            print(f"  {DIM}📚 list_artifacts -> {len(arts)} artifak{RESET}")
+            print(f"  {DIM}• list_artifacts -> {len(arts)} artifak{RESET}")
             if not arts:
                 return "(belum ada artifak tersimpan di .amv/artifacts/)", auto_approve
             return "\n".join(f"- {a['name']} ({a['size']} bytes)" for a in arts), auto_approve
@@ -1530,7 +1530,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             query = str(args["query"]).strip()
             max_results = max(1, min(12, int(args.get("max_results", 6))))
             results = perform_web_search(query, max_results=max_results)
-            print(f"  {DIM}🔍 search_web({query}) -> {len(results)} hasil{RESET}")
+            print(f"  {DIM}• search_web({query}) -> {len(results)} hasil{RESET}")
             if not results:
                 return f"Tidak ada hasil pencarian web ditemukan untuk: {query}", auto_approve
             lines = []
@@ -1546,7 +1546,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             req = urllib.request.Request(url, headers={"User-Agent": f"AMVGateway-CLI/{CLI_VERSION}"})
             with urllib.request.urlopen(req, timeout=15) as resp:
                 text = resp.read().decode("utf-8", errors="replace")
-            print(f"  {DIM}🌐 fetch_url({url}) -> {len(text)} chars{RESET}")
+            print(f"  {DIM}• fetch_url({url}) -> {len(text)} chars{RESET}")
             return text[:6000] + ("\n...(truncated)" if len(text) > 6000 else ""), auto_approve
 
         if name == "read_file":
@@ -1557,7 +1557,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             start = max(1, int(args.get("start_line", 1)))
             end = min(len(lines), int(args.get("end_line", min(len(lines), start + 249))))
             snippet = "".join(f"{i}: {lines[i - 1]}" for i in range(start, end + 1))
-            print(f"  {DIM}📖 read_file({args['path']} L{start}-{end}){RESET}")
+            print(f"  {DIM}• read_file({args['path']} L{start}-{end}){RESET}")
             return snippet or "(file kosong)", auto_approve
 
         if name == "write_file":
@@ -1654,7 +1654,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                         break
                 if len(matches) >= 100:
                     break
-            print(f"  {DIM}🔍 grep_search({pattern}) -> {len(matches)} baris{RESET}")
+            print(f"  {DIM}• grep_search({pattern}) -> {len(matches)} baris{RESET}")
             return "\n".join(matches) if matches else "Tidak ada hasil regex yang cocok.", auto_approve
 
         if name == "find_files":
@@ -1671,13 +1671,13 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                             break
                 if len(found) >= 200:
                     break
-            print(f"  {DIM}🗂 find_files({pattern}) -> {len(found)} file{RESET}")
+            print(f"  {DIM}• find_files({pattern}) -> {len(found)} file{RESET}")
             return "\n".join(found) if found else "Tidak ada file yang cocok.", auto_approve
 
         if name.startswith("mcp__") and name in MCP_TOOL_MAP:
             srv_name, real_tool = MCP_TOOL_MAP[name]
             srv_cfg = load_mcp_servers(ACTIVE_DIR).get(srv_name, {})
-            print(f"  {CYAN}🔌 mcp:{srv_name}.{real_tool}(){RESET}")
+            print(f"  {CYAN}▸ mcp:{srv_name}.{real_tool}(){RESET}")
             res = _mcp_request(srv_cfg, "tools/call", {"name": real_tool, "arguments": args}, timeout=30)
             content_blocks = res.get("content", [])
             text_out = "\n".join(
@@ -1745,7 +1745,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             sub_mode = str(args.get("mode") or "plan").lower()
             if mode == "plan" or sub_mode not in ("plan", "agent"):
                 sub_mode = "plan"
-            print(f"  {INDIGO}🤖 delegate_task ({sub_mode}): {sub_prompt[:70]}{RESET}")
+            print(f"  {INDIGO}▸ delegate_task ({sub_mode}): {sub_prompt[:70]}{RESET}")
             _SUBAGENT_DEPTH += 1
             try:
                 sub_content, *_ = run_agent_turn(
@@ -1790,7 +1790,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 return f"Diblokir demi keamanan: {danger}", auto_approve
             if args.get("background"):
                 job = start_background_job(cmd, ACTIVE_DIR)
-                print(f"  {CYAN}⏳ background job {job['id']} (pid={job['pid']}): {cmd}{RESET}")
+                print(f"  {CYAN}• background job {job['id']} (pid={job['pid']}): {cmd}{RESET}")
                 return f"Background job dimulai: id={job['id']} pid={job['pid']} log={job['log_path']}", auto_approve
             print(f"  {CYAN}⚡ run_command ({os.path.basename(ACTIVE_DIR)}): {cmd}{RESET}")
             proc = subprocess.run(
@@ -2202,6 +2202,8 @@ def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=N
     tc_acc: dict[int, dict] = {}
     used_model = model
     tokens = 0
+    thinking = ThinkingIndicator(f"Thinking ({model})")
+    thinking.start()
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
             used_provider = resp.headers.get("x-amv-provider", provider or "auto")
@@ -2220,12 +2222,14 @@ def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=N
                     delta = (ev.get("choices") or [{}])[0].get("delta") or {}
                     content_part = delta.get("content")
                     if content_part:
+                        thinking.stop()
                         if not chunks and sys.stdout.isatty():
                             sys.stdout.write(f"\n{PINK}{BOLD}amv{RESET} {DIM}({used_model}) ›{RESET} ")
                         sys.stdout.write(content_part)
                         sys.stdout.flush()
                         chunks.append(content_part)
                     for tc_delta in delta.get("tool_calls") or []:
+                        thinking.stop()
                         idx = int(tc_delta.get("index", 0))
                         slot = tc_acc.setdefault(
                             idx,
@@ -2256,6 +2260,8 @@ def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=N
     except urllib.error.HTTPError as e:
         err_body = e.read().decode("utf-8", errors="ignore")
         raise RuntimeError(f"HTTP {e.code}: {err_body}")
+    finally:
+        thinking.stop()
 
 
 def perform_self_update() -> int:
@@ -2283,38 +2289,58 @@ def perform_self_update() -> int:
         return 1
 
 
-def run_with_spinner(fn, label="AMVGateway sedang berpikir..."):
-    done = threading.Event()
-    result = {}
+class ThinkingIndicator:
+    FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+    PULSE = ("·  ", "·· ", "···", " ··", "  ·", "   ")
 
-    def worker():
-        try:
-            result["ok"] = fn()
-        except Exception as exc:
-            result["err"] = exc
-        finally:
-            done.set()
+    def __init__(self, label: str = "Thinking"):
+        self.label = label
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._stopped = False
 
-    t = threading.Thread(target=worker, daemon=True)
-    t.start()
+    def start(self) -> None:
+        if not sys.stdout.isatty():
+            return
+        self._stop.clear()
+        self._stopped = False
+        started = time.time()
 
-    frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-    i = 0
-    is_tty = sys.stdout.isatty()
-    while not done.is_set():
-        if is_tty:
-            sys.stdout.write(f"\r{CYAN}{frames[i % len(frames)]} {label}{RESET}")
+        def _loop():
+            i = 0
+            while not self._stop.is_set():
+                elapsed = time.time() - started
+                frame = self.FRAMES[i % len(self.FRAMES)]
+                pulse = self.PULSE[(i // 2) % len(self.PULSE)]
+                sys.stdout.write(
+                    f"\r{INDIGO}{frame}{RESET} {BOLD}{self.label}{RESET} {CYAN}{pulse}{RESET} {DIM}({elapsed:.1f}s){RESET}\033[K"
+                )
+                sys.stdout.flush()
+                i += 1
+                time.sleep(0.08)
+
+        self._thread = threading.Thread(target=_loop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        if self._stopped:
+            return
+        self._stopped = True
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=0.3)
+        if sys.stdout.isatty():
+            sys.stdout.write("\r\033[K")
             sys.stdout.flush()
-            i += 1
-        time.sleep(0.08)
 
-    if is_tty:
-        sys.stdout.write("\r\033[K")
-        sys.stdout.flush()
 
-    if "err" in result:
-        raise result["err"]
-    return result["ok"]
+def run_with_spinner(fn, label="Thinking"):
+    indicator = ThinkingIndicator(label)
+    indicator.start()
+    try:
+        return fn()
+    finally:
+        indicator.stop()
 
 
 def auto_compact_history(history: list, max_chars: int = 48000) -> bool:
@@ -2336,7 +2362,7 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
     global CURRENT_TURN_ID
     CURRENT_TURN_ID += 1
     if auto_compact_history(history):
-        print(f"  {DIM}🗜 Auto-compact: riwayat percakapan diringkas otomatis.{RESET}")
+        print(f"  {DIM}• Auto-compact: riwayat percakapan diringkas otomatis.{RESET}")
     ctx = detect_workspace_context(ACTIVE_DIR)
     idx_data = load_codebase_index(ACTIVE_DIR)
     arts = list_workspace_artifacts(ACTIVE_DIR)
