@@ -97,6 +97,28 @@ class AmvCliTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertIn("2.7.0", proc.stdout)
 
+    def test_dangerous_command_guard(self):
+        self.assertIsNotNone(self.cli._is_dangerous_command("rm -rf /"))
+        self.assertIsNotNone(self.cli._is_dangerous_command("sudo mkfs.ext4 /dev/sda1"))
+        self.assertIsNone(self.cli._is_dangerous_command("cargo test --release"))
+
+    def test_find_files_and_undo_turn_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = self.cli.ACTIVE_DIR
+            self.cli.ACTIVE_DIR = tmp
+            try:
+                os.makedirs(os.path.join(tmp, "src"), exist_ok=True)
+                with open(os.path.join(tmp, "src", "app.rs"), "w", encoding="utf-8") as fh:
+                    fh.write("fn main() {}\n")
+                out, _ = self.cli.execute_tool("find_files", {"pattern": "*.rs"}, "agent", True)
+                self.assertIn("app.rs", out)
+                self.cli.CURRENT_TURN_ID = 42
+                self.cli.UNDO_STACK.clear()
+                self.cli.push_undo_snapshot({"path": "a.txt", "existed": False, "content": ""})
+                self.assertEqual(self.cli.UNDO_STACK[-1]["turn_id"], 42)
+            finally:
+                self.cli.ACTIVE_DIR = old_dir
+
 
 if __name__ == "__main__":
     unittest.main()

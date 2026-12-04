@@ -517,12 +517,12 @@ def detect_workspace_context(root: str) -> dict:
             pass
 
     rules_excerpt = ""
-    for rule_file in ("AGENTS.md", "CLAUDE.md"):
+    for rule_file in ("AMV.md", "AGENTS.md", "CLAUDE.md", os.path.join(".amv", "rules.md")):
         rp = os.path.join(root, rule_file)
         if os.path.isfile(rp):
             try:
                 with open(rp, "r", encoding="utf-8", errors="ignore") as f:
-                    rules_excerpt = f.read(1500)
+                    rules_excerpt = f.read(3500)
                 break
             except Exception:
                 pass
@@ -731,6 +731,21 @@ READ_TOOLS = [
                     "path": {"type": "string", "description": "Relative directory path (default '.')"},
                     "glob": {"type": "string", "description": "Optional filename glob (e.g. '*.rs', '*.ts*')"},
                     "context": {"type": "integer", "description": "Context lines before/after match (default 0, max 3)"},
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "find_files",
+            "description": "Find files matching a glob pattern (e.g. '**/*.rs', '*.py') inside the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Glob pattern to match filenames or relative paths"},
+                    "path": {"type": "string", "description": "Relative base directory (default '.')"},
                 },
                 "required": ["pattern"],
             },
@@ -1162,6 +1177,22 @@ def discover_mcp_tools(root: str, force: bool = False) -> list:
     return tools
 
 
+def _is_dangerous_command(cmd: str) -> str | None:
+    low = " ".join(cmd.lower().split())
+    patterns = (
+        ("rm -rf /", "Penghapusan root filesystem (rm -rf /) diblokir."),
+        ("rm -rf /*", "Penghapusan root filesystem (rm -rf /*) diblokir."),
+        ("mkfs.", "Format disk (mkfs) diblokir."),
+        (":(){ :|:& };:", "Fork bomb diblokir."),
+        ("chmod -r 777 /", "Perubahan permission root (chmod -R 777 /) diblokir."),
+        ("dd if=/dev/zero of=/dev/sd", "Penulisan langsung ke block device diblokir."),
+    )
+    for pat, reason in patterns:
+        if pat in low:
+            return reason
+    return None
+
+
 def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
     global ACTIVE_DIR
     mutating = name in ("write_file", "edit_file", "multi_edit", "delete_file", "run_command")
@@ -1428,6 +1459,23 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             print(f"  {DIM}🔍 grep_search({pattern}) -> {len(matches)} baris{RESET}")
             return "\n".join(matches) if matches else "Tidak ada hasil regex yang cocok.", auto_approve
 
+        if name == "find_files":
+            base = safe_workspace_path(args.get("path", "."))
+            pattern = str(args["pattern"]).strip()
+            found = []
+            for cur_root, dirs, files in os.walk(base):
+                dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules", "target", ".next", "dist", "build", "__pycache__"))
+                for fn in sorted(files):
+                    rel = os.path.relpath(os.path.join(cur_root, fn), ACTIVE_DIR)
+                    if fnmatch.fnmatch(fn, pattern) or fnmatch.fnmatch(rel, pattern):
+                        found.append(rel)
+                        if len(found) >= 200:
+                            break
+                if len(found) >= 200:
+                    break
+            print(f"  {DIM}🗂 find_files({pattern}) -> {len(found)} file{RESET}")
+            return "\n".join(found) if found else "Tidak ada file yang cocok.", auto_approve
+
         if name.startswith("mcp__") and name in MCP_TOOL_MAP:
             srv_name, real_tool = MCP_TOOL_MAP[name]
             srv_cfg = load_mcp_servers(ACTIVE_DIR).get(srv_name, {})
@@ -1491,6 +1539,9 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
 
         if name == "run_command":
             cmd = str(args["command"])
+            danger = _is_dangerous_command(cmd)
+            if danger:
+                return f"Diblokir demi keamanan: {danger}", auto_approve
             print(f"  {CYAN}⚡ run_command ({os.path.basename(ACTIVE_DIR)}): {cmd}{RESET}")
             proc = subprocess.run(
                 cmd,
@@ -1536,6 +1587,8 @@ SLASH_COMMANDS = [
     "/git",
     "/diff",
     "/undo",
+    "/copy",
+    "/retry",
     "/test",
     "/compact",
     "/export",
@@ -1833,24 +1886,37 @@ def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
     )
 
     started = time.time()
-    try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            raw = resp.read().decode("utf-8")
-            elapsed_ms = int((time.time() - started) * 1000)
-            data = json.loads(raw)
-            msg = data["choices"][0]["message"]
-            used_provider = resp.headers.get("x-amv-provider", provider or "auto")
-            cache_status = resp.headers.get("x-amv-cache", "MISS")
-            used_model = data.get("model", model)
-            tokens = data.get("usage", {}).get("total_tokens", 0)
-            return msg, used_provider, used_model, cache_status, elapsed_ms, tokens
-    except urllib.error.HTTPError as e:
-        err_body = e.read().decode("utf-8", errors="ignore")
+    last_err = None
+    for attempt in range(3):
         try:
-            err_msg = json.loads(err_body).get("error", {}).get("message") or err_body
-        except Exception:
-            err_msg = err_body
-        raise RuntimeError(f"HTTP {e.code}: {err_msg}")
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                raw = resp.read().decode("utf-8")
+                elapsed_ms = int((time.time() - started) * 1000)
+                data = json.loads(raw)
+                msg = data["choices"][0]["message"]
+                used_provider = resp.headers.get("x-amv-provider", provider or "auto")
+                cache_status = resp.headers.get("x-amv-cache", "MISS")
+                used_model = data.get("model", model)
+                tokens = data.get("usage", {}).get("total_tokens", 0)
+                return msg, used_provider, used_model, cache_status, elapsed_ms, tokens
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="ignore")
+            try:
+                err_msg = json.loads(err_body).get("error", {}).get("message") or err_body
+            except Exception:
+                err_msg = err_body
+            if e.code in (429, 502, 503, 504) and attempt < 2:
+                time.sleep(1.0 * (2 ** attempt))
+                last_err = RuntimeError(f"HTTP {e.code}: {err_msg}")
+                continue
+            raise RuntimeError(f"HTTP {e.code}: {err_msg}")
+        except urllib.error.URLError as e:
+            if attempt < 2:
+                time.sleep(1.0 * (2 ** attempt))
+                last_err = RuntimeError(f"Network error: {e}")
+                continue
+            raise RuntimeError(f"Network error: {e}")
+    raise last_err or RuntimeError("Gagal menghubungi AMVGateway.")
 
 
 def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=None):
@@ -2118,7 +2184,7 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
         print(f"  {DIM}[Langkah {step_idx}/30 · {phase_label}]{RESET}")
 
         read_only_tools = {
-            "list_files", "search_text", "grep_search", "read_file",
+            "list_files", "find_files", "search_text", "grep_search", "read_file",
             "git_status_diff", "query_memory", "read_artifact", "list_artifacts", "search_web",
         }
         parsed_calls = []
@@ -2441,6 +2507,21 @@ def main() -> int:
         if not cmd_history or cmd_history[-1] != user_input:
             cmd_history.append(user_input)
 
+        if user_input.strip().lower() == "/retry":
+            last_user = next(
+                (m.get("content") or "" for m in reversed(history) if m.get("role") == "user" and m.get("content")),
+                "",
+            )
+            if not last_user:
+                print(f"  {YELLOW}Belum ada prompt sebelumnya untuk diulang.{RESET}\n")
+                continue
+            while history and history[-1].get("role") != "user":
+                history.pop()
+            if history and history[-1].get("role") == "user":
+                history.pop()
+            user_input = last_user
+            print(f"  {CYAN}↻ Mengulang prompt terakhir...{RESET}")
+
         if user_input.startswith("/"):
             parts = user_input.split(maxsplit=1)
             cmd = parts[0].lower()
@@ -2521,6 +2602,28 @@ def main() -> int:
                 continue
             if cmd == "/session":
                 print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
+                continue
+            if cmd == "/copy":
+                last_assistant = next(
+                    (m.get("content") or "" for m in reversed(history) if m.get("role") == "assistant" and m.get("content")),
+                    "",
+                )
+                if not last_assistant:
+                    print(f"  {YELLOW}Belum ada respons asisten untuk disalin.{RESET}\n")
+                    continue
+                copied = False
+                for clip_cmd in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
+                    if shutil.which(clip_cmd[0]):
+                        try:
+                            subprocess.run(clip_cmd, input=last_assistant, text=True, check=True, timeout=3)
+                            copied = True
+                            break
+                        except Exception:
+                            pass
+                if copied:
+                    print(f"  {GREEN}✓ Respons terakhir disalin ke clipboard ({len(last_assistant)} karakter).{RESET}\n")
+                else:
+                    print(f"  {YELLOW}Clipboard tool (pbcopy/wl-copy/xclip/xsel) tidak tersedia di sistem.{RESET}\n")
                 continue
             if cmd == "/mode":
                 if arg in ("agent", "plan", "chat"):
