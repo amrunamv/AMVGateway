@@ -41,7 +41,7 @@ if os.name == "nt":
 
 CONFIG_PATH = os.path.expanduser("~/.config/amv/config.json")
 GLOBAL_SKILLS_DIR = os.path.expanduser("~/.config/amv/skills")
-CLI_VERSION = "2.9.0"
+CLI_VERSION = "3.0.0"
 CLI_CHANGELOG = [
     ("2.6.0", "2026-12-04", [
         "MCP Client (.amv/mcp.json & /mcp) untuk koneksi server MCP eksternal (stdio JSON-RPC)",
@@ -217,6 +217,61 @@ def load_codebase_index(root: str) -> dict:
             return json.load(fh)
     except Exception:
         return {}
+
+
+def trace_symbol_graph(symbol_name: str, root: str) -> str:
+    target = symbol_name.strip()
+    if not target:
+        return "Nama simbol kosong."
+    idx = load_codebase_index(root) or build_codebase_index(root)
+    defs = [
+        f"  def {s['file']}:{s['line']} — {s['sig']}"
+        for s in idx.get("symbols", [])
+        if s["name"] == target
+    ]
+    call_re = re.compile(rf"\b{re.escape(target)}\b")
+    callers = []
+    code_exts = {".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".dart", ".php"}
+    for cur, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and d != ".amv")
+        for fn in sorted(files):
+            if os.path.splitext(fn)[1].lower() not in code_exts:
+                continue
+            fp = os.path.join(cur, fn)
+            rel = os.path.relpath(fp, root)
+            try:
+                with open(fp, "r", encoding="utf-8", errors="ignore") as fh:
+                    for lineno, ln in enumerate(fh, 1):
+                        if call_re.search(ln):
+                            callers.append(f"  ref {rel}:{lineno} — {ln.strip()[:100]}")
+                            if len(callers) >= 40:
+                                break
+            except Exception:
+                pass
+            if len(callers) >= 40:
+                break
+        if len(callers) >= 40:
+            break
+    sections = []
+    if defs:
+        sections.append("Definitions:\n" + "\n".join(defs[:15]))
+    if callers:
+        sections.append("References / Callers:\n" + "\n".join(callers[:30]))
+    return "\n\n".join(sections) if sections else f"Simbol '{target}' tidak ditemukan di codebase."
+
+
+def build_repo_map(root: str) -> str:
+    idx = load_codebase_index(root) or build_codebase_index(root)
+    by_dir: dict[str, list[str]] = {}
+    for s in idx.get("symbols", []):
+        top = s["file"].split(os.sep)[0] if os.sep in s["file"] else "."
+        by_dir.setdefault(top, [])
+        if len(by_dir[top]) < 8:
+            by_dir[top].append(f"{s['name']} ({os.path.basename(s['file'])}:{s['line']})")
+    lines = [f"Repo Map ({os.path.basename(root)} · {idx.get('file_count', 0)} files · {idx.get('symbol_count', 0)} symbols):"]
+    for d in sorted(by_dir):
+        lines.append(f"  [{d}] " + ", ".join(by_dir[d]))
+    return "\n".join(lines)
 
 
 def list_workspace_artifacts(root: str) -> list:
@@ -1110,6 +1165,44 @@ READ_TOOLS = [
                 "properties": {
                     "path": {"type": "string", "description": "Optional relative file path to check (default '.')"},
                 },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "trace_symbol",
+            "description": "Trace definitions and inbound callers/references of a symbol across the codebase knowledge graph.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string", "description": "Exact symbol name (function, struct, class)"},
+                },
+                "required": ["symbol"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_plan",
+            "description": "Display or update a structured step-by-step task checklist for multi-step work.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string"},
+                                "status": {"type": "string", "enum": ["pending", "in_progress", "done", "failed"]},
+                            },
+                            "required": ["title", "status"],
+                        },
+                    },
+                },
+                "required": ["steps"],
             },
         },
     },
@@ -2142,6 +2235,21 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 print(f"  {DIM}{msg_post}{RESET}")
             return f"Berhasil menghapus {args['path']}.", auto_approve
 
+        if name == "trace_symbol":
+            sym_q = str(args.get("symbol") or "").strip()
+            print(f"  {DIM}• trace_symbol({sym_q}){RESET}")
+            return trace_symbol_graph(sym_q, ACTIVE_DIR), auto_approve
+
+        if name == "update_plan":
+            steps = args.get("steps") or []
+            print(f"\n  {BOLD}Plan Progress:{RESET}")
+            for st in steps:
+                s_val = str(st.get("status") or "pending")
+                mark = f"{GREEN}[x]{RESET}" if s_val == "done" else (f"{CYAN}[~]{RESET}" if s_val == "in_progress" else (f"{RED}[!]{RESET}" if s_val == "failed" else f"{DIM}[ ]{RESET}"))
+                print(f"    {mark} {st.get('title', '')}")
+            print()
+            return f"Plan diperbarui ({len(steps)} langkah).", auto_approve
+
         if name == "get_diagnostics":
             rel_d = str(args.get("path") or ".")
             diag = run_diagnostics(rel_d, ACTIVE_DIR, fast_only=False)
@@ -2235,6 +2343,7 @@ SLASH_COMMANDS = [
     "/tree",
     "/pwd",
     "/index",
+    "/map",
     "/init",
     "/memory",
     "/artifacts",
@@ -2254,6 +2363,7 @@ SLASH_COMMANDS = [
     "/status",
     "/usage",
     "/git",
+    "/commit",
     "/diff",
     "/undo",
     "/copy",
@@ -3608,6 +3718,41 @@ def main() -> int:
                     print(f"{GREEN}✓ Auto-Approve: OFF{RESET}\n")
                 else:
                     print_recommendations("/auto", "on" if auto_approve else "off")
+                continue
+            if cmd == "/map":
+                print(f"\n{CYAN}{build_repo_map(ACTIVE_DIR)}{RESET}\n")
+                continue
+            if cmd == "/commit":
+                if not os.path.isdir(os.path.join(ACTIVE_DIR, ".git")):
+                    print(f"  {YELLOW}Bukan repositori Git.{RESET}\n")
+                    continue
+                diff_p = subprocess.run(["git", "diff", "--cached", "--stat"], cwd=ACTIVE_DIR, capture_output=True, text=True, timeout=5)
+                diff_txt = diff_p.stdout.strip()
+                if not diff_txt:
+                    diff_p2 = subprocess.run(["git", "diff", "--stat"], cwd=ACTIVE_DIR, capture_output=True, text=True, timeout=5)
+                    diff_txt = diff_p2.stdout.strip()
+                if not diff_txt:
+                    print(f"  {YELLOW}Tidak ada perubahan Git untuk di-commit.{RESET}\n")
+                    continue
+                try:
+                    msg_res, *_ = run_with_spinner(
+                        lambda: call_gateway(
+                            [{"role": "user", "content": f"Buatkan SATU baris pesan Conventional Commit (bahasa Inggris, tanpa backtick/penjelasan) untuk perubahan berikut:\n{diff_txt}"}],
+                            model, provider, "", None
+                        ),
+                        label="Membuat pesan commit...",
+                    )
+                    commit_msg = (msg_res.get("content") or "").strip().splitlines()[0].strip("`\"' ")
+                    print(f"  {CYAN}Usulan commit:{RESET} {BOLD}{commit_msg}{RESET}")
+                    ans_c = input(f"  {YELLOW}Stage semua & commit sekarang? [y/n]{RESET} › ").strip().lower()
+                    if ans_c in ("y", "yes", "ya"):
+                        subprocess.run(["git", "add", "-A"], cwd=ACTIVE_DIR, check=True)
+                        subprocess.run(["git", "commit", "-m", commit_msg], cwd=ACTIVE_DIR, check=True)
+                        print(f"  {GREEN}✓ Commit berhasil.{RESET}\n")
+                    else:
+                        print(f"  {DIM}Commit dibatalkan.{RESET}\n")
+                except Exception as exc:
+                    print(f"  {RED}Gagal /commit:{RESET} {exc}\n")
                 continue
             if cmd == "/init":
                 amv_md_path = os.path.join(ACTIVE_DIR, "AMV.md")

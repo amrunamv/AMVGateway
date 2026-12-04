@@ -95,7 +95,7 @@ class AmvCliTests(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("2.9.0", proc.stdout)
+        self.assertIn("3.0.0", proc.stdout)
 
     def test_dangerous_command_guard(self):
         self.assertIsNotNone(self.cli._is_dangerous_command("rm -rf /"))
@@ -226,6 +226,29 @@ class AmvCliTests(unittest.TestCase):
         self.assertIn(b"\r\n\r\n", encoded)
         self.assertIsInstance(self.cli.LSP_MANAGER.status(), list)
         self.assertTrue(callable(self.cli.run_tui_mode))
+
+    def test_trace_symbol_graph_and_repo_map_and_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = self.cli.ACTIVE_DIR
+            self.cli.ACTIVE_DIR = tmp
+            try:
+                os.makedirs(os.path.join(tmp, "src"), exist_ok=True)
+                with open(os.path.join(tmp, "src", "lib.rs"), "w", encoding="utf-8") as fh:
+                    fh.write("pub fn helper_fn() -> i32 { 1 }\nfn caller() { let _ = helper_fn(); }\n")
+                out, _ = self.cli.execute_tool("trace_symbol", {"symbol": "helper_fn"}, "plan", True)
+                self.assertIn("Definitions:", out)
+                self.assertIn("References / Callers:", out)
+                rmap = self.cli.build_repo_map(tmp)
+                self.assertIn("helper_fn", rmap)
+                pout, _ = self.cli.execute_tool(
+                    "update_plan",
+                    {"steps": [{"title": "Step 1", "status": "done"}]},
+                    "agent",
+                    True,
+                )
+                self.assertIn("1 langkah", pout)
+            finally:
+                self.cli.ACTIVE_DIR = old_dir
 
 
 if __name__ == "__main__":

@@ -70,9 +70,11 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
                         kind: 'system',
                         text: [
                             'Perintah CLI:',
-                            `  /model <nama>         Ganti model (sekarang: ${model})`,
+                            '  /model <nama>         Ganti model (sekarang: ' + model + ')',
                             `  /provider <slug|auto> Ganti provider (sekarang: ${provider})`,
                             `  /skill <slug|none>    Pasang skill (sekarang: ${skill})`,
+                            '  /lsp · /jobs · /tui   LSP, background jobs, & full-screen TUI',
+                            '  /usage · /checkpoint  Kuota key & Git checkpoint',
                             '  /clear                Reset percakapan',
                             '  /session              Tampilkan info session',
                         ].join('\n'),
