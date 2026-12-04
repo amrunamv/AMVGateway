@@ -191,6 +191,35 @@ class AmvCliTests(unittest.TestCase):
             with open(fpath, "r", encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), "v2-dirty\n")
 
+    def test_permissions_rules_and_multimodal_and_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = self.cli.ACTIVE_DIR
+            self.cli.ACTIVE_DIR = tmp
+            try:
+                self.cli.save_permissions(tmp, {"allow": ["echo *"], "ask": ["git push *"], "deny": ["rm -rf *"]})
+                self.assertEqual(self.cli.check_permission_rule("run_command", {"command": "echo hi"}, tmp), "allow")
+                self.assertEqual(self.cli.check_permission_rule("run_command", {"command": "git push origin"}, tmp), "ask")
+                self.assertEqual(self.cli.check_permission_rule("run_command", {"command": "rm -rf foo"}, tmp), "deny")
+
+                img_path = os.path.join(tmp, "shot.png")
+                with open(img_path, "wb") as fh:
+                    fh.write(b"\x89PNG\r\n\x1a\n")
+                mm = self.cli.expand_at_mentions("cek @shot.png", tmp)
+                self.assertIsInstance(mm, list)
+                self.assertEqual(mm[1]["type"], "image_url")
+                self.assertTrue(mm[1]["image_url"]["url"].startswith("data:image/png;base64,"))
+
+                bad_py = os.path.join(tmp, "bad.py")
+                with open(bad_py, "w", encoding="utf-8") as fh:
+                    fh.write("def broken(:\n    pass\n")
+                diag = self.cli.run_diagnostics("bad.py", tmp, fast_only=True)
+                self.assertIn("Diagnostics error", diag)
+
+                hl = self.cli.highlight_code_line('def hello(): return "world"')
+                self.assertIn("hello", hl)
+            finally:
+                self.cli.ACTIVE_DIR = old_dir
+
 
 if __name__ == "__main__":
     unittest.main()

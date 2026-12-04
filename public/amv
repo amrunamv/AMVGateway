@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 import argparse
+import base64
 import difflib
 import fnmatch
 import gzip
 import html
 import ipaddress
 import json
+import mimetypes
 import os
 import re
 import select
@@ -322,12 +324,14 @@ def kill_background_job(job_id: str) -> str:
     return f"Job {job_id} (pid={entry['pid']}) dihentikan (exit={proc.poll()})."
 
 
-def expand_at_mentions(text: str, root: str) -> str:
+def expand_at_mentions(text: str, root: str):
     tokens = re.findall(r"(?<!\S)@([A-Za-z0-9_.\-/]+)", text)
     if not tokens:
         return text
     attachments = []
+    image_parts = []
     seen = set()
+    image_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
     for rel in tokens:
         rel_clean = rel.rstrip(".,;:!?)")
         if not rel_clean or rel_clean in seen:
@@ -338,6 +342,18 @@ def expand_at_mentions(text: str, root: str) -> str:
         except ValueError:
             continue
         if os.path.isfile(fp):
+            ext = os.path.splitext(fp)[1].lower()
+            if ext in image_exts:
+                try:
+                    with open(fp, "rb") as fh:
+                        raw_bytes = fh.read(5 * 1024 * 1024)
+                    b64 = base64.b64encode(raw_bytes).decode("ascii")
+                    mime = mimetypes.guess_type(fp)[0] or f"image/{ext.lstrip('.')}"
+                    image_parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+                    print(f"  {DIM}• attached image: {rel_clean} ({len(raw_bytes) // 1024} KB){RESET}")
+                except Exception:
+                    pass
+                continue
             try:
                 with open(fp, "r", encoding="utf-8", errors="replace") as fh:
                     data = fh.read(12000)
@@ -351,9 +367,10 @@ def expand_at_mentions(text: str, root: str) -> str:
                 attachments.append(f'<attached_dir path="{rel_clean}">\n' + "\n".join(entries) + "\n</attached_dir>")
             except Exception:
                 pass
-    if not attachments:
-        return text
-    return text + "\n\n" + "\n\n".join(attachments)
+    full_text = text + ("\n\n" + "\n\n".join(attachments) if attachments else "")
+    if image_parts:
+        return [{"type": "text", "text": full_text}, *image_parts]
+    return full_text
 
 
 def generate_amv_md(root: str) -> str:
@@ -784,6 +801,83 @@ def print_directory_tree(root: str, max_depth: int = 2) -> None:
     print()
 
 
+def highlight_code_line(line: str) -> str:
+    stripped = line.lstrip()
+    if stripped.startswith(("#", "//", "--")):
+        return f"{DIM}{line}{RESET}"
+    kw_re = re.compile(
+        r"\b(def|fn|pub|async|await|return|struct|enum|impl|trait|let|const|mut|var|function|import|from|use|class|if|elif|else|for|while|match|try|except|finally|with|as|in|not|and|or|true|false|None|True|False)\b"
+    )
+    out = kw_re.sub(lambda m: f"{INDIGO}{m.group(0)}{RESET}", line)
+    out = re.sub(r'("([^"\\]|\\.)*"|\'([^\'\\]|\\.)*\')', lambda m: f"{GREEN}{m.group(0)}{RESET}", out)
+    return out
+
+
+def interactive_select(title: str, items: list[tuple[str, str]]) -> str | None:
+    if not items:
+        return None
+    if not (sys.stdin.isatty() and sys.stdout.isatty() and termios is not None and tty is not None):
+        return None
+    fd = sys.stdin.fileno()
+    old_attrs = termios.tcgetattr(fd)
+    query = ""
+    idx = 0
+    max_rows = 10
+
+    def filtered():
+        q = query.lower()
+        return [(k, d) for k, d in items if not q or q in k.lower() or q in d.lower()]
+
+    def render(cur_items):
+        sys.stdout.write("\033[2J\033[H")
+        sys.stdout.write(f"{BOLD}{INDIGO}{title}{RESET}  {DIM}(↑/↓ pilih, ketik untuk filter, Enter konfirmasi, Esc batal){RESET}\n")
+        sys.stdout.write(f"{CYAN}Filter:{RESET} {query}\n\n")
+        nonlocal idx
+        if not cur_items:
+            sys.stdout.write(f"  {DIM}(tidak ada yang cocok){RESET}\n")
+        else:
+            idx = max(0, min(idx, len(cur_items) - 1))
+            start = max(0, idx - max_rows // 2)
+            window = cur_items[start : start + max_rows]
+            for offset, (k, desc) in enumerate(window):
+                real_i = start + offset
+                prefix = f"{GREEN}▸{RESET} " if real_i == idx else "  "
+                k_fmt = f"{BOLD}{CYAN}{k}{RESET}" if real_i == idx else k
+                d_fmt = f"  {DIM}{desc[:50]}{RESET}" if desc else ""
+                sys.stdout.write(f"{prefix}{k_fmt}{d_fmt}\n")
+        sys.stdout.flush()
+
+    try:
+        tty.setraw(fd)
+        while True:
+            cur = filtered()
+            render(cur)
+            ch = sys.stdin.read(1)
+            if ch in ("\r", "\n"):
+                return cur[idx][0] if cur else None
+            if ch in ("\x03", "\x04"):
+                return None
+            if ch == "\x1b":
+                if select.select([fd], [], [], 0.05)[0]:
+                    seq = sys.stdin.read(2)
+                    if seq == "[A" and cur:
+                        idx = (idx - 1) % len(cur)
+                    elif seq == "[B" and cur:
+                        idx = (idx + 1) % len(cur)
+                else:
+                    return None
+            elif ch in ("\x7f", "\b"):
+                query = query[:-1]
+                idx = 0
+            elif ch >= " ":
+                query += ch
+                idx = 0
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+        sys.stdout.write("\r\033[K\n")
+        sys.stdout.flush()
+
+
 def print_diff_preview(rel_path: str, old_text: str, new_text: str) -> None:
     diff_lines = list(
         difflib.unified_diff(
@@ -1001,6 +1095,19 @@ READ_TOOLS = [
                     "mode": {"type": "string", "enum": ["plan", "agent"], "description": "Sub-agent mode (default 'plan')"},
                 },
                 "required": ["prompt"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_diagnostics",
+            "description": "Run language diagnostics / type-check / syntax check for a file or the workspace (Python, Rust, TypeScript, Go, Dart).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Optional relative file path to check (default '.')"},
+                },
             },
         },
     },
@@ -1447,13 +1554,90 @@ def _is_dangerous_command(cmd: str) -> str | None:
     return None
 
 
+def permissions_path_for(root: str) -> str:
+    return os.path.join(memory_dir_for(root), "permissions.json")
+
+
+def load_permissions(root: str) -> dict:
+    merged = {"allow": [], "ask": [], "deny": []}
+    for path in (
+        os.path.expanduser("~/.config/amv/permissions.json"),
+        permissions_path_for(root),
+    ):
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                for k in ("allow", "ask", "deny"):
+                    vals = data.get(k) or []
+                    if isinstance(vals, list):
+                        for v in vals:
+                            s = str(v).strip()
+                            if s and s not in merged[k]:
+                                merged[k].append(s)
+            except Exception:
+                pass
+    return merged
+
+
+def save_permissions(root: str, perms: dict) -> None:
+    p = permissions_path_for(root)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(perms, fh, ensure_ascii=False, indent=2)
+
+
+def check_permission_rule(name: str, args: dict, root: str) -> str | None:
+    perms = load_permissions(root)
+    target = str(args.get("command") or args.get("path") or "").strip()
+    candidates = [target, f"{name}:{target}"] if target else [name]
+    for decision in ("deny", "ask", "allow"):
+        for pat in perms.get(decision, []):
+            if any(fnmatch.fnmatch(c, pat) or c == pat for c in candidates):
+                return decision
+    return None
+
+
+def run_diagnostics(rel_path: str, root: str, fast_only: bool = False) -> str:
+    target = safe_workspace_path(rel_path or ".")
+    ext = os.path.splitext(target)[1].lower()
+    cmd = None
+    if ext == ".py" and os.path.isfile(target):
+        cmd = [sys.executable, "-m", "py_compile", target]
+    elif not fast_only:
+        if (ext == ".rs" or os.path.isfile(os.path.join(root, "Cargo.toml"))) and shutil.which("cargo"):
+            cmd = ["cargo", "check", "--message-format=short"]
+        elif ext in (".ts", ".tsx") and os.path.isfile(os.path.join(root, "tsconfig.json")) and shutil.which("npx"):
+            cmd = ["npx", "--no-install", "tsc", "--noEmit"]
+        elif ext == ".go" and os.path.isfile(os.path.join(root, "go.mod")) and shutil.which("go"):
+            cmd = ["go", "vet", "./..."]
+        elif ext == ".dart" and os.path.isfile(os.path.join(root, "pubspec.yaml")) and shutil.which("dart"):
+            cmd = ["dart", "analyze", target]
+    if not cmd:
+        return "" if fast_only else "Tidak ada diagnostic checker yang cocok untuk file/stack ini."
+    try:
+        proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=25)
+        out = (proc.stdout + "\n" + proc.stderr).strip()
+        if proc.returncode == 0:
+            return "" if fast_only else "Diagnostics: 0 error (lulus)."
+        lines = out.splitlines()[:40]
+        return "Diagnostics error:\n" + "\n".join(lines)
+    except Exception as exc:
+        return "" if fast_only else f"Gagal menjalankan diagnostics: {exc}"
+
+
 def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
     global ACTIVE_DIR
     mutating = name in ("write_file", "edit_file", "multi_edit", "delete_file", "run_command")
     if mode == "plan" and mutating:
         return f"Ditolak: mode saat ini adalah PLAN (read-only). Tidak boleh menjalankan {name}.", auto_approve
 
-    if mutating and not auto_approve:
+    perm_decision = check_permission_rule(name, args, ACTIVE_DIR)
+    if perm_decision == "deny":
+        preview = args.get("path") or args.get("command") or name
+        return f"Ditolak oleh aturan permissions (.amv/permissions.json): {preview}", auto_approve
+
+    if mutating and (perm_decision == "ask" or (not auto_approve and perm_decision != "allow")):
         preview = args.get("path") or args.get("command") or ""
         print(f"\n  {YELLOW}{BOLD}Konfirmasi {name}{RESET} {DIM}di {ACTIVE_DIR}{RESET}: {CYAN}{preview}{RESET}")
         if name == "write_file":
@@ -1643,6 +1827,9 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 print(f"  {DIM}{msg_post}{RESET}")
             if not ok_edit or not ok_post:
                 return f"Berhasil menulis {args['path']}, tetapi hook gagal: {msg_edit or msg_post}", auto_approve
+            fast_diag = run_diagnostics(args["path"], ACTIVE_DIR, fast_only=True)
+            if fast_diag:
+                return f"Berhasil menulis {args['path']}, tetapi {fast_diag}", auto_approve
             return f"Berhasil menulis {args['path']}.", auto_approve
 
         if name == "edit_file":
@@ -1791,6 +1978,12 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 print(f"  {DIM}{msg_post}{RESET}")
             return f"Berhasil menghapus {args['path']}.", auto_approve
 
+        if name == "get_diagnostics":
+            rel_d = str(args.get("path") or ".")
+            diag = run_diagnostics(rel_d, ACTIVE_DIR, fast_only=False)
+            print(f"  {DIM}• get_diagnostics({rel_d}){RESET}")
+            return diag, auto_approve
+
         if name == "delegate_task":
             global _SUBAGENT_DEPTH
             if _SUBAGENT_DEPTH >= 2:
@@ -1888,6 +2081,7 @@ SLASH_COMMANDS = [
     "/sessions",
     "/resume",
     "/hook",
+    "/permissions",
     "/mcp",
     "/changelog",
     "/doctor",
@@ -3020,13 +3214,16 @@ def main() -> int:
                         print(f"  {RED}Gagal membuat checkpoint:{RESET} {exc}\n")
                 continue
             if cmd == "/restore":
+                cps = list_checkpoints(ACTIVE_DIR)
                 if not arg:
-                    cps = list_checkpoints(ACTIVE_DIR)
                     if not cps:
                         print(f"  {DIM}Belum ada checkpoint. Buat dengan /checkpoint [label]{RESET}\n")
-                    else:
+                        continue
+                    picked = interactive_select("Pilih Checkpoint untuk Dipulihkan", [(c["id"], f"{c['created_at']} · {c['label']}") for c in cps])
+                    if not picked:
                         print(f"  {YELLOW}Gunakan:{RESET} /restore <checkpoint-id> (terbaru: {CYAN}{cps[0]['id']}{RESET})\n")
-                    continue
+                        continue
+                    arg = picked
                 try:
                     meta = restore_checkpoint(ACTIVE_DIR, arg)
                     print(f"  {GREEN}✓ Workspace dipulihkan ke checkpoint:{RESET} {CYAN}{meta['id']}{RESET} ({meta['label']})\n")
@@ -3304,6 +3501,17 @@ def main() -> int:
             if cmd == "/model":
                 models = run_with_spinner(fetch_server_models, label="Mengambil daftar model dari server...")
                 if not arg:
+                    if models and sys.stdin.isatty() and sys.stdout.isatty() and termios is not None:
+                        picked = interactive_select(
+                            "Pilih Model AMVGateway",
+                            [(m["id"], str(m.get("owned_by") or "")) for m in models],
+                        )
+                        if picked:
+                            model = picked
+                            _cfg["model"] = model
+                            save_config(_cfg)
+                            print(f"{GREEN}✓ Model diubah ke:{RESET} {model}\n")
+                        continue
                     print_server_models(models, model)
                     if models:
                         try:
@@ -3473,6 +3681,28 @@ def main() -> int:
                         meta = snap.get("meta", {})
                         mode = meta.get("mode", mode)
                         print(f"  {GREEN}✓ Sesi dipulihkan:{RESET} {BOLD}{session_id}{RESET} ({len(history)} msg)\n")
+                continue
+            if cmd == "/permissions":
+                parts_p = arg.split(None, 1) if arg else []
+                sub_p = parts_p[0].lower() if parts_p else "list"
+                pat_p = parts_p[1].strip() if len(parts_p) > 1 else ""
+                perms = load_permissions(ACTIVE_DIR)
+                if sub_p in ("allow", "ask", "deny") and pat_p:
+                    if pat_p not in perms[sub_p]:
+                        perms[sub_p].append(pat_p)
+                    save_permissions(ACTIVE_DIR, perms)
+                    print(f"  {GREEN}✓ Aturan '{sub_p}' ditambahkan:{RESET} {pat_p}\n")
+                elif sub_p == "remove" and pat_p:
+                    for k in ("allow", "ask", "deny"):
+                        perms[k] = [x for x in perms[k] if x != pat_p]
+                    save_permissions(ACTIVE_DIR, perms)
+                    print(f"  {GREEN}✓ Aturan dihapus:{RESET} {pat_p}\n")
+                else:
+                    print(f"  {BOLD}Permissions (.amv/permissions.json):{RESET}")
+                    for k, col in (("allow", GREEN), ("ask", YELLOW), ("deny", RED)):
+                        vals = perms.get(k) or []
+                        print(f"    {col}{k.upper()}{RESET}: {', '.join(vals) if vals else '(kosong)'}")
+                    print(f"  {DIM}Gunakan: /permissions <allow|ask|deny|remove> <pola>{RESET}\n")
                 continue
             if cmd == "/hook":
                 parts_h = arg.split(None, 2) if arg else []
