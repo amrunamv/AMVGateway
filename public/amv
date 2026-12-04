@@ -2048,6 +2048,8 @@ def run_diagnostics(rel_path: str, root: str, fast_only: bool = False) -> str:
             reports.append(f"[{label}] Gagal menjalankan checker: {exc}")
     if fast_only and not has_err:
         return ""
+    if has_err:
+        return "Diagnostics error:\n" + "\n".join(reports)
     return "\n".join(reports)
 
 
