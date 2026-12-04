@@ -341,3 +341,57 @@ async fn openai_responses_endpoint_proxies_and_translates(app: Application) {
         .assert_json_path("output_text", "Halo Responses API!");
     http.assert_sent_count(1);
 }
+
+#[laravel::test]
+async fn provider_supports_multiple_api_keys_rotation(app: Application) {
+    let parsed = app::actions::proxy_chat::parse_provider_api_keys(Some("sk-one\nsk-two, sk-three\n"));
+    assert_eq!(parsed, vec!["sk-one", "sk-two", "sk-three"]);
+
+    let http = client::fake().with(
+        "multi.example.test/v1/chat/completions",
+        json!({
+            "id": "chatcmpl-multi-1",
+            "model": "gpt-4o-mini",
+            "choices": [{
+                "index": 0,
+                "finish_reason": "stop",
+                "message": { "role": "assistant", "content": "Rotated OK!" }
+            }],
+            "usage": { "prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5 }
+        }),
+    );
+
+    create!(Provider {
+        name: "MultiKey".to_string(),
+        slug: "multikey".to_string(),
+        base_url: "https://multi.example.test/v1".to_string(),
+        api_key: Some("sk-first\nsk-second".to_string()),
+        default_model: "gpt-4o-mini".to_string(),
+        priority: 10,
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    let raw_token = "amv_multikey_test_123456";
+    create!(GatewayKey {
+        name: "MultiKey Client".to_string(),
+        key_prefix: "amv_multikey".to_string(),
+        key_hash: sha256_hex(raw_token),
+        daily_token_limit: 5000,
+        tokens_used_today: 0,
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {raw_token}"))
+        .json(json!({
+            "messages": [{ "role": "user", "content": "Hello" }]
+        }))
+        .await
+        .assert_ok()
+        .assert_header("x-amv-provider", "multikey");
+    http.assert_sent_count(1);
+}

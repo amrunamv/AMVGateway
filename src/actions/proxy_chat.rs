@@ -27,6 +27,36 @@ struct ActiveThinkingState {
 static ACTIVE_THINKING: OnceLock<RwLock<HashMap<u64, ActiveThinkingState>>> = OnceLock::new();
 static NEXT_THINKING_ID: AtomicU64 = AtomicU64::new(1);
 static PROVIDER_LATENCY: OnceLock<RwLock<HashMap<String, u64>>> = OnceLock::new();
+static PROVIDER_KEY_RR: OnceLock<RwLock<HashMap<String, usize>>> = OnceLock::new();
+
+pub fn parse_provider_api_keys(raw: Option<&str>) -> Vec<String> {
+    let Some(text) = raw else {
+        return Vec::new();
+    };
+    text.split(['\n', '\r', ','])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn rotated_keys_for_provider(slug: &str, raw: Option<&str>) -> Vec<String> {
+    let mut keys = parse_provider_api_keys(raw);
+    if keys.len() <= 1 {
+        return keys;
+    }
+    let lock = PROVIDER_KEY_RR.get_or_init(|| RwLock::new(HashMap::new()));
+    let idx = if let Ok(mut guard) = lock.write() {
+        let entry = guard.entry(slug.to_string()).or_insert(0);
+        let cur = *entry % keys.len();
+        *entry = (*entry + 1) % keys.len();
+        cur
+    } else {
+        0
+    };
+    keys.rotate_left(idx);
+    keys
+}
 
 fn record_provider_latency(slug: &str, ms: u64) {
     let lock = PROVIDER_LATENCY.get_or_init(|| RwLock::new(HashMap::new()));
@@ -413,20 +443,43 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
         };
 
         if is_stream {
-            let mut req = client::post(&endpoint).json(payload.clone());
-            if provider.auth_type == "x_api_key" {
-                if let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
-                    req = req
-                        .header("x-api-key", api_key)
-                        .header("anthropic-version", "2023-06-01");
+            let candidate_keys = if provider.auth_type == "none" {
+                vec![String::new()]
+            } else {
+                let k = rotated_keys_for_provider(&provider.slug, provider.api_key.as_deref());
+                if k.is_empty() { vec![String::new()] } else { k }
+            };
+
+            let mut stream_ok = None;
+            let mut stream_err = None;
+            for api_key in &candidate_keys {
+                let mut req = client::post(&endpoint).json(payload.clone());
+                if provider.auth_type == "x_api_key" {
+                    if !api_key.is_empty() {
+                        req = req
+                            .header("x-api-key", api_key)
+                            .header("anthropic-version", "2023-06-01");
+                    }
+                } else if provider.auth_type != "none" && !api_key.is_empty() {
+                    req = req.token(api_key);
                 }
-            } else if provider.auth_type != "none"
-                && let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty())
-            {
-                req = req.token(api_key);
+                match req.ensure_successful().stream().await {
+                    Ok(s) => {
+                        stream_ok = Some(s);
+                        break;
+                    }
+                    Err(e) => {
+                        stream_err = Some(e);
+                    }
+                }
             }
 
-            match req.ensure_successful().stream().await {
+            let stream_res = match stream_ok {
+                Some(s) => Ok(s),
+                None => Err(stream_err.unwrap()),
+            };
+
+            match stream_res {
                 Ok(streamed) => {
                     let mut events = streamed.events();
                     let provider_slug = provider.slug.clone();
@@ -588,31 +641,49 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
                 }
             }
         } else {
-            let build_req = |p: &Provider, body_payload: &Value| {
+            let candidate_keys = if provider.auth_type == "none" {
+                vec![String::new()]
+            } else {
+                let k = rotated_keys_for_provider(&provider.slug, provider.api_key.as_deref());
+                if k.is_empty() { vec![String::new()] } else { k }
+            };
+            let mut active_key = candidate_keys[0].clone();
+
+            let build_req = |p: &Provider, body_payload: &Value, key_val: &str| {
                 let mut req = client::post(&endpoint).json(body_payload.clone());
                 if p.auth_type == "x_api_key" {
-                    if let Some(api_key) = p.api_key.as_deref().filter(|k| !k.is_empty()) {
+                    if !key_val.is_empty() {
                         req = req
-                            .header("x-api-key", api_key)
+                            .header("x-api-key", key_val)
                             .header("anthropic-version", "2023-06-01");
                     }
-                } else if p.auth_type != "none"
-                    && let Some(api_key) = p.api_key.as_deref().filter(|k| !k.is_empty())
-                {
-                    req = req.token(api_key);
+                } else if p.auth_type != "none" && !key_val.is_empty() {
+                    req = req.token(key_val);
                 }
                 req
             };
 
             let mut active_model = model.clone();
-            let mut resp_res = build_req(provider, &payload).send().await;
+            let mut resp_res = build_req(provider, &payload, &active_key).send().await;
+
+            for next_key in candidate_keys.iter().skip(1) {
+                let should_rotate = match &resp_res {
+                    Ok(r) => matches!(r.status().as_u16(), 401 | 403 | 429) || r.status().is_server_error(),
+                    Err(_) => true,
+                };
+                if !should_rotate {
+                    break;
+                }
+                active_key = next_key.clone();
+                resp_res = build_req(provider, &payload, &active_key).send().await;
+            }
 
             if let Ok(ref resp) = resp_res {
                 let code = resp.status().as_u16();
                 if (code == 400 || code == 404) && active_model != provider.default_model {
                     active_model = provider.default_model.clone();
                     payload["model"] = json!(active_model);
-                    resp_res = build_req(provider, &payload).send().await;
+                    resp_res = build_req(provider, &payload, &active_key).send().await;
                 }
             }
 
@@ -626,7 +697,7 @@ pub async fn proxy_chat(key: GatewayKey, mut input: ChatCompletionInput) -> lara
                     for alt_model in fallback_models_for_provider(provider, &tried).await {
                         tried.push(alt_model.clone());
                         payload["model"] = json!(alt_model);
-                        let alt_res = build_req(provider, &payload).send().await;
+                        let alt_res = build_req(provider, &payload, &active_key).send().await;
                         if let Ok(ref alt_resp) = alt_res
                             && alt_resp.successful()
                         {
@@ -1070,7 +1141,7 @@ pub async fn proxy_embeddings(key: GatewayKey, mut payload: Value) -> laravel::R
         let endpoint = format!("{}/embeddings", provider.base_url.trim_end_matches('/'));
         let mut req = client::post(&endpoint).json(payload.clone());
         if provider.auth_type != "none"
-            && let Some(api_key) = provider.api_key.as_deref().filter(|k| !k.is_empty())
+            && let Some(api_key) = rotated_keys_for_provider(&provider.slug, provider.api_key.as_deref()).first()
         {
             req = req.token(api_key);
         }

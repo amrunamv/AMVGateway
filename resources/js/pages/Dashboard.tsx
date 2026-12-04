@@ -1357,16 +1357,16 @@ export default function Dashboard({
                                         />
                                     </div>
                                 ) : authType !== 'none' ? (
-                                    <input
-                                        type="password"
+                                    <textarea
+                                        rows={3}
                                         placeholder={
                                             authType === 'x_api_key'
-                                                ? 'Anthropic x-api-key (sk-ant-...)'
-                                                : 'Upstream API Key / Bearer Token'
+                                                ? 'Masukkan 1 atau lebih Anthropic x-api-key (pisahkan dengan baris baru atau koma)'
+                                                : 'Masukkan 1 atau lebih Upstream API Key / Bearer Token (pisahkan dengan baris baru atau koma untuk auto-rotasi)'
                                         }
                                         value={apiKey}
                                         onChange={(e) => setApiKey(e.target.value)}
-                                        className="col-span-2 rounded-md border border-slate-300 px-3 py-1.5 text-xs"
+                                        className="col-span-2 rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs"
                                     />
                                 ) : null}
 

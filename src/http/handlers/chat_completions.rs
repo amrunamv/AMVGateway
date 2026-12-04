@@ -85,11 +85,11 @@ pub async fn models(request: Request) -> laravel::Result<Response> {
         let url = format!("{}/models", provider.base_url.trim_end_matches('/'));
         let mut req = client::get(&url);
         if provider.auth_type == "x_api_key" {
-            if let Some(ref k) = provider.api_key {
+            if let Some(k) = crate::actions::proxy_chat::parse_provider_api_keys(provider.api_key.as_deref()).first() {
                 req = req.header("x-api-key", k).header("anthropic-version", "2023-06-01");
             }
         } else if provider.auth_type != "none"
-            && let Some(ref k) = provider.api_key
+            && let Some(k) = crate::actions::proxy_chat::parse_provider_api_keys(provider.api_key.as_deref()).first()
         {
             req = req.token(k);
         }

@@ -206,11 +206,11 @@ pub async fn test_connection(mut provider: Provider) -> laravel::Result<(StatusC
 
     let mut req = client::get(&models_url);
     if provider.auth_type == "x_api_key" {
-        if let Some(ref key) = provider.api_key {
+        if let Some(key) = crate::actions::proxy_chat::parse_provider_api_keys(provider.api_key.as_deref()).first() {
             req = req.header("x-api-key", key).header("anthropic-version", "2023-06-01");
         }
     } else if provider.auth_type != "none"
-        && let Some(ref key) = provider.api_key
+        && let Some(key) = crate::actions::proxy_chat::parse_provider_api_keys(provider.api_key.as_deref()).first()
     {
         req = req.token(key);
     }
@@ -407,11 +407,11 @@ pub async fn sync_provider_models(provider: &mut Provider) -> Vec<String> {
     let models_url = format!("{}/models", provider.base_url.trim_end_matches('/'));
     let mut req = client::get(&models_url);
     if provider.auth_type == "x_api_key" {
-        if let Some(ref key) = provider.api_key {
+        if let Some(key) = crate::actions::proxy_chat::parse_provider_api_keys(provider.api_key.as_deref()).first() {
             req = req.header("x-api-key", key).header("anthropic-version", "2023-06-01");
         }
     } else if provider.auth_type != "none"
-        && let Some(ref key) = provider.api_key
+        && let Some(key) = crate::actions::proxy_chat::parse_provider_api_keys(provider.api_key.as_deref()).first()
     {
         req = req.token(key);
     }
