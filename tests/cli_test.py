@@ -119,6 +119,28 @@ class AmvCliTests(unittest.TestCase):
             finally:
                 self.cli.ACTIVE_DIR = old_dir
 
+    def test_background_jobs_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = self.cli.ACTIVE_DIR
+            self.cli.ACTIVE_DIR = tmp
+            try:
+                out, _ = self.cli.execute_tool(
+                    "run_command",
+                    {"command": "python3 -c 'import time; print(\"bg-ok\", flush=True); time.sleep(0.2)'", "background": True},
+                    "agent",
+                    True,
+                )
+                self.assertIn("job-", out)
+                job_id = out.split("id=")[1].split()[0]
+                import time
+                time.sleep(0.4)
+                status_out, _ = self.cli.execute_tool("manage_jobs", {"action": "status", "job_id": job_id}, "agent", True)
+                self.assertIn("bg-ok", status_out)
+                kill_out, _ = self.cli.execute_tool("manage_jobs", {"action": "kill", "job_id": job_id}, "agent", True)
+                self.assertIn(job_id, kill_out)
+            finally:
+                self.cli.ACTIVE_DIR = old_dir
+
 
 if __name__ == "__main__":
     unittest.main()
