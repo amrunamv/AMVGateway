@@ -95,7 +95,7 @@ class AmvCliTests(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("2.8.0", proc.stdout)
+        self.assertIn("2.9.0", proc.stdout)
 
     def test_dangerous_command_guard(self):
         self.assertIsNotNone(self.cli._is_dangerous_command("rm -rf /"))
@@ -219,6 +219,13 @@ class AmvCliTests(unittest.TestCase):
                 self.assertIn("hello", hl)
             finally:
                 self.cli.ACTIVE_DIR = old_dir
+
+    def test_lsp_manager_framing_and_status(self):
+        encoded = self.cli.LSPManager.encode_msg({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+        self.assertTrue(encoded.startswith(b"Content-Length: "))
+        self.assertIn(b"\r\n\r\n", encoded)
+        self.assertIsInstance(self.cli.LSP_MANAGER.status(), list)
+        self.assertTrue(callable(self.cli.run_tui_mode))
 
 
 if __name__ == "__main__":

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 import argparse
 import base64
+import contextlib
 import difflib
 import fnmatch
 import gzip
 import html
+import io
 import ipaddress
 import json
 import mimetypes
@@ -39,7 +41,7 @@ if os.name == "nt":
 
 CONFIG_PATH = os.path.expanduser("~/.config/amv/config.json")
 GLOBAL_SKILLS_DIR = os.path.expanduser("~/.config/amv/skills")
-CLI_VERSION = "2.8.0"
+CLI_VERSION = "2.9.0"
 CLI_CHANGELOG = [
     ("2.6.0", "2026-12-04", [
         "MCP Client (.amv/mcp.json & /mcp) untuk koneksi server MCP eksternal (stdio JSON-RPC)",
@@ -1598,9 +1600,171 @@ def check_permission_rule(name: str, args: dict, root: str) -> str | None:
     return None
 
 
+class LSPManager:
+    SERVER_CMDS = {
+        ".rs": ("rust", ["rust-analyzer"]),
+        ".py": ("python", ["pyright-langserver", "--stdio"]),
+        ".ts": ("typescript", ["typescript-language-server", "--stdio"]),
+        ".tsx": ("typescript", ["typescript-language-server", "--stdio"]),
+        ".js": ("typescript", ["typescript-language-server", "--stdio"]),
+        ".jsx": ("typescript", ["typescript-language-server", "--stdio"]),
+        ".go": ("go", ["gopls"]),
+        ".dart": ("dart", ["dart", "language-server", "--protocol=lsp"]),
+    }
+
+    def __init__(self):
+        self._servers: dict[tuple[str, str], dict] = {}
+        self._req_id = 1
+        self._doc_ver: dict[str, int] = {}
+
+    @staticmethod
+    def encode_msg(obj: dict) -> bytes:
+        body = json.dumps(obj).encode("utf-8")
+        return f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body
+
+    @staticmethod
+    def read_msg(stream, timeout: float = 1.5) -> dict | None:
+        fd = stream.fileno()
+        ready, _, _ = select.select([fd], [], [], timeout)
+        if not ready:
+            return None
+        headers = {}
+        while True:
+            line = stream.readline()
+            if not line:
+                return None
+            if line in (b"\r\n", b"\n"):
+                break
+            if b":" in line:
+                k, v = line.decode("ascii", errors="ignore").split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        length = int(headers.get("content-length", "0") or "0")
+        if length <= 0:
+            return None
+        data = stream.read(length)
+        if not data:
+            return None
+        return json.loads(data.decode("utf-8", errors="replace"))
+
+    def _get_or_start(self, ext: str, root: str) -> dict | None:
+        spec = self.SERVER_CMDS.get(ext)
+        if not spec:
+            return None
+        lang, cmd = spec
+        if not shutil.which(cmd[0]):
+            return None
+        key = (root, lang)
+        srv = self._servers.get(key)
+        if srv and srv["proc"].poll() is None:
+            return srv
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            cwd=root,
+        )
+        srv = {"lang": lang, "cmd": cmd[0], "proc": proc, "diagnostics": {}}
+        self._servers[key] = srv
+        req_id = self._req_id
+        self._req_id += 1
+        root_uri = f"file://{os.path.abspath(root)}"
+        proc.stdin.write(self.encode_msg({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": "initialize",
+            "params": {"processId": os.getpid(), "rootUri": root_uri, "capabilities": {}},
+        }))
+        proc.stdin.flush()
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            msg = self.read_msg(proc.stdout, timeout=0.5)
+            if not msg:
+                break
+            if msg.get("id") == req_id:
+                break
+        proc.stdin.write(self.encode_msg({"jsonrpc": "2.0", "method": "initialized", "params": {}}))
+        proc.stdin.flush()
+        return srv
+
+    def check_file(self, file_path: str, root: str) -> list[str] | None:
+        ext = os.path.splitext(file_path)[1].lower()
+        srv = self._get_or_start(ext, root)
+        if not srv:
+            return None
+        proc = srv["proc"]
+        uri = f"file://{os.path.abspath(file_path)}"
+        with open(file_path, "r", encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        ver = self._doc_ver.get(uri, 0) + 1
+        self._doc_ver[uri] = ver
+        if ver == 1:
+            msg = {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {"textDocument": {"uri": uri, "languageId": srv["lang"], "version": 1, "text": text}},
+            }
+        else:
+            msg = {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {"textDocument": {"uri": uri, "version": ver}, "contentChanges": [{"text": text}]},
+            }
+        proc.stdin.write(self.encode_msg(msg))
+        proc.stdin.flush()
+        deadline = time.time() + 1.5
+        while time.time() < deadline:
+            ev = self.read_msg(proc.stdout, timeout=0.4)
+            if not ev:
+                break
+            if ev.get("method") == "textDocument/publishDiagnostics":
+                params = ev.get("params") or {}
+                ev_uri = params.get("uri")
+                diags = params.get("diagnostics") or []
+                srv["diagnostics"][ev_uri] = diags
+                if ev_uri == uri:
+                    break
+        diags = srv["diagnostics"].get(uri, [])
+        formatted = []
+        for d in diags[:30]:
+            rng = (d.get("range") or {}).get("start") or {}
+            line_no = rng.get("line", 0) + 1
+            sev = {1: "error", 2: "warning", 3: "info", 4: "hint"}.get(d.get("severity", 1), "diag")
+            formatted.append(f"L{line_no} [{sev}]: {d.get('message', '')}")
+        return formatted
+
+    def status(self) -> list[dict]:
+        out = []
+        for (root, lang), srv in list(self._servers.items()):
+            alive = srv["proc"].poll() is None
+            out.append({"root": root, "lang": lang, "cmd": srv["cmd"], "running": alive, "pid": srv["proc"].pid})
+        return out
+
+    def stop_all(self) -> int:
+        cnt = 0
+        for srv in self._servers.values():
+            if srv["proc"].poll() is None:
+                srv["proc"].terminate()
+                cnt += 1
+        self._servers.clear()
+        return cnt
+
+
+LSP_MANAGER = LSPManager()
+
+
 def run_diagnostics(rel_path: str, root: str, fast_only: bool = False) -> str:
     target = safe_workspace_path(rel_path or ".")
     ext = os.path.splitext(target)[1].lower()
+    if not fast_only and os.path.isfile(target):
+        try:
+            lsp_res = LSP_MANAGER.check_file(target, root)
+            if lsp_res is not None:
+                if not lsp_res:
+                    return f"LSP Diagnostics ({rel_path}): 0 masalah."
+                return f"LSP Diagnostics ({rel_path}):\n" + "\n".join(lsp_res)
+        except Exception:
+            pass
     cmd = None
     if ext == ".py" and os.path.isfile(target):
         cmd = [sys.executable, "-m", "py_compile", target]
@@ -2082,7 +2246,9 @@ SLASH_COMMANDS = [
     "/resume",
     "/hook",
     "/permissions",
+    "/lsp",
     "/mcp",
+    "/tui",
     "/changelog",
     "/doctor",
     "/status",
@@ -2908,6 +3074,139 @@ def read_interactive_input(prompt_str: str, cmd_history: list) -> tuple[str, str
         termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
 
 
+def run_tui_mode(history: list, session_id: str, model: str, provider: str, skill: str, mode: str, auto_approve: bool, session_tokens: int) -> tuple[str, str, str, str, bool, int]:
+    try:
+        import curses
+    except ImportError:
+        print(f"  {RED}Mode TUI membutuhkan modul curses yang tidak tersedia di sistem ini.{RESET}\n")
+        return model, provider, skill, mode, auto_approve, session_tokens
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return model, provider, skill, mode, auto_approve, session_tokens
+
+    def _tui_main(stdscr):
+        nonlocal model, provider, skill, mode, auto_approve, session_tokens
+        curses.curs_set(1)
+        stdscr.keypad(True)
+        if curses.has_colors():
+            curses.start_color()
+            curses.use_default_colors()
+            curses.init_pair(1, curses.COLOR_CYAN, -1)
+            curses.init_pair(2, curses.COLOR_MAGENTA, -1)
+            curses.init_pair(3, curses.COLOR_GREEN, -1)
+            curses.init_pair(4, curses.COLOR_YELLOW, -1)
+
+        input_buf = []
+        scroll_offset = 0
+        status_msg = "Siap. Ketik prompt atau /exit untuk keluar TUI."
+
+        def build_lines(width: int) -> list[tuple[str, int]]:
+            lines: list[tuple[str, int]] = []
+            w = max(20, width - 2)
+            for msg in history:
+                role = msg.get("role", "")
+                raw_c = msg.get("content")
+                if isinstance(raw_c, list):
+                    txt = " ".join(p.get("text", "[image]") for p in raw_c if isinstance(p, dict))
+                else:
+                    txt = str(raw_c or "")
+                if role == "user":
+                    prefix, col = "you › ", 1
+                elif role == "assistant":
+                    prefix, col = "amv › ", 2
+                elif role == "tool":
+                    prefix, col = f"  [{msg.get('name', 'tool')}] ", 4
+                    txt = txt.splitlines()[0][:120] if txt else ""
+                else:
+                    continue
+                first = True
+                for para in (txt.splitlines() or [""]):
+                    cur = (prefix + para) if first else ("      " + para)
+                    first = False
+                    while len(cur) > w:
+                        lines.append((cur[:w], col))
+                        cur = "      " + cur[w:]
+                    lines.append((cur, col))
+                lines.append(("", 0))
+            if not lines:
+                lines.append((f"Selamat datang di AMVGateway TUI v{CLI_VERSION}. Ketik prompt di bawah.", 3))
+            return lines
+
+        while True:
+            h, w = stdscr.getmaxyx()
+            stdscr.erase()
+            header = f" AMVGateway TUI v{CLI_VERSION} | {os.path.basename(ACTIVE_DIR)} | {model} | {mode.upper()} | auto:{'ON' if auto_approve else 'OFF'} "
+            stdscr.addnstr(0, 0, header.ljust(w), w, curses.A_REVERSE)
+
+            pane_h = max(3, h - 4)
+            all_lines = build_lines(w)
+            max_scroll = max(0, len(all_lines) - pane_h)
+            scroll_offset = max(0, min(scroll_offset, max_scroll))
+            start_idx = max(0, len(all_lines) - pane_h - scroll_offset)
+            visible = all_lines[start_idx : start_idx + pane_h]
+            for row, (ln, col) in enumerate(visible, start=1):
+                attr = curses.color_pair(col) if (col and curses.has_colors()) else curses.A_NORMAL
+                stdscr.addnstr(row, 1, ln, w - 2, attr)
+
+            jobs_cnt = sum(1 for k in BACKGROUND_JOBS if (get_job_status(k, 0) or {}).get("running"))
+            lsp_cnt = sum(1 for s in LSP_MANAGER.status() if s["running"])
+            sbar = f" {status_msg} | tok:{session_tokens} | jobs:{jobs_cnt} | lsp:{lsp_cnt} | PgUp/PgDn scroll | Esc keluar "
+            stdscr.addnstr(h - 2, 0, sbar.ljust(w), w, curses.A_REVERSE)
+
+            prompt_txt = "› " + "".join(input_buf)
+            stdscr.addnstr(h - 1, 0, prompt_txt[-(w - 1):], w - 1)
+            stdscr.move(h - 1, min(w - 1, len(prompt_txt)))
+            stdscr.refresh()
+
+            ch = stdscr.get_wch()
+            if ch == "\x1b":
+                break
+            if ch in ("\n", "\r"):
+                text = "".join(input_buf).strip()
+                input_buf.clear()
+                if not text:
+                    continue
+                if text in ("/exit", "/quit"):
+                    break
+                if text == "/clear":
+                    history.clear()
+                    scroll_offset = 0
+                    status_msg = "Riwayat dibersihkan."
+                    continue
+                expanded = expand_at_mentions(text, ACTIVE_DIR)
+                history.append({"role": "user", "content": expanded})
+                status_msg = f"Thinking ({model})..."
+                stdscr.addnstr(h - 2, 0, f" {status_msg}".ljust(w), w, curses.A_REVERSE)
+                stdscr.refresh()
+                try:
+                    sink = io.StringIO()
+                    with contextlib.redirect_stdout(sink):
+                        content, used_prov, used_model, cache, ms, tok, auto_approve = run_agent_turn(
+                            history, model, provider, skill, mode, auto_approve
+                        )
+                    session_tokens += tok
+                    scroll_offset = 0
+                    status_msg = f"Selesai · {used_prov} · {used_model} · {ms}ms · {tok} tok"
+                except Exception as exc:
+                    status_msg = f"Error: {str(exc)[:60]}"
+            elif ch in (curses.KEY_BACKSPACE, "\x7f", "\b"):
+                if input_buf:
+                    input_buf.pop()
+            elif ch == curses.KEY_PPAGE:
+                scroll_offset = min(max_scroll, scroll_offset + max(1, pane_h // 2))
+            elif ch == curses.KEY_NPAGE:
+                scroll_offset = max(0, scroll_offset - max(1, pane_h // 2))
+            elif ch == curses.KEY_UP:
+                scroll_offset = min(max_scroll, scroll_offset + 1)
+            elif ch == curses.KEY_DOWN:
+                scroll_offset = max(0, scroll_offset - 1)
+            elif isinstance(ch, str) and ch >= " ":
+                input_buf.append(ch)
+
+    curses.wrapper(_tui_main)
+    return model, provider, skill, mode, auto_approve, session_tokens
+
+
 def main() -> int:
     global API_KEY, ACTIVE_DIR
 
@@ -2918,6 +3217,7 @@ def main() -> int:
     parser.add_argument("--mode", dest="cli_mode", choices=["agent", "plan", "chat"], default=None)
     parser.add_argument("--skill", dest="cli_skill", default=None)
     parser.add_argument("--auto", dest="cli_auto", action="store_true")
+    parser.add_argument("--tui", dest="cli_tui", action="store_true")
     parser.add_argument("--json", dest="json_out", action="store_true")
     parser.add_argument("-q", "--quiet", dest="quiet", action="store_true")
     known, remaining = parser.parse_known_args()
@@ -3017,6 +3317,11 @@ def main() -> int:
     session_id = f"ses-{uuid.uuid4().hex[:8]}"
     history = []
     session_tokens = 0
+    if known.cli_tui:
+        model, provider, skill, mode, auto_approve, session_tokens = run_tui_mode(
+            history, session_id, model, provider, skill, mode, auto_approve, session_tokens
+        )
+        return 0
     setup_readline_completer()
     print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
     ok_start, msg_start = run_hooks("on_session_start", ACTIVE_DIR)
@@ -3681,6 +3986,32 @@ def main() -> int:
                         meta = snap.get("meta", {})
                         mode = meta.get("mode", mode)
                         print(f"  {GREEN}✓ Sesi dipulihkan:{RESET} {BOLD}{session_id}{RESET} ({len(history)} msg)\n")
+                continue
+            if cmd == "/tui":
+                model, provider, skill, mode, auto_approve, session_tokens = run_tui_mode(
+                    history, session_id, model, provider, skill, mode, auto_approve, session_tokens
+                )
+                print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
+                continue
+            if cmd == "/lsp":
+                parts_l = arg.split(None, 1) if arg else []
+                sub_l = parts_l[0].lower() if parts_l else "status"
+                target_l = parts_l[1].strip() if len(parts_l) > 1 else ""
+                if sub_l == "stop":
+                    stopped = LSP_MANAGER.stop_all()
+                    print(f"  {GREEN}✓ {stopped} server LSP dihentikan.{RESET}\n")
+                elif sub_l == "check" and target_l:
+                    print(f"  {DIM}{run_diagnostics(target_l, ACTIVE_DIR, fast_only=False)}{RESET}\n")
+                else:
+                    srvs = LSP_MANAGER.status()
+                    if not srvs:
+                        print(f"  {DIM}Belum ada server LSP aktif. Gunakan /lsp check <file> atau tool get_diagnostics.{RESET}\n")
+                    else:
+                        print(f"  {BOLD}LSP Servers ({len(srvs)}):{RESET}")
+                        for s in srvs:
+                            lbl = f"{GREEN}RUNNING{RESET}" if s["running"] else f"{DIM}STOPPED{RESET}"
+                            print(f"    • {CYAN}{s['lang']}{RESET} ({s['cmd']}) [{lbl}] pid={s['pid']}")
+                        print()
                 continue
             if cmd == "/permissions":
                 parts_p = arg.split(None, 1) if arg else []
