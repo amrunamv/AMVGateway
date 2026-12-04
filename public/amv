@@ -135,6 +135,9 @@ _TUI_PROMPT_CB = None
 _STREAMED_TO_STDOUT = False
 _LAST_USER_PROMPT = ""
 PLAN_STEPS: list[dict] = []
+SUBAGENT_REGISTRY: dict[str, dict] = {}
+SUBAGENT_RUNS: list[dict] = []
+SCHEDULED_TASKS: dict[str, dict] = {}
 
 
 def push_undo_snapshot(entry: dict) -> None:
@@ -1184,6 +1187,8 @@ READ_TOOLS = [
                 "properties": {
                     "prompt": {"type": "string", "description": "Clear task description for the sub-agent"},
                     "mode": {"type": "string", "enum": ["plan", "agent"], "description": "Sub-agent mode (default 'plan')"},
+                    "type_name": {"type": "string", "description": "Optional defined subagent name (from define_subagent or subagents_definitions.json)"},
+                    "role": {"type": "string", "description": "Optional role label"},
                 },
                 "required": ["prompt"],
             },
@@ -1297,9 +1302,104 @@ READ_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_mcp_resources",
+            "description": "List or read resources exposed by an MCP server configured in .amv/mcp.json.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "server": {"type": "string", "description": "MCP server name"},
+                    "uri": {"type": "string", "description": "Optional resource URI to read"},
+                },
+                "required": ["server"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_action",
+            "description": "Open a public URL, extract readable page text/links, or capture a headless browser screenshot.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["open", "screenshot", "extract_links"]},
+                    "url": {"type": "string", "description": "Target http/https URL"},
+                    "out_path": {"type": "string", "description": "Relative path to save screenshot PNG (for action='screenshot')"},
+                },
+                "required": ["action", "url"],
+            },
+        },
+    },
 ]
 
 WRITE_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "define_subagent",
+            "description": "Define a reusable named subagent persona with custom system prompt and capabilities.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "description": {"type": "string"},
+                    "system_prompt": {"type": "string"},
+                    "allow_write": {"type": "boolean"},
+                },
+                "required": ["name", "description", "system_prompt"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "manage_subagents",
+            "description": "List defined subagents and subagent execution history.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "clear"]},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "schedule_task",
+            "description": "Schedule a one-shot timer or recurring background prompt, or list/cancel active schedules.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["create", "list", "cancel"]},
+                    "prompt": {"type": "string"},
+                    "delay_seconds": {"type": "integer"},
+                    "interval_seconds": {"type": "integer"},
+                    "task_id": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_workflow",
+            "description": "Run a dynamic Python orchestration script inside the active workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "description": {"type": "string"},
+                    "script": {"type": "string"},
+                },
+                "required": ["description", "script"],
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -2503,10 +2603,15 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             sub_prompt = str(args.get("prompt") or "").strip()
             if not sub_prompt:
                 return "Error: prompt sub-agent kosong.", auto_approve
-            sub_mode = str(args.get("mode") or "plan").lower()
+            type_name = str(args.get("type_name") or "").strip()
+            role_lbl = str(args.get("role") or type_name or "subagent").strip()
+            sub_def = _lookup_subagent_definition(type_name, ACTIVE_DIR) if type_name else None
+            if sub_def and sub_def.get("system_prompt"):
+                sub_prompt = f"[Role: {role_lbl}]\n{sub_def['system_prompt']}\n\nTask:\n{sub_prompt}"
+            sub_mode = str(args.get("mode") or ("agent" if (sub_def and sub_def.get("allow_write")) else "plan")).lower()
             if mode == "plan" or sub_mode not in ("plan", "agent"):
                 sub_mode = "plan"
-            print(f"  {INDIGO}▸ delegate_task ({sub_mode}): {sub_prompt[:70]}{RESET}")
+            print(f"  {INDIGO}▸ delegate_task ({role_lbl} · {sub_mode}): {sub_prompt[:70]}{RESET}")
             _SUBAGENT_DEPTH += 1
             prev_streamed = _STREAMED_TO_STDOUT
             try:
@@ -2520,10 +2625,141 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                         sub_mode,
                         auto_approve,
                     )
+                SUBAGENT_RUNS.append({"role": role_lbl, "mode": sub_mode, "prompt": str(args.get("prompt") or "")[:80]})
                 return sub_content[:6000], auto_approve
             finally:
                 _STREAMED_TO_STDOUT = prev_streamed
                 _SUBAGENT_DEPTH -= 1
+
+        if name == "define_subagent":
+            sname = str(args.get("name") or "").strip()
+            if not sname:
+                return "Error: nama subagent wajib diisi.", auto_approve
+            entry = {
+                "name": sname,
+                "description": str(args.get("description") or "").strip(),
+                "system_prompt": str(args.get("system_prompt") or "").strip(),
+                "allow_write": bool(args.get("allow_write", False)),
+            }
+            SUBAGENT_REGISTRY[sname] = entry
+            reg_path = os.path.join(memory_dir_for(ACTIVE_DIR), "subagents.json")
+            try:
+                os.makedirs(os.path.dirname(reg_path), exist_ok=True)
+                with open(reg_path, "w", encoding="utf-8") as fh:
+                    json.dump(SUBAGENT_REGISTRY, fh, indent=2, ensure_ascii=False)
+            except Exception:
+                pass
+            return f"Subagent '{sname}' terdaftar.", auto_approve
+
+        if name == "manage_subagents":
+            act = str(args.get("action") or "list").lower()
+            if act == "clear":
+                SUBAGENT_RUNS.clear()
+                return "Riwayat run subagent dibersihkan.", auto_approve
+            defs = _load_all_subagents(ACTIVE_DIR)
+            lines_s = [f"Terdaftar ({len(defs)}): " + (", ".join(sorted(defs.keys())) or "-")]
+            if SUBAGENT_RUNS:
+                lines_s.append("Riwayat Run:")
+                for r in SUBAGENT_RUNS[-10:]:
+                    lines_s.append(f"  • {r['role']} [{r['mode']}]: {r['prompt']}")
+            return "\n".join(lines_s), auto_approve
+
+        if name == "schedule_task":
+            act = str(args.get("action") or "list").lower()
+            if act == "list":
+                if not SCHEDULED_TASKS:
+                    return "Tidak ada jadwal aktif.", auto_approve
+                return "\n".join(
+                    f"{tid} [{'recurring' if t.get('interval') else 'once'}] prompt={t.get('prompt', '')[:60]}"
+                    for tid, t in SCHEDULED_TASKS.items()
+                ), auto_approve
+            if act == "cancel":
+                tid = str(args.get("task_id") or "").strip()
+                t = SCHEDULED_TASKS.pop(tid, None)
+                if t and t.get("timer"):
+                    t["timer"].cancel()
+                    return f"Jadwal {tid} dibatalkan.", auto_approve
+                return f"Jadwal tidak ditemukan: {tid}", auto_approve
+            if act == "create":
+                pr = str(args.get("prompt") or "").strip()
+                delay = max(1, int(args.get("delay_seconds") or args.get("interval_seconds") or 60))
+                interval = int(args.get("interval_seconds") or 0)
+                if not pr:
+                    return "Error: prompt jadwal kosong.", auto_approve
+                tid = f"sched-{len(SCHEDULED_TASKS) + 1}"
+                def _fire(task_id=tid, p_txt=pr, iv=interval):
+                    if task_id not in SCHEDULED_TASKS:
+                        return
+                    SCHEDULED_TASKS[task_id]["last_fired"] = time.strftime("%H:%M:%S")
+                    if iv > 0:
+                        nt = threading.Timer(iv, _fire)
+                        nt.daemon = True
+                        SCHEDULED_TASKS[task_id]["timer"] = nt
+                        nt.start()
+                tmr = threading.Timer(delay, _fire)
+                tmr.daemon = True
+                tmr.start()
+                SCHEDULED_TASKS[tid] = {"prompt": pr, "delay": delay, "interval": interval, "timer": tmr}
+                return f"Jadwal dibuat: id={tid} delay={delay}s interval={interval}s", auto_approve
+            return f"Aksi schedule tidak dikenal: {act}", auto_approve
+
+        if name == "browser_action":
+            act = str(args.get("action") or "open").lower()
+            url = str(args.get("url") or "").strip()
+            ok_u, err_u = validate_public_http_url(url)
+            if not ok_u:
+                return f"URL ditolak: {err_u}", auto_approve
+            if act == "screenshot":
+                out_rel = str(args.get("out_path") or ".amv/artifacts/screenshot.png")
+                out_abs = safe_workspace_path(out_rel)
+                os.makedirs(os.path.dirname(out_abs), exist_ok=True)
+                chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+                if not chrome:
+                    return "Headless browser (chromium/google-chrome) tidak terpasang di host.", auto_approve
+                proc = subprocess.run(
+                    [chrome, "--headless", "--disable-gpu", "--no-sandbox", f"--screenshot={out_abs}", url],
+                    cwd=ACTIVE_DIR, capture_output=True, text=True, timeout=30,
+                )
+                if proc.returncode == 0 and os.path.isfile(out_abs):
+                    return f"Screenshot disimpan ke {out_rel}", auto_approve
+                return f"Gagal screenshot: {(proc.stderr or proc.stdout)[:400]}", auto_approve
+            req = urllib.request.Request(url, headers={"User-Agent": "AMVGateway-CLI/3.1"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                html = resp.read().decode("utf-8", errors="replace")
+            if act == "extract_links":
+                links = re.findall(r'href=["\'](https?://[^"\']+)["\']', html)[:40]
+                return "\n".join(links) or "(tidak ada link ditemukan)", auto_approve
+            plain = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", html, flags=re.S | re.I)
+            plain = re.sub(r"<[^>]+>", " ", plain)
+            plain = re.sub(r"\s+", " ", plain).strip()
+            return plain[:5000] or "(halaman kosong)", auto_approve
+
+        if name == "run_workflow":
+            desc = str(args.get("description") or "workflow")
+            script = str(args.get("script") or "")
+            if not script.strip():
+                return "Error: script workflow kosong.", auto_approve
+            print(f"  {INDIGO}▸ run_workflow: {desc[:60]}{RESET}")
+            env = dict(os.environ, AMV_WORKSPACE=ACTIVE_DIR)
+            proc = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=ACTIVE_DIR, env=env, capture_output=True, text=True, timeout=60,
+            )
+            out_w = compress_tool_output_rtk((proc.stdout + "\n" + proc.stderr).strip(), max_lines=120, max_chars=5000)
+            return f"exit={proc.returncode}\n{out_w}", auto_approve
+
+        if name == "list_mcp_resources":
+            srv_name = str(args.get("server") or "").strip()
+            res_uri = str(args.get("uri") or "").strip()
+            servers = load_mcp_servers(ACTIVE_DIR)
+            if srv_name not in servers:
+                return f"MCP server tidak ditemukan: {srv_name}", auto_approve
+            cfg = servers[srv_name]
+            if res_uri:
+                res = _mcp_rpc_call(cfg, "resources/read", {"uri": res_uri})
+                return json.dumps(res, ensure_ascii=False)[:5000], auto_approve
+            res = _mcp_rpc_call(cfg, "resources/list", {})
+            return json.dumps(res, ensure_ascii=False)[:5000], auto_approve
 
         if name == "delegate_parallel":
             if _SUBAGENT_DEPTH >= 2:
@@ -3369,6 +3605,40 @@ def manage_worktree(action: str, name: str, root: str) -> tuple[bool, str]:
             return False, (proc.stderr or proc.stdout).strip() or "Gagal menghapus worktree."
         return True, f"Worktree {safe_name} dihapus."
     return False, f"Aksi worktree tidak dikenal: {act}"
+
+
+def _load_all_subagents(root: str) -> dict[str, dict]:
+    merged: dict[str, dict] = {}
+    for p in (
+        os.path.expanduser("~/subagents_definitions.json"),
+        os.path.join(memory_dir_for(root), "subagents.json"),
+    ):
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                if isinstance(data, list):
+                    for item in data:
+                        if isinstance(item, dict) and item.get("name"):
+                            merged[str(item["name"])] = item
+                elif isinstance(data, dict):
+                    items = data.get("subagents", data)
+                    if isinstance(items, list):
+                        for item in items:
+                            if isinstance(item, dict) and item.get("name"):
+                                merged[str(item["name"])] = item
+                    elif isinstance(items, dict):
+                        for k, v in items.items():
+                            if isinstance(v, dict):
+                                merged[str(k)] = v
+            except Exception:
+                pass
+    merged.update(SUBAGENT_REGISTRY)
+    return merged
+
+
+def _lookup_subagent_definition(type_name: str, root: str) -> dict | None:
+    return _load_all_subagents(root).get(type_name)
 
 
 def auto_compact_history(history: list, max_chars: int = 48000) -> bool:

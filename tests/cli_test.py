@@ -365,6 +365,50 @@ class AmvCliTests(unittest.TestCase):
             finally:
                 self.cli.ACTIVE_DIR = old_dir
 
+    def test_antigravity_parity_tools_subagent_schedule_workflow_browser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = self.cli.ACTIVE_DIR
+            self.cli.ACTIVE_DIR = tmp
+            try:
+                out_def, _ = self.cli.execute_tool(
+                    "define_subagent",
+                    {"name": "sec-auditor", "description": "Security auditor", "system_prompt": "Check SQLi/SSRF."},
+                    "agent",
+                    True,
+                )
+                self.assertIn("terdaftar", out_def)
+                out_list, _ = self.cli.execute_tool("manage_subagents", {"action": "list"}, "agent", True)
+                self.assertIn("sec-auditor", out_list)
+
+                out_sch, _ = self.cli.execute_tool(
+                    "schedule_task",
+                    {"action": "create", "prompt": "ping check", "delay_seconds": 60},
+                    "agent",
+                    True,
+                )
+                self.assertIn("sched-", out_sch)
+                tid = out_sch.split("id=")[1].split()[0]
+                out_can, _ = self.cli.execute_tool("schedule_task", {"action": "cancel", "task_id": tid}, "agent", True)
+                self.assertIn("dibatalkan", out_can)
+
+                out_wf, _ = self.cli.execute_tool(
+                    "run_workflow",
+                    {"description": "compute", "script": "print('wf-ok', 2+2)"},
+                    "agent",
+                    True,
+                )
+                self.assertIn("wf-ok 4", out_wf)
+
+                out_br, _ = self.cli.execute_tool(
+                    "browser_action",
+                    {"action": "open", "url": "http://127.0.0.1:8090/"},
+                    "agent",
+                    True,
+                )
+                self.assertIn("ditolak", out_br)
+            finally:
+                self.cli.ACTIVE_DIR = old_dir
+
 
 if __name__ == "__main__":
     unittest.main()
