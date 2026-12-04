@@ -283,6 +283,23 @@ class AmvCliTests(unittest.TestCase):
         self.assertTrue(len(self.cli.PLAN_STEPS) >= 1)
         self.assertEqual(self.cli.PLAN_STEPS[0]["title"], "Build")
 
+    def test_diagnostics_json_and_python_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = self.cli.ACTIVE_DIR
+            self.cli.ACTIVE_DIR = tmp
+            try:
+                with open(os.path.join(tmp, "bad.json"), "w", encoding="utf-8") as fh:
+                    fh.write("{invalid")
+                out_json = self.cli.run_diagnostics("bad.json", tmp, fast_only=False)
+                self.assertIn("Diagnostics error", out_json)
+
+                with open(os.path.join(tmp, "good.py"), "w", encoding="utf-8") as fh:
+                    fh.write("x = 1 + 2\n")
+                out_py = self.cli.run_diagnostics("good.py", tmp, fast_only=False)
+                self.assertIn("0 error", out_py)
+            finally:
+                self.cli.ACTIVE_DIR = old_dir
+
 
 if __name__ == "__main__":
     unittest.main()

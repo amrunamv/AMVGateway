@@ -1994,29 +1994,61 @@ def run_diagnostics(rel_path: str, root: str, fast_only: bool = False) -> str:
                 return f"LSP Diagnostics ({rel_path}):\n" + "\n".join(lsp_res)
         except Exception:
             pass
-    cmd = None
-    if ext == ".py" and os.path.isfile(target):
-        cmd = [sys.executable, "-m", "py_compile", target]
-    elif not fast_only:
+
+    checks: list[tuple[str, list[str]]] = []
+    if os.path.isfile(target):
+        if ext == ".py":
+            checks.append(("Python", [sys.executable, "-m", "py_compile", target]))
+        elif ext in (".js", ".mjs", ".cjs") and shutil.which("node"):
+            checks.append(("Node.js", ["node", "--check", target]))
+        elif ext == ".sh" and shutil.which("bash"):
+            checks.append(("Bash", ["bash", "-n", target]))
+        elif ext == ".php" and shutil.which("php"):
+            checks.append(("PHP", ["php", "-l", target]))
+        elif ext == ".json":
+            try:
+                with open(target, "r", encoding="utf-8") as fh:
+                    json.load(fh)
+                return "" if fast_only else f"JSON ({rel_path}): 0 error (valid)."
+            except Exception as exc:
+                return f"Diagnostics error (JSON {rel_path}): {exc}"
+
+    if not fast_only and not checks:
         if (ext == ".rs" or os.path.isfile(os.path.join(root, "Cargo.toml"))) and shutil.which("cargo"):
-            cmd = ["cargo", "check", "--message-format=short"]
-        elif ext in (".ts", ".tsx") and os.path.isfile(os.path.join(root, "tsconfig.json")) and shutil.which("npx"):
-            cmd = ["npx", "--no-install", "tsc", "--noEmit"]
-        elif ext == ".go" and os.path.isfile(os.path.join(root, "go.mod")) and shutil.which("go"):
-            cmd = ["go", "vet", "./..."]
-        elif ext == ".dart" and os.path.isfile(os.path.join(root, "pubspec.yaml")) and shutil.which("dart"):
-            cmd = ["dart", "analyze", target]
-    if not cmd:
+            checks.append(("Rust", ["cargo", "check", "--message-format=short"]))
+        if (ext in (".ts", ".tsx") or os.path.isfile(os.path.join(root, "tsconfig.json"))) and shutil.which("npx"):
+            checks.append(("TypeScript", ["npx", "--no-install", "tsc", "--noEmit"]))
+        if (ext == ".go" or os.path.isfile(os.path.join(root, "go.mod"))) and shutil.which("go"):
+            checks.append(("Go", ["go", "vet", "./..."]))
+        if (ext == ".dart" or os.path.isfile(os.path.join(root, "pubspec.yaml"))) and shutil.which("flutter"):
+            checks.append(("Flutter", ["flutter", "analyze", "--no-pub"]))
+        elif (ext == ".dart" or os.path.isfile(os.path.join(root, "pubspec.yaml"))) and shutil.which("dart"):
+            checks.append(("Dart", ["dart", "analyze", target if os.path.isfile(target) else "."]))
+        if not checks and (os.path.isfile(os.path.join(root, "pyproject.toml")) or os.path.isfile(os.path.join(root, "requirements.txt"))):
+            checks.append(("Python", [sys.executable, "-m", "compileall", "-q", "."]))
+
+    if not checks:
         return "" if fast_only else "Tidak ada diagnostic checker yang cocok untuk file/stack ini."
-    try:
-        proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=25)
-        out = (proc.stdout + "\n" + proc.stderr).strip()
-        if proc.returncode == 0:
-            return "" if fast_only else "Diagnostics: 0 error (lulus)."
-        lines = out.splitlines()[:40]
-        return "Diagnostics error:\n" + "\n".join(lines)
-    except Exception as exc:
-        return "" if fast_only else f"Gagal menjalankan diagnostics: {exc}"
+
+    reports: list[str] = []
+    has_err = False
+    for label, cmd in checks:
+        try:
+            proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=35)
+            out = (proc.stdout + "\n" + proc.stderr).strip()
+            if proc.returncode == 0:
+                if not fast_only:
+                    reports.append(f"[{label}] 0 error (lulus)")
+            else:
+                has_err = True
+                lines = out.splitlines()[:35]
+                reports.append(f"[{label}] Error:\n" + "\n".join(lines))
+        except Exception as exc:
+            has_err = True
+            reports.append(f"[{label}] Gagal menjalankan checker: {exc}")
+    if fast_only and not has_err:
+        return ""
+    return "\n".join(reports)
 
 
 def compress_tool_output_rtk(text: str, max_lines: int = 140, max_chars: int = 6000) -> str:
@@ -3226,7 +3258,7 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
         except Exception:
             pass
 
-    for step_idx in range(1, 31):
+    for step_idx in range(1, 41):
         call_messages = ([{"role": "system", "content": sys_msg}] if sys_msg else []) + history
         if sys.stdout.isatty():
             try:
@@ -3270,11 +3302,12 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
             else:
                 phase_names.append(tn)
         phase_label = " · ".join(dict.fromkeys(phase_names))
-        print(f"  {DIM}[Langkah {step_idx}/30 · {phase_label}]{RESET}")
+        print(f"  {DIM}[Langkah {step_idx}/40 · {phase_label}]{RESET}")
 
         read_only_tools = {
             "list_files", "find_files", "search_text", "grep_search", "read_file",
             "git_status_diff", "query_memory", "read_artifact", "list_artifacts", "search_web",
+            "fetch_url", "get_diagnostics", "trace_symbol", "lsp_query",
         }
         parsed_calls = []
         for tc in tool_calls:
@@ -4093,6 +4126,24 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                                 lbl = "RUNNING" if st["running"] else f"exit={st['exit_code']}"
                                 jlines.append(f"- {st['id']} [{lbl}] pid={st['pid']} — {st['command']}")
                     history.append({"role": "assistant", "content": "Background Jobs:\n" + "\n".join(jlines)})
+                    history_ver += 1
+                    scroll_offset = 0
+                    continue
+                if text == "/doctor":
+                    ws_d = detect_workspace_context(ACTIVE_DIR)
+                    lsp_cnt_d = sum(1 for s in LSP_MANAGER.status() if s["running"])
+                    mcp_cnt_d = len(load_mcp_servers(ACTIVE_DIR))
+                    diag_d = run_diagnostics(".", ACTIVE_DIR, fast_only=True) or "0 error (lulus)"
+                    history.append({
+                        "role": "assistant",
+                        "content": (
+                            f"AMV Doctor v{CLI_VERSION}\n"
+                            f"• Gateway   : {BASE_URL} (API Key: {'OK' if API_KEY else 'BELUM DISET'})\n"
+                            f"• Workspace : {ACTIVE_DIR} (Stack: {', '.join(ws_d['stacks'])})\n"
+                            f"• LSP / MCP : {lsp_cnt_d} LSP aktif · {mcp_cnt_d} MCP server\n"
+                            f"• Diagnostics: {diag_d}"
+                        ),
+                    })
                     history_ver += 1
                     scroll_offset = 0
                     continue
@@ -5184,19 +5235,27 @@ def main() -> int:
                 print()
                 continue
             if cmd == "/doctor":
+                ws_d = detect_workspace_context(ACTIVE_DIR)
+                lsp_s = LSP_MANAGER.status()
+                lsp_cnt_d = sum(1 for s in lsp_s if s["running"])
+                mcp_cnt_d = len(load_mcp_servers(ACTIVE_DIR))
+                jobs_cnt_d = sum(1 for e in BACKGROUND_JOBS.values() if e["proc"].poll() is None)
                 print(f"\n  {BOLD}AMVGateway CLI Doctor (v{CLI_VERSION}):{RESET}")
                 print(f"    • Binary      : {CYAN}{os.path.abspath(__file__)}{RESET}")
                 print(f"    • Gateway URL : {CYAN}{BASE_URL}{RESET}")
                 print(f"    • API Key     : {GREEN + 'OK' + RESET if API_KEY else RED + 'BELUM DISET' + RESET}")
-                print(f"    • Workspace   : {CYAN}{ACTIVE_DIR}{RESET}")
+                print(f"    • Workspace   : {CYAN}{ACTIVE_DIR}{RESET} ({', '.join(ws_d['stacks'])})")
                 try:
                     ms = fetch_server_models()
                     print(f"    • Server Ping : {GREEN}OK ({len(ms)} model tersedia){RESET}")
                 except Exception as exc:
                     print(f"    • Server Ping : {RED}GAGAL ({exc}){RESET}")
-                print(f"    • Git         : {GREEN + 'OK' + RESET if shutil.which('git') else YELLOW + 'tidak ditemukan' + RESET}")
+                print(f"    • Git         : {GREEN + 'OK' + RESET if shutil.which('git') else YELLOW + 'tidak ditemukan' + RESET} (branch: {ws_d.get('git_branch') or '-'}, dirty: {ws_d.get('git_dirty', 0)})")
+                print(f"    • LSP / MCP   : {lsp_cnt_d} LSP aktif · {mcp_cnt_d} MCP server · {jobs_cnt_d} bg job")
                 print(f"    • Hooks       : {len(load_hooks(ACTIVE_DIR))} terkonfigurasi (.amv/hooks.json)")
                 print(f"    • Skills      : {len(list_installed_skills(ACTIVE_DIR))} terpasang (aktif: {skill or 'none'})")
+                diag_res = run_with_spinner(lambda: run_diagnostics(".", ACTIVE_DIR, fast_only=False), label="Menjalankan diagnosa workspace...")
+                print(f"    • Diagnostics :\n      " + diag_res.replace("\n", "\n      "))
                 print()
                 continue
             if cmd in ("/fork", "/frok"):
