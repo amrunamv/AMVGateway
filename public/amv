@@ -132,6 +132,7 @@ NEXT_JOB_NUM = 1
 _SUBAGENT_DEPTH = 0
 _TUI_STREAM_CB = None
 _TUI_PROMPT_CB = None
+_STREAMED_TO_STDOUT = False
 PLAN_STEPS: list[dict] = []
 
 
@@ -3093,6 +3094,9 @@ def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=N
                 except Exception:
                     continue
         if chunks:
+            if _TUI_STREAM_CB is None:
+                global _STREAMED_TO_STDOUT
+                _STREAMED_TO_STDOUT = True
             sys.stdout.write("\n")
             sys.stdout.flush()
         elapsed_ms = int((time.time() - started) * 1000)
@@ -3359,8 +3363,9 @@ def auto_compact_history(history: list, max_chars: int = 48000) -> bool:
 
 
 def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: str, auto_approve: bool):
-    global CURRENT_TURN_ID
+    global CURRENT_TURN_ID, _STREAMED_TO_STDOUT
     CURRENT_TURN_ID += 1
+    _STREAMED_TO_STDOUT = False
     if auto_compact_history(history):
         print(f"  {DIM}• Auto-compact: riwayat percakapan diringkas otomatis.{RESET}")
     ctx = detect_workspace_context(ACTIVE_DIR)
@@ -3589,8 +3594,10 @@ def read_interactive_input(prompt_str: str, cmd_history: list) -> tuple[str, str
                     redraw()
                 continue
             if b == 27:  # ESC or escape sequence
-                ready, _, _ = select.select([fd], [], [], 0.04)
+                ready, _, _ = select.select([fd], [], [], 0.12)
                 if not ready:
+                    if not buf:
+                        continue
                     buf.clear()
                     cursor = 0
                     sys.stdout.write(f"\r\033[K{DIM}(ESC: input dibersihkan){RESET}\r\n")
@@ -3607,8 +3614,12 @@ def read_interactive_input(prompt_str: str, cmd_history: list) -> tuple[str, str
                     sys.stdout.write("\r\n")
                     sys.stdout.flush()
                     return "cycle_mode", "".join(buf)
-                if nxt == b"[":
+                if nxt in (b"[", b"O"):
                     seq = os.read(fd, 1)
+                    while select.select([fd], [], [], 0.01)[0] and len(seq) < 20:
+                        if seq.endswith((b"~", b"A", b"B", b"C", b"D", b"H", b"F", b"M", b"m")):
+                            break
+                        seq += os.read(fd, 1)
                     if seq == b"A":  # Up
                         if cmd_history and hist_idx > 0:
                             hist_idx -= 1
@@ -3631,6 +3642,16 @@ def read_interactive_input(prompt_str: str, cmd_history: list) -> tuple[str, str
                     elif seq == b"D":  # Left
                         if cursor > 0:
                             cursor -= 1
+                            redraw()
+                    elif seq in (b"H", b"1~"):  # Home
+                        cursor = 0
+                        redraw()
+                    elif seq in (b"F", b"4~"):  # End
+                        cursor = len(buf)
+                        redraw()
+                    elif seq == b"3~":  # Delete
+                        if cursor < len(buf):
+                            del buf[cursor]
                             redraw()
                 continue
 
@@ -5805,7 +5826,8 @@ def main() -> int:
                         history, model, provider, skill, mode, auto_approve
                     )
                     session_tokens += tokens
-                    print(f"\n{PINK}{BOLD}amv ›{RESET} {content}\n")
+                    if not _STREAMED_TO_STDOUT:
+                        print(f"\n{PINK}{BOLD}amv ›{RESET} {content}\n")
                     print(f"{DIM}  [{mode} · {dir_name} · {used_prov} · {used_model} · {ms} ms · {tokens} tok · cache:{cache}]{RESET}\n")
                 except KeyboardInterrupt:
                     print(f"\n{YELLOW}⚠ Request dibatalkan (Ctrl+C).{RESET}\n")
