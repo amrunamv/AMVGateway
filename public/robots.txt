@@ -14,23 +14,42 @@ User-agent: GPTBot
 Allow: /
 Allow: /docs
 Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /openapi.json
 
 User-agent: OAI-SearchBot
 Allow: /
 Allow: /docs
 Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /openapi.json
 
 User-agent: PerplexityBot
 Allow: /
 Allow: /docs
 Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /openapi.json
 
 User-agent: ClaudeBot
 Allow: /
 Allow: /docs
 Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /openapi.json
 
 User-agent: Google-Extended
+Allow: /
+Allow: /docs
+Allow: /llms.txt
+Allow: /llms-full.txt
+
+User-agent: Applebot-Extended
+Allow: /
+Allow: /docs
+Allow: /llms.txt
+
+User-agent: Amazonbot
 Allow: /
 Allow: /docs
 Allow: /llms.txt

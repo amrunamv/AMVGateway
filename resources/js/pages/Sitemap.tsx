@@ -40,9 +40,9 @@ const SITEMAP_GROUPS = [
                 desc: 'Installer 1-baris untuk Linux/macOS, Windows PowerShell, dan manual Git Clone.',
             },
             {
-                label: '14+ Provider AI Terhubung',
+                label: '20+ Provider AI Terhubung',
                 href: '/#providers',
-                desc: 'OpenAI, Gemini, Claude, DeepSeek, Groq, Ollama, Mistral, Grok, Qwen, Muse, OpenRouter, dll.',
+                desc: 'OpenAI, Gemini, Claude, DeepSeek, Groq, Ollama, Mistral, Grok, Qwen, Muse, OpenRouter, Perplexity, Cohere, HuggingFace, Together, Fireworks, Cerebras, NVIDIA NIM, SambaNova, dan Moonshot.',
             },
             {
                 label: 'OpenAI SDK Quickstart',

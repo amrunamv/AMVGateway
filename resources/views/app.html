@@ -3,9 +3,9 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>AMVGateway — Open-Source Rust AI Gateway &amp; Model Router</title>
-        <meta name="description" content="Satu endpoint OpenAI-compatible berbasis Rust untuk OpenAI, Gemini, Claude, DeepSeek, dan Ollama. Dilengkapi auto-fallback 429/5xx, caching, dan kuota token.">
-        <meta name="keywords" content="AMVGateway, AMV CLI, Coding Agent CLI, AI Gateway Indonesia, OpenAI Compatible Router, Unified AI Gateway Rust, LLM Auto Fallback, SSE Streaming, Response Caching, Token Quota, Codebase Memory, SKILL.md, Self Hosted AI Router, Gemini, Claude, DeepSeek, Ollama, PT AMV Studio Development, Amrun Khakim, ai.amvsd.id">
+        <title>AMVGateway — Open-Source Rust AI Gateway, Model Router &amp; Coding Agent CLI</title>
+        <meta name="description" content="Unified AI Gateway &amp; Model Router open-source berbasis Rust untuk 20+ provider AI (OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, Mistral, Grok, Together, Fireworks, Cerebras, Ollama). Mendukung Combo Chains, auto-fallback 429/5xx, OpenAI Responses &amp; Anthropic Messages API, RBAC, dan AMV CLI v3.1.0.">
+        <meta name="keywords" content="AMVGateway, AMV CLI, Coding Agent CLI, AI Gateway Indonesia, OpenAI Compatible Router, Anthropic Messages API, OpenAI Responses API, Model Combo Chains, Unified AI Gateway Rust, LLM Auto Fallback, SSE Streaming, Response Caching, Token Quota, Cost Tracking, OpenRouter PKCE OAuth, Codebase Memory, Self Hosted AI Router, Gemini, Claude, DeepSeek, Groq, Mistral, xAI Grok, Together AI, Fireworks AI, Cerebras, Ollama, PT AMV Studio Development, Amrun Khakim, ai.amvsd.id">
         <meta name="author" content="Amrun Khakim — PT AMV Studio Development">
         <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
         <meta name="geo.region" content="ID-JT">
@@ -25,13 +25,13 @@
         <meta property="og:locale" content="id_ID">
         <meta property="og:locale:alternate" content="en_US">
         <meta property="og:url" content="https://ai.amvsd.id/">
-        <meta property="og:title" content="AMVGateway — Open-Source Rust AI Gateway &amp; Model Router">
-        <meta property="og:description" content="Rutekan OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, dan Ollama dalam satu endpoint /api/v1/chat/completions dengan auto-fallback otomatis.">
+        <meta property="og:title" content="AMVGateway — Open-Source Rust AI Gateway &amp; Model Router (20+ Providers)">
+        <meta property="og:description" content="Rutekan 20+ provider AI (OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, Mistral, Grok, Together, Fireworks, Cerebras, Ollama) dalam satu endpoint dengan Combo Chains, auto-fallback 429/5xx, RBAC, dan cost tracking.">
         <meta property="og:image" content="https://ai.amvsd.id/images/karakter-2.webp">
 
         <meta name="twitter:card" content="summary_large_image">
-        <meta name="twitter:title" content="AMVGateway — Open-Source Rust AI Gateway &amp; Model Router">
-        <meta name="twitter:description" content="Unified AI Gateway berbasis Rust dengan priority auto-fallback (429/5xx), SSE streaming, response caching, dan kuota token harian.">
+        <meta name="twitter:title" content="AMVGateway — Open-Source Rust AI Gateway &amp; Model Router (20+ Providers)">
+        <meta name="twitter:description" content="Unified AI Gateway berbasis Rust untuk 20+ provider AI dengan Combo Chains, priority auto-fallback (429/5xx), OpenAI Responses &amp; Anthropic Messages API, caching, dan AMV CLI v3.1.0.">
         <meta name="twitter:image" content="https://ai.amvsd.id/images/karakter-2.webp">
 
         <script type="application/ld+json">
@@ -73,12 +73,23 @@
               "@type": "SoftwareApplication",
               "@id": "https://ai.amvsd.id/#software",
               "name": "AMVGateway",
+              "softwareVersion": "3.1.0",
               "applicationCategory": "DeveloperApplication",
               "operatingSystem": "Linux, macOS, Windows",
               "programmingLanguage": "Rust",
               "url": "https://ai.amvsd.id/",
+              "downloadUrl": "https://ai.amvsd.id/install.sh",
+              "softwareHelp": "https://ai.amvsd.id/docs",
               "image": "https://ai.amvsd.id/images/karakter-2.webp",
-              "description": "Unified OpenAI-compatible AI Gateway & Model Router berbasis Rust dengan priority auto-fallback, SSE streaming, response caching, dan kuota token harian.",
+              "description": "Unified OpenAI-compatible AI Gateway & Model Router berbasis Rust untuk 20+ provider AI dengan Combo Chains, priority auto-fallback, OpenAI Responses & Anthropic Messages API, multi-key rotation, RBAC, cost tracking, dan AMV Coding Agent CLI.",
+              "featureList": [
+                "20+ AI Providers (OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, Mistral, Grok, Qwen, Perplexity, Cohere, HuggingFace, Together, Fireworks, Cerebras, NVIDIA NIM, SambaNova, Moonshot, Ollama, Muse)",
+                "Model Combo Chains & Priority Auto-Fallback (402/429/5xx)",
+                "OpenAI Chat Completions, Responses API, Embeddings & Anthropic Messages API",
+                "OpenRouter 1-Click Zero-Secret PKCE OAuth & Multi-Key Rotation",
+                "Per-Key RBAC, Daily Token Quota, RPM Limiter & Real-Time USD Cost Tracking",
+                "AMV Coding Agent CLI v3.1.0 with Pure-ANSI TUI, LSP & Knowledge Graph"
+              ],
               "license": "https://opensource.org/licenses/MIT",
               "author": { "@id": "https://amvsd.id/#organization" },
               "offers": {
@@ -88,6 +99,14 @@
               }
             },
             {
+              "@type": "WebAPI",
+              "@id": "https://ai.amvsd.id/#api",
+              "name": "AMVGateway Unified AI API",
+              "url": "https://ai.amvsd.id/api/v1/chat/completions",
+              "documentation": "https://ai.amvsd.id/openapi.json",
+              "provider": { "@id": "https://amvsd.id/#organization" }
+            },
+            {
               "@type": "FAQPage",
               "mainEntity": [
                 {
@@ -95,23 +114,31 @@
                   "name": "Apa itu AMVGateway?",
                   "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "AMVGateway adalah Unified AI Gateway open-source berbasis Rust untuk merutekan OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, dan Ollama dalam satu endpoint /api/v1/chat/completions."
+                    "text": "AMVGateway adalah Unified AI Gateway open-source berbasis Rust untuk merutekan 20+ provider AI (OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, Mistral, Grok, Together, Fireworks, Cerebras, Ollama, dan lainnya) dalam satu endpoint /api/v1/chat/completions."
                   }
                 },
                 {
                   "@type": "Question",
-                  "name": "Bagaimana cara kerja Auto-Fallback pada AMVGateway?",
+                  "name": "Bagaimana cara kerja Auto-Fallback dan Model Combo Chains pada AMVGateway?",
                   "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "Jika provider utama mengembalikan status 429 atau 5xx, AMVGateway otomatis berpindah ke provider aktif berikutnya berdasarkan prioritas tanpa memutus alur aplikasi."
+                    "text": "Jika provider utama mengembalikan status 402, 429, atau 5xx, AMVGateway otomatis berpindah ke provider aktif berikutnya berdasarkan prioritas atau urutan Combo Chain (combo:<slug>) tanpa memutus alur aplikasi."
                   }
                 },
                 {
                   "@type": "Question",
-                  "name": "Apakah AMVGateway mendukung Response Caching dan Kuota Token?",
+                  "name": "Apakah AMVGateway kompatibel dengan Anthropic Claude Code dan OpenAI Responses API?",
                   "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "Ya. Request non-streaming yang identik akan disajikan dari cache dalam hitungan milidetik dengan header x-amv-cache: HIT, dan setiap Gateway API Key (amv_...) memiliki batas kuota token harian."
+                    "text": "Ya. Selain /api/v1/chat/completions dan /api/v1/embeddings, AMVGateway menyediakan endpoint /api/v1/messages (Anthropic Messages format) dan /api/v1/responses (OpenAI Responses format) beserta translasi skema otomatis."
+                  }
+                },
+                {
+                  "@type": "Question",
+                  "name": "Apakah AMVGateway mendukung Response Caching, RBAC, dan Cost Tracking?",
+                  "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Ya. Request non-streaming yang identik disajikan dari cache dengan header x-amv-cache: HIT, setiap Gateway API Key (amv_...) mendukung pembatasan model/provider (RBAC), kuota token harian, serta pencatatan estimasi biaya real-time dalam USD."
                   }
                 },
                 {
@@ -174,8 +201,8 @@
                 </section>
 
                 <section>
-                    <h2>Provider yang Didukung</h2>
-                    <p>OpenAI / ChatGPT, Google Gemini, Anthropic Claude, DeepSeek, Groq, Ollama, Mistral AI, xAI Grok, Qwen, Muse AI, OpenRouter, Perplexity, Cohere, dan HuggingFace.</p>
+                    <h2>20+ Provider AI yang Didukung</h2>
+                    <p>OpenAI / ChatGPT, Google Gemini, Anthropic Claude, DeepSeek, Groq, Ollama, Mistral AI, xAI Grok, Alibaba Qwen, Muse AI, OpenRouter, Perplexity, Cohere, HuggingFace, Together AI, Fireworks AI, Cerebras, NVIDIA NIM, SambaNova, dan Moonshot Kimi.</p>
                 </section>
 
                 <section>

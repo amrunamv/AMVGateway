@@ -1,27 +1,27 @@
 # AMVGateway
 
-> Self-hosted, OpenAI-compatible Unified AI Gateway and Model Router built in Rust by PT AMV Studio Development (Pekalongan, Indonesia). Routes requests across 14+ cloud and local LLM providers with priority auto-fallback (429/5xx), native SSE streaming, response caching, and per-key daily token quotas.
+> Self-hosted, OpenAI-compatible Unified AI Gateway and Model Router built in Rust by PT AMV Studio Development (Pekalongan, Indonesia). Routes requests across 20+ cloud and local LLM providers with Model Combo Chains, priority auto-fallback (402/429/5xx), OpenAI Responses & Anthropic Messages API compatibility, native SSE streaming, response caching, multi-key rotation, per-key RBAC, and real-time USD cost tracking.
 
-AMVGateway exposes a single drop-in `/api/v1/chat/completions` endpoint and includes the `amv` Coding Agent CLI (`v2.5.0`) with AGENT/PLAN/CHAT modes, Codebase Memory, live web search, skill installer, and lifecycle hooks.
+AMVGateway exposes unified `/api/v1/chat/completions`, `/api/v1/responses`, `/api/v1/messages`, and `/api/v1/embeddings` endpoints, plus the `amv` Coding Agent CLI (`v3.1.0`) featuring a Pure-ANSI TUI, live token streaming, AGENT/PLAN/CHAT modes, LSP diagnostics, Codebase Knowledge Graph, live web search, skill sync, and lifecycle hooks.
 
 ## Documentation
 
-- [Homepage](https://ai.amvsd.id/): Overview, supported providers, quickstart snippets, and FAQ.
-- [API & CLI Documentation](https://ai.amvsd.id/docs): Complete guide for REST API, OpenAI SDK integration, OAuth, plugins, `SKILL.md`, and `amv` CLI commands.
+- [Homepage](https://ai.amvsd.id/): Overview, 20+ supported providers, quickstart snippets, and FAQ.
+- [API & CLI Documentation](https://ai.amvsd.id/docs): Complete guide for REST API, OpenAI SDK & Claude Code integration, Combo Chains, OpenRouter 1-Click PKCE OAuth, plugins, `SKILL.md`, and `amv` CLI commands.
 - [HTML Sitemap](https://ai.amvsd.id/sitemap): Structured navigation directory of all pages, sections, and public endpoints.
-- [Full LLM Context](https://ai.amvsd.id/llms-full.txt): Extended technical specification, endpoint schemas, provider slugs, and CLI reference.
+- [Full LLM Context](https://ai.amvsd.id/llms-full.txt): Extended technical specification, endpoint schemas, 20+ provider slugs, and CLI reference.
 
 ## API & Discovery
 
-- [OpenAPI 3.1 Specification](https://ai.amvsd.id/openapi.json): Machine-readable OpenAPI schema for `/api/v1/chat/completions` and `/api/v1/models`.
+- [OpenAPI 3.1 Specification](https://ai.amvsd.id/openapi.json): Machine-readable OpenAPI schema for `/api/v1/chat/completions`, `/api/v1/responses`, `/api/v1/messages`, and `/api/v1/models`.
 - [Agent Card (A2A)](https://ai.amvsd.id/.well-known/agent.json): Agent-to-Agent discovery metadata, capabilities, and authentication details.
 - [AI Plugin Manifest](https://ai.amvsd.id/.well-known/ai-plugin.json): Standard plugin manifest linking to the OpenAPI specification.
-- [Gateway Console](https://ai.amvsd.id/console): Web dashboard for provider priority, API keys (`amv_...`), plugins, skills, and realtime topology.
+- [Gateway Console](https://ai.amvsd.id/console): Web dashboard for provider priority, Combo Chains builder, OpenRouter OAuth, API keys (`amv_...`) with RBAC & cost tracking, plugins, skills, and realtime topology.
 
 ## Installers
 
-- [AMV CLI Installer (Linux/macOS)](https://ai.amvsd.id/install-cli.sh): Shell script to install `amv` Coding Agent CLI.
-- [AMV CLI Installer (Windows PowerShell)](https://ai.amvsd.id/install-cli.ps1): PowerShell script to install `amv` Coding Agent CLI.
+- [AMV CLI Installer (Linux/macOS)](https://ai.amvsd.id/install-cli.sh): Shell script to install `amv` Coding Agent CLI (`v3.1.0`).
+- [AMV CLI Installer (Windows PowerShell)](https://ai.amvsd.id/install-cli.ps1): PowerShell script to install `amv` Coding Agent CLI (`v3.1.0`).
 - [AMVGateway Server Installer (Linux/macOS)](https://ai.amvsd.id/install.sh): Self-hosted server installation script.
 
 ## Optional

@@ -4,29 +4,33 @@
 
 ## Base URL & Authentication
 - Base URL: `https://ai.amvsd.id/api/v1`
-- Authentication: `Authorization: Bearer amv_<your_gateway_key>`
-- Keys are SHA-256 hashed in storage with per-key daily token quotas.
+- Authentication: `Authorization: Bearer amv_<your_gateway_key>` (or `x-api-key` for Anthropic-compatible clients)
+- Keys are SHA-256 hashed in storage with per-key daily token quotas, RPM limiters, and granular RBAC (`allowed_models`, `allowed_providers`).
 
 ## Core Endpoints
-- `POST /api/v1/chat/completions` — OpenAI-compatible chat completions (supports `model`, `messages`, `stream` SSE, `tools` / `tool_calls`, optional `provider`, optional `skill`).
-- `GET /api/v1/models` — Returns active models configured across enabled providers in OpenAI `list` format.
+- `POST /api/v1/chat/completions` — OpenAI-compatible chat completions (supports `model`, `combo:<slug>`, `messages`, `stream` SSE, `tools` / `tool_calls`, optional `provider`, optional `skill`).
+- `POST /api/v1/responses` — OpenAI Responses API compatible endpoint with automatic schema translation.
+- `POST /api/v1/messages` — Anthropic Messages API compatible endpoint (works with Claude Code and Anthropic SDKs).
+- `POST /api/v1/embeddings` — Unified embeddings endpoint.
+- `GET /api/v1/models` — Returns active models and `combo:<slug>` chains in OpenAI `list` format.
+- `GET /api/v1/usage` — Returns real-time token consumption, quota remaining, and USD cost tracking (`cost_usd_micros`) for the caller's key.
 - `GET /openapi.json` — OpenAPI 3.1.0 specification.
 - `GET /.well-known/agent.json` — A2A Agent Card metadata.
 - `GET /.well-known/ai-plugin.json` — AI Plugin Manifest.
 
-## Supported Provider Slugs
-`openai`, `gemini`, `claude`, `deepseek`, `groq`, `ollama`, `mistral`, `grok`, `qwen`, `muse`, `openrouter`, `perplexity`, `cohere`, `huggingface`.
+## 20+ Supported Provider Slugs
+`openai`, `gemini`, `claude`, `deepseek`, `groq`, `ollama`, `mistral`, `grok`, `qwen`, `muse`, `openrouter`, `perplexity`, `cohere`, `huggingface`, `together`, `fireworks`, `cerebras`, `nvidia`, `sambanova`, `moonshot`.
 
 ## Key Features
-1. **Priority Auto-Fallback**: Automatically routes to the next active provider by priority on HTTP `402`, `429`, or `5xx`.
-2. **Response Caching**: Identical non-streaming prompts return cached responses with `x-amv-cache: HIT`.
-3. **Native Rust SSE Streaming**: Built on Tokio + Axum EventStream.
-4. **Plugins & Skills**: Guardrail plugins (`system-guard`, `pii-redactor`, `response-cache`, `webhook-alert`) and reusable `SKILL.md` prompt instructions.
+1. **Model Combo Chains & Priority Auto-Fallback**: Define ordered `combo:<slug>` chains or priority fallbacks; automatically routes to the next active provider/key on HTTP `402`, `429`, or `5xx` with 30s circuit breakers.
+2. **Multi-Key Rotation & 1-Click OpenRouter OAuth**: Attach multiple API keys per provider for round-robin/failover rotation, or connect OpenRouter in 1 click via Zero-Secret PKCE OAuth.
+3. **Response Caching**: Identical non-streaming prompts return cached responses with `x-amv-cache: HIT`.
+4. **Native Rust SSE Streaming**: Built on Tokio + Axum EventStream.
+5. **RBAC, Cost Tracking & Plugins**: Per-key model/provider allowlists, USD micro-cost logging, and guardrail plugins (`system-guard`, `pii-redactor`, `response-cache`, `webhook-alert`) plus `SKILL.md` prompt instructions.
 
-## AMV Coding Agent CLI (`v2.5.0`)
+## AMV Coding Agent CLI (`v3.1.0`)
 - Install (Unix): `curl -fsSL https://ai.amvsd.id/install-cli.sh | sh`
 - Install (Windows): `irm https://ai.amvsd.id/install-cli.ps1 | iex`
-- Modes: `/mode agent | plan | chat`, `/auto on | off`
-- Memory & Artifacts: `/index`, `/memory`, `/artifacts [name]`
-- Web & Skills & Hooks: `/web <query>`, `/skill install <url|owner/repo|path>`, `/hook list|add|remove|test`
-- Session & Diagnostics: `/fork`, `/sessions`, `/resume`, `/changelog`, `/doctor`, `/logout`, `/login`
+- Pure-ANSI TUI with live token streaming, modes (`/mode agent | plan | chat`), `/auto on | off`, `/plan`, `/undo turn`, `/checkpoint`, `/restore`
+- Codebase Intelligence: `/index`, `/map`, `trace_symbol` knowledge graph, LSP diagnostics, `/artifacts [name]`
+- Extensibility & Ops: `/web <query>`, `/mcp`, `/bg`, `/jobs`, `/skill sync|install`, `/hook list|add|remove|test`, `/permissions`, `/usage`, `/commit`, `/doctor`, `amv update`
