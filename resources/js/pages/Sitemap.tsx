@@ -24,6 +24,21 @@ const SITEMAP_GROUPS = [
                 href: '/sitemap',
                 desc: 'Daftar lengkap halaman, section landing page, dan endpoint publik AMVGateway.',
             },
+            {
+                label: 'Kebijakan Privasi',
+                href: '/privacy',
+                desc: 'Pengelolaan kredensial BYOK, hash SHA-256 Gateway Key, log penggunaan, dan verifikasi QRIS.',
+            },
+            {
+                label: 'Syarat & Ketentuan',
+                href: '/terms',
+                desc: 'Ketentuan lisensi MIT, layanan Hosted Cloud BYOK Pro, dan pembayaran QRIS AMVSD.',
+            },
+            {
+                label: 'Penafian (Disclaimer)',
+                href: '/disclaimer',
+                desc: 'Batasan tanggung jawab keluaran AI pihak ketiga dan ketentuan AS IS.',
+            },
         ],
     },
     {

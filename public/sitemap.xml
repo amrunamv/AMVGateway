@@ -72,6 +72,36 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://ai.amvsd.id/privacy</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://ai.amvsd.id/privacy"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ai.amvsd.id/privacy?lang=en"/>
+    <xhtml:link rel="alternate" hreflang="zh" href="https://ai.amvsd.id/privacy?lang=zh"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ai.amvsd.id/privacy"/>
+    <lastmod>2026-12-05</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://ai.amvsd.id/terms</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://ai.amvsd.id/terms"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ai.amvsd.id/terms?lang=en"/>
+    <xhtml:link rel="alternate" hreflang="zh" href="https://ai.amvsd.id/terms?lang=zh"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ai.amvsd.id/terms"/>
+    <lastmod>2026-12-05</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://ai.amvsd.id/disclaimer</loc>
+    <xhtml:link rel="alternate" hreflang="id" href="https://ai.amvsd.id/disclaimer"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ai.amvsd.id/disclaimer?lang=en"/>
+    <xhtml:link rel="alternate" hreflang="zh" href="https://ai.amvsd.id/disclaimer?lang=zh"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ai.amvsd.id/disclaimer"/>
+    <lastmod>2026-12-05</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://ai.amvsd.id/llms.txt</loc>
     <lastmod>2026-12-04</lastmod>
     <changefreq>weekly</changefreq>

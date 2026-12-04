@@ -490,6 +490,90 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
         ]
     });
 
+    let (title, description, og_title, og_description, twitter_title, twitter_description) =
+        match (base_path, lang) {
+            ("/privacy", "en") => (
+                "Privacy Policy — AMVGateway (ai.amvsd.id)",
+                "How AMVGateway and PT AMV Studio Development handle BYOK credentials, SHA-256 gateway keys, telemetry, and QRIS verification.",
+                "Privacy Policy — AMVGateway",
+                "How AMVGateway handles BYOK credentials, SHA-256 gateway keys, and privacy.",
+                "Privacy Policy — AMVGateway",
+                "Privacy policy for AMVGateway, Hosted BYOK Console, and AMV CLI.",
+            ),
+            ("/privacy", "zh") => (
+                "隐私政策 — AMVGateway (ai.amvsd.id)",
+                "了解 AMVGateway 与 PT AMV Studio Development 如何处理 BYOK 凭据、SHA-256 网关密钥、日志及 QRIS 核验信息。",
+                "隐私政策 — AMVGateway",
+                "AMVGateway BYOK 凭据与隐私保护说明。",
+                "隐私政策 — AMVGateway",
+                "AMVGateway 网关与 AMV CLI 隐私政策。",
+            ),
+            ("/privacy", _) => (
+                "Kebijakan Privasi — AMVGateway (ai.amvsd.id)",
+                "Penjelasan pengelolaan kredensial BYOK, hash SHA-256 Gateway Key, log penggunaan, dan verifikasi QRIS pada AMVGateway.",
+                "Kebijakan Privasi — AMVGateway",
+                "Pengelolaan kredensial BYOK, keamanan key SHA-256, dan privasi di AMVGateway.",
+                "Kebijakan Privasi — AMVGateway",
+                "Kebijakan privasi resmi AMVGateway & AMV CLI oleh PT AMV Studio Development.",
+            ),
+            ("/terms", "en") => (
+                "Terms of Service — AMVGateway (ai.amvsd.id)",
+                "Terms governing the MIT open-source AMVGateway software, Hosted Cloud BYOK Pro (QRIS AMVSD), and acceptable use.",
+                "Terms of Service — AMVGateway",
+                "Terms of Service for AMVGateway open-source & Hosted Cloud BYOK Pro.",
+                "Terms of Service — AMVGateway",
+                "Terms of Service for AMVGateway & Hosted BYOK Pro.",
+            ),
+            ("/terms", "zh") => (
+                "服务条款 — AMVGateway (ai.amvsd.id)",
+                "AMVGateway 开源软件（MIT）与 Hosted Cloud BYOK Pro（QRIS AMVSD）服务条款与使用规范。",
+                "服务条款 — AMVGateway",
+                "AMVGateway 与托管云 BYOK Pro 服务条款。",
+                "服务条款 — AMVGateway",
+                "AMVGateway 网关与托管云服务条款。",
+            ),
+            ("/terms", _) => (
+                "Syarat & Ketentuan — AMVGateway (ai.amvsd.id)",
+                "Syarat dan ketentuan penggunaan perangkat lunak open-source AMVGateway (MIT) dan layanan Hosted Cloud BYOK Pro via QRIS AMVSD.",
+                "Syarat & Ketentuan — AMVGateway",
+                "Syarat dan ketentuan AMVGateway open-source serta Hosted Cloud BYOK Pro.",
+                "Syarat & Ketentuan — AMVGateway",
+                "Syarat & Ketentuan layanan AMVGateway oleh PT AMV Studio Development.",
+            ),
+            ("/disclaimer", "en") => (
+                "Disclaimer — AMVGateway (ai.amvsd.id)",
+                "Disclaimer regarding third-party AI model outputs, non-affiliation with upstream providers, and MIT AS-IS warranty.",
+                "Disclaimer — AMVGateway",
+                "Disclaimer for third-party AI outputs and MIT AS-IS software.",
+                "Disclaimer — AMVGateway",
+                "Official disclaimer for AMVGateway and AMV CLI.",
+            ),
+            ("/disclaimer", "zh") => (
+                "免责声明 — AMVGateway (ai.amvsd.id)",
+                "关于第三方 AI 模型输出、无官方品牌关联及 MIT 开源协议按原样（AS IS）提供的免责声明。",
+                "免责声明 — AMVGateway",
+                "AMVGateway 第三方 AI 输出与开源协议免责声明。",
+                "免责声明 — AMVGateway",
+                "AMVGateway 与 AMV CLI 免责声明。",
+            ),
+            ("/disclaimer", _) => (
+                "Penafian (Disclaimer) — AMVGateway (ai.amvsd.id)",
+                "Penafian terkait keluaran model AI pihak ketiga, ketiadaan afiliasi merek provider, dan ketentuan garansi AS IS Lisensi MIT.",
+                "Penafian (Disclaimer) — AMVGateway",
+                "Batasan tanggung jawab keluaran AI pihak ketiga dan lisensi MIT AMVGateway.",
+                "Penafian (Disclaimer) — AMVGateway",
+                "Penafian resmi AMVGateway & AMV CLI oleh PT AMV Studio Development.",
+            ),
+            _ => (
+                title,
+                description,
+                og_title,
+                og_description,
+                twitter_title,
+                twitter_description,
+            ),
+        };
+
     let json_ld = serde_json::to_string_pretty(&json_ld_obj).unwrap_or_default();
 
     let payload = json!({

@@ -1049,6 +1049,21 @@ export default function Home() {
                             </h3>
                             <ul className="mt-3 space-y-2 text-xs text-slate-600">
                                 <li>
+                                    <Link href="/privacy" className="hover:text-slate-950">
+                                        {t.footer.privacy}
+                                    </Link>
+                                </li>
+                                <li>
+                                    <Link href="/terms" className="hover:text-slate-950">
+                                        {t.footer.terms}
+                                    </Link>
+                                </li>
+                                <li>
+                                    <Link href="/disclaimer" className="hover:text-slate-950">
+                                        {t.footer.disclaimer}
+                                    </Link>
+                                </li>
+                                <li>
                                     <Link href="/sitemap" className="hover:text-slate-950">
                                         {t.footer.sitemapHtml}
                                     </Link>

@@ -123,6 +123,9 @@ export const TRANSLATIONS: Record<
             colResources: string;
             sitemapHtml: string;
             sitemapXml: string;
+            privacy: string;
+            terms: string;
+            disclaimer: string;
         };
     }
 > = {
@@ -351,9 +354,12 @@ export const TRANSLATIONS: Record<
             developedBy: 'Lisensi MIT · Dikembangkan oleh',
             colPlatform: 'Platform',
             colCli: 'AMV CLI & Panduan',
-            colResources: 'Sumber Daya & SEO',
+            colResources: 'Sumber Daya & Legal',
             sitemapHtml: 'Peta Situs (HTML)',
             sitemapXml: 'Sitemap XML',
+            privacy: 'Kebijakan Privasi',
+            terms: 'Syarat & Ketentuan',
+            disclaimer: 'Penafian (Disclaimer)',
         },
     },
     en: {
@@ -581,9 +587,12 @@ export const TRANSLATIONS: Record<
             developedBy: 'MIT License · Developed by',
             colPlatform: 'Platform',
             colCli: 'AMV CLI & Guides',
-            colResources: 'Resources & SEO',
+            colResources: 'Resources & Legal',
             sitemapHtml: 'Sitemap (HTML)',
             sitemapXml: 'Sitemap XML',
+            privacy: 'Privacy Policy',
+            terms: 'Terms of Service',
+            disclaimer: 'Disclaimer',
         },
     },
     zh: {
@@ -809,9 +818,12 @@ export const TRANSLATIONS: Record<
             developedBy: 'MIT 开源协议 · 开发者：',
             colPlatform: '平台入口',
             colCli: 'AMV CLI 与指南',
-            colResources: '资源与站点地图',
+            colResources: '资源与法律条款',
             sitemapHtml: '网站地图 (HTML)',
             sitemapXml: 'Sitemap XML',
+            privacy: '隐私政策',
+            terms: '服务条款',
+            disclaimer: '免责声明',
         },
     },
 };
