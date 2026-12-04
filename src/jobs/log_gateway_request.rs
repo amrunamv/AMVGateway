@@ -30,7 +30,13 @@ pub fn estimate_cost_usd_micros(model: &str, prompt_tokens: i64, completion_toke
         (15.00_f64, 75.00_f64)
     } else if m.contains("deepseek") {
         (0.27_f64, 1.10_f64)
-    } else if m.contains("llama") || m.contains("groq") || m.contains("qwen") || m.contains("mistral") {
+    } else if m.contains("grok") {
+        (2.00_f64, 10.00_f64)
+    } else if m.contains("sonar") {
+        (1.00_f64, 1.00_f64)
+    } else if m.contains("command") {
+        (0.50_f64, 1.50_f64)
+    } else if m.contains("llama") || m.contains("groq") || m.contains("qwen") || m.contains("mistral") || m.contains("moonshot") || m.contains("kimi") {
         (0.20_f64, 0.60_f64)
     } else {
         (0.50_f64, 1.50_f64)

@@ -1337,6 +1337,9 @@ export default function Dashboard({
                                             src={`/images/providers/${preset.slug}.svg`}
                                             alt=""
                                             className="h-3.5 w-3.5 object-contain"
+                                            onError={(e) => {
+                                                e.currentTarget.style.display = 'none';
+                                            }}
                                         />
                                         {preset.name}
                                     </button>

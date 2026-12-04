@@ -109,6 +109,37 @@ export const PROVIDER_PRESETS = [
         baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
         model: 'qwen-plus',
     },
+    { name: 'Mistral AI', slug: 'mistral', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest' },
+    { name: 'xAI Grok', slug: 'grok', baseUrl: 'https://api.x.ai/v1', model: 'grok-2-latest' },
+    { name: 'Cohere', slug: 'cohere', baseUrl: 'https://api.cohere.ai/compatibility/v1', model: 'command-a-03-2025' },
+    {
+        name: 'Hugging Face',
+        slug: 'huggingface',
+        baseUrl: 'https://router.huggingface.co/v1',
+        model: 'meta-llama/Llama-3.3-70B-Instruct',
+    },
+    { name: 'Perplexity', slug: 'perplexity', baseUrl: 'https://api.perplexity.ai', model: 'sonar' },
+    {
+        name: 'Together AI',
+        slug: 'together',
+        baseUrl: 'https://api.together.xyz/v1',
+        model: 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    },
+    {
+        name: 'Fireworks AI',
+        slug: 'fireworks',
+        baseUrl: 'https://api.fireworks.ai/inference/v1',
+        model: 'accounts/fireworks/models/llama-v3p3-70b-instruct',
+    },
+    { name: 'Cerebras', slug: 'cerebras', baseUrl: 'https://api.cerebras.ai/v1', model: 'llama-3.3-70b' },
+    {
+        name: 'NVIDIA NIM',
+        slug: 'nvidia',
+        baseUrl: 'https://integrate.api.nvidia.com/v1',
+        model: 'meta/llama-3.3-70b-instruct',
+    },
+    { name: 'SambaNova', slug: 'sambanova', baseUrl: 'https://api.sambanova.ai/v1', model: 'Meta-Llama-3.3-70B-Instruct' },
+    { name: 'Moonshot (Kimi)', slug: 'moonshot', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
 ];
 
 export const PLUGIN_CATALOG = [

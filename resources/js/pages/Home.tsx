@@ -59,6 +59,42 @@ const PROVIDERS = [
         icon: '/images/providers/huggingface.svg',
         url: 'https://router.huggingface.co/v1',
     },
+    {
+        name: 'Together AI',
+        slug: 'together',
+        icon: '/images/providers/together.svg',
+        url: 'https://api.together.xyz/v1',
+    },
+    {
+        name: 'Fireworks AI',
+        slug: 'fireworks',
+        icon: '/images/providers/fireworks.svg',
+        url: 'https://api.fireworks.ai/inference/v1',
+    },
+    {
+        name: 'Cerebras',
+        slug: 'cerebras',
+        icon: '/images/providers/cerebras.svg',
+        url: 'https://api.cerebras.ai/v1',
+    },
+    {
+        name: 'NVIDIA NIM',
+        slug: 'nvidia',
+        icon: '/images/providers/nvidia.svg',
+        url: 'https://integrate.api.nvidia.com/v1',
+    },
+    {
+        name: 'SambaNova',
+        slug: 'sambanova',
+        icon: '/images/providers/sambanova.svg',
+        url: 'https://api.sambanova.ai/v1',
+    },
+    {
+        name: 'Moonshot Kimi',
+        slug: 'moonshot',
+        icon: '/images/providers/moonshot.svg',
+        url: 'https://api.moonshot.cn/v1',
+    },
 ];
 
 const SNIPPETS: Record<string, string> = {
@@ -508,7 +544,7 @@ export default function Home() {
                         <p className="mt-1 text-sm text-slate-600">{t.providers.subtitle}</p>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7">
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
                         {PROVIDERS.map((p) => (
                             <button
                                 key={p.slug}
@@ -525,6 +561,9 @@ export default function Home() {
                                     loading="lazy"
                                     decoding="async"
                                     className="h-8 w-8 object-contain"
+                                    onError={(e) => {
+                                        e.currentTarget.style.display = 'none';
+                                    }}
                                 />
                                 <span className="mt-2.5 text-xs font-bold text-slate-900">{p.name}</span>
                                 <code className="mt-0.5 text-[11px] font-medium text-slate-600">
