@@ -3,7 +3,7 @@ export type Lang = 'id' | 'en' | 'zh';
 export const TRANSLATIONS: Record<
     Lang,
     {
-        nav: { docs: string; console: string; cli: string; faq: string; sitemap: string };
+        nav: { docs: string; console: string; cli: string; pricing: string; faq: string; sitemap: string };
         hero: {
             titleStart: string;
             titleAccent: string;
@@ -68,6 +68,54 @@ export const TRANSLATIONS: Record<
             subtitle: string;
             items: { title: string; desc: string }[];
         };
+        pricing: {
+            badge: string;
+            title: string;
+            subtitle: string;
+            popularLabel: string;
+            selfHosted: {
+                name: string;
+                price: string;
+                period: string;
+                desc: string;
+                features: string[];
+                cta: string;
+            };
+            hostedByok: {
+                name: string;
+                price: string;
+                period: string;
+                desc: string;
+                features: string[];
+                cta: string;
+            };
+            enterprise: {
+                name: string;
+                price: string;
+                period: string;
+                desc: string;
+                features: string[];
+                cta: string;
+            };
+            qris: {
+                title: string;
+                subtitle: string;
+                amountLabel: string;
+                amountValue: string;
+                merchantLabel: string;
+                nmidLabel: string;
+                locationLabel: string;
+                categoryLabel: string;
+                providerLabel: string;
+                currencyLabel: string;
+                copyNmid: string;
+                copiedNmid: string;
+                stepsTitle: string;
+                steps: string[];
+                confirmCta: string;
+                close: string;
+            };
+        };
         footer: {
             developedBy: string;
             colPlatform: string;
@@ -79,7 +127,7 @@ export const TRANSLATIONS: Record<
     }
 > = {
     id: {
-        nav: { docs: 'Dokumentasi', console: 'Console', cli: 'AMV CLI', faq: 'FAQ', sitemap: 'Sitemap' },
+        nav: { docs: 'Dokumentasi', console: 'Console', cli: 'AMV CLI', pricing: 'Harga', faq: 'FAQ', sitemap: 'Sitemap' },
         hero: {
             titleStart: 'Satu AI Gateway untuk ',
             titleAccent: 'Semua Model',
@@ -230,6 +278,75 @@ export const TRANSLATIONS: Record<
                 },
             ],
         },
+        pricing: {
+            badge: 'BYOK & Hosted Cloud',
+            title: 'Paket Fleksibel: Self-Hosted Gratis atau Hosted BYOK',
+            subtitle:
+                'Gunakan API key atau Consumer OAuth Anda sendiri. Pilih self-hosted open-source (MIT) atau versi Hosted Cloud 24/7 dengan pembayaran QRIS tanpa ribet.',
+            popularLabel: 'Paling Praktis',
+            selfHosted: {
+                name: 'Self-Hosted BYOK',
+                price: 'Rp 0',
+                period: 'Lisensi MIT',
+                desc: 'Jalankan di server atau laptop Anda sendiri dengan kendali penuh atas data dan API key.',
+                features: [
+                    '42+ provider AI & Ollama lokal',
+                    'AMV CLI v3.1.0 (Hybrid & Standalone)',
+                    'Combo Chains & Auto-Fallback 429/5xx',
+                    'Deploy via install.sh / Docker / Cargo',
+                ],
+                cta: 'Pasang Sekarang',
+            },
+            hostedByok: {
+                name: 'Hosted Cloud BYOK Pro',
+                price: 'Rp 49.000',
+                period: '/ bulan (QRIS)',
+                desc: 'Gateway terkelola 24/7 di ai.amvsd.id tanpa urus VPS, SSL, backup, maupun update server.',
+                features: [
+                    'Semua fitur Self-Hosted BYOK',
+                    'Endpoint 24/7 + Consumer OAuth Auto-Refresh',
+                    'RTK Token Saver & Response Cache aktif',
+                    'Multi-key RBAC, Kuota Harian & Cost Tracking',
+                ],
+                cta: 'Bayar via QRIS AMVSD',
+            },
+            enterprise: {
+                name: 'On-Premise & Enterprise',
+                price: 'Custom',
+                period: 'Kontrak B2B / AMC',
+                desc: 'Instalasi privat di infrastruktur perusahaan dengan dukungan teknis resmi PT AMV Studio Development.',
+                features: [
+                    'Setup VPS / On-Premise & hardening keamanan',
+                    'Custom Guardrail, PII Masking & Audit Log',
+                    'Integrasi LLM lokal (vLLM / Ollama) + Cloud',
+                    'SLA prioritas & pendampingan tim engineering',
+                ],
+                cta: 'Hubungi AMV Studio',
+            },
+            qris: {
+                title: 'Pembayaran QRIS — Hosted BYOK Pro',
+                subtitle:
+                    'Aktivasi manual tanpa biaya payment gateway. Gunakan rincian merchant resmi QRIS di bawah ini:',
+                amountLabel: 'Nominal Paket',
+                amountValue: 'Rp 49.000 / bulan',
+                merchantLabel: 'Nama Merchant',
+                nmidLabel: 'NMID',
+                locationLabel: 'Lokasi',
+                categoryLabel: 'Kriteria Usaha',
+                providerLabel: 'Penyelenggara',
+                currencyLabel: 'Mata Uang',
+                copyNmid: 'Salin NMID',
+                copiedNmid: 'NMID Tersalin!',
+                stepsTitle: 'Cara Pembayaran & Aktivasi',
+                steps: [
+                    'Lakukan pembayaran QRIS sebesar Rp 49.000 ke merchant AMVSD (NMID: ID1026520211099 — DANA) melalui aplikasi e-wallet atau mobile banking Anda.',
+                    'Simpan bukti transaksi (ID Transaksi / tangkapan layar).',
+                    'Kirim bukti pembayaran beserta username/email akun Console Anda melalui halaman resmi amvsd.id untuk aktivasi akun Hosted BYOK Pro.',
+                ],
+                confirmCta: 'Konfirmasi di amvsd.id',
+                close: 'Tutup',
+            },
+        },
         footer: {
             developedBy: 'Lisensi MIT · Dikembangkan oleh',
             colPlatform: 'Platform',
@@ -240,7 +357,7 @@ export const TRANSLATIONS: Record<
         },
     },
     en: {
-        nav: { docs: 'Docs', console: 'Console', cli: 'AMV CLI', faq: 'FAQ', sitemap: 'Sitemap' },
+        nav: { docs: 'Docs', console: 'Console', cli: 'AMV CLI', pricing: 'Pricing', faq: 'FAQ', sitemap: 'Sitemap' },
         hero: {
             titleStart: 'One AI Gateway for ',
             titleAccent: 'Every Model',
@@ -391,6 +508,75 @@ export const TRANSLATIONS: Record<
                 },
             ],
         },
+        pricing: {
+            badge: 'BYOK & Hosted Cloud',
+            title: 'Flexible Plans: Free Self-Hosted or Hosted BYOK',
+            subtitle:
+                'Bring your own API keys or Consumer OAuth. Run the MIT open-source binary yourself or use our 24/7 Hosted Cloud with direct QRIS payment.',
+            popularLabel: 'Best Value',
+            selfHosted: {
+                name: 'Self-Hosted BYOK',
+                price: 'Free',
+                period: 'MIT License',
+                desc: 'Run on your own VPS or workstation with full ownership of your data and API keys.',
+                features: [
+                    '42+ AI providers & local Ollama',
+                    'AMV CLI v3.1.0 (Hybrid & Standalone)',
+                    'Combo Chains & 429/5xx Auto-Fallback',
+                    'Deploy via install.sh / Docker / Cargo',
+                ],
+                cta: 'Install Now',
+            },
+            hostedByok: {
+                name: 'Hosted Cloud BYOK Pro',
+                price: 'Rp 49.000',
+                period: '/ month (QRIS)',
+                desc: 'Managed 24/7 gateway on ai.amvsd.id with zero VPS, SSL, backup, or server maintenance.',
+                features: [
+                    'Everything in Self-Hosted BYOK',
+                    '24/7 Uptime + Consumer OAuth Auto-Refresh',
+                    'RTK Token Saver & Response Caching enabled',
+                    'Multi-key RBAC, Daily Quota & Cost Tracking',
+                ],
+                cta: 'Pay via QRIS AMVSD',
+            },
+            enterprise: {
+                name: 'On-Premise & Enterprise',
+                price: 'Custom',
+                period: 'B2B / Annual SLA',
+                desc: 'Private deployment on your company infrastructure backed by PT AMV Studio Development.',
+                features: [
+                    'Dedicated On-Premise setup & security hardening',
+                    'Custom Guardrails, PII Masking & Audit Logs',
+                    'Local LLM (vLLM / Ollama) + Cloud hybrid routing',
+                    'Priority SLA & direct engineering support',
+                ],
+                cta: 'Contact AMV Studio',
+            },
+            qris: {
+                title: 'QRIS Payment — Hosted BYOK Pro',
+                subtitle:
+                    'Direct manual activation without payment gateway overhead. Use the official QRIS merchant details below:',
+                amountLabel: 'Plan Amount',
+                amountValue: 'Rp 49.000 / month',
+                merchantLabel: 'Merchant Name',
+                nmidLabel: 'NMID',
+                locationLabel: 'Location',
+                categoryLabel: 'Business Tier',
+                providerLabel: 'Acquirer / Provider',
+                currencyLabel: 'Currency',
+                copyNmid: 'Copy NMID',
+                copiedNmid: 'NMID Copied!',
+                stepsTitle: 'Payment & Activation Steps',
+                steps: [
+                    'Pay Rp 49.000 via QRIS to merchant AMVSD (NMID: ID1026520211099 — DANA) using your Indonesian e-wallet or mobile banking app.',
+                    'Save your transaction receipt (Transaction ID / screenshot).',
+                    'Send your payment proof and Console account email/username via amvsd.id to activate your Hosted BYOK Pro plan.',
+                ],
+                confirmCta: 'Confirm via amvsd.id',
+                close: 'Close',
+            },
+        },
         footer: {
             developedBy: 'MIT License · Developed by',
             colPlatform: 'Platform',
@@ -401,7 +587,7 @@ export const TRANSLATIONS: Record<
         },
     },
     zh: {
-        nav: { docs: '文档', console: '控制台', cli: 'AMV CLI', faq: '常见问题', sitemap: '网站地图' },
+        nav: { docs: '文档', console: '控制台', cli: 'AMV CLI', pricing: '价格', faq: '常见问题', sitemap: '网站地图' },
         hero: {
             titleStart: '统一 AI 网关，连接',
             titleAccent: '所有大模型',
@@ -550,6 +736,74 @@ export const TRANSLATIONS: Record<
                     desc: '在控制台启用 system-guard、pii-redactor、response-cache 与 webhook-alert，内置防 SSRF URL 校验。',
                 },
             ],
+        },
+        pricing: {
+            badge: 'BYOK 与托管云服务',
+            title: '灵活方案：免费自托管或托管 BYOK',
+            subtitle:
+                '自带 API 密钥或消费者 OAuth。既可免费运行 MIT 开源版本，也可选择免运维的 24/7 托管云服务（支持 QRIS 付款）。',
+            popularLabel: '推荐方案',
+            selfHosted: {
+                name: '自托管 BYOK',
+                price: '免费',
+                period: 'MIT 开源协议',
+                desc: '部署在您自己的 VPS 或本地设备，完全掌控数据与 API 密钥。',
+                features: [
+                    '42+ AI 提供商与本地 Ollama',
+                    'AMV CLI v3.1.0（混合与独立引擎）',
+                    '组合链与 429/5xx 自动故障转移',
+                    '通过 install.sh / Docker / Cargo 部署',
+                ],
+                cta: '立即安装',
+            },
+            hostedByok: {
+                name: '托管云 BYOK Pro',
+                price: 'Rp 49.000',
+                period: '/ 月 (QRIS)',
+                desc: 'ai.amvsd.id 提供 24/7 托管网关，无需维护 VPS、SSL、备份或手动升级。',
+                features: [
+                    '包含自托管 BYOK 全部功能',
+                    '24/7 在线 + 消费者 OAuth 自动刷新',
+                    '启用 RTK Token 压缩与响应缓存',
+                    '多密钥 RBAC、每日配额与成本追踪',
+                ],
+                cta: '通过 QRIS AMVSD 支付',
+            },
+            enterprise: {
+                name: '私有化部署与企业版',
+                price: '定制报价',
+                period: 'B2B 年度合同',
+                desc: '由 PT AMV Studio Development 提供企业私有化部署与官方技术支持。',
+                features: [
+                    '专属私有化部署与安全加固',
+                    '定制防护规则、PII 脱敏与审计日志',
+                    '本地 LLM（vLLM / Ollama）+ 云端混合路由',
+                    '优先 SLA 与工程团队对接支持',
+                ],
+                cta: '联系 AMV Studio',
+            },
+            qris: {
+                title: 'QRIS 支付 — 托管云 BYOK Pro',
+                subtitle: '无需第三方支付网关手续费，请使用以下官方 QRIS 商户信息完成付款：',
+                amountLabel: '套餐金额',
+                amountValue: 'Rp 49.000 / 月',
+                merchantLabel: '商户名称',
+                nmidLabel: 'NMID',
+                locationLabel: '所在地',
+                categoryLabel: '商户类别',
+                providerLabel: '收单机构',
+                currencyLabel: '币种',
+                copyNmid: '复制 NMID',
+                copiedNmid: '已复制 NMID!',
+                stepsTitle: '支付与开通步骤',
+                steps: [
+                    '使用印尼电子钱包或手机银行通过 QRIS 向商户 AMVSD（NMID: ID1026520211099 — DANA）支付 Rp 49.000。',
+                    '保存支付凭证（交易单号或截图）。',
+                    '通过官网 amvsd.id 提交付款凭证及您的控制台账号邮箱/用户名，即可开通 Hosted BYOK Pro。',
+                ],
+                confirmCta: '前往 amvsd.id 确认',
+                close: '关闭',
+            },
         },
         footer: {
             developedBy: 'MIT 开源协议 · 开发者：',

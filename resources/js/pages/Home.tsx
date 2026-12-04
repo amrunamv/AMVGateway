@@ -182,6 +182,8 @@ export default function Home() {
     const [copiedCode, setCopiedCode] = useState(false);
     const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
+    const [qrisOpen, setQrisOpen] = useState(false);
+    const [copiedNmid, setCopiedNmid] = useState(false);
 
     const cliCmd =
         cliTab === 'unix'
@@ -219,6 +221,12 @@ export default function Home() {
         setTimeout(() => setCopiedSlug((cur) => (cur === slug ? null : cur)), 1500);
     }
 
+    function copyNmid() {
+        void navigator.clipboard?.writeText('ID1026520211099');
+        setCopiedNmid(true);
+        setTimeout(() => setCopiedNmid(false), 1800);
+    }
+
     return (
         <div className="min-h-screen overflow-x-hidden bg-gradient-to-b from-indigo-50/50 via-slate-50 to-white text-slate-900">
             <Head
@@ -247,6 +255,9 @@ export default function Home() {
                     <nav className="flex min-w-0 items-center gap-2 text-xs font-semibold text-slate-700 sm:gap-4">
                         <a href="#cli-agent" className="hidden hover:text-slate-950 md:inline">
                             {t.nav.cli}
+                        </a>
+                        <a href="#pricing" className="hidden hover:text-slate-950 md:inline">
+                            {t.nav.pricing}
                         </a>
                         <Link href="/docs" className="hidden hover:text-slate-950 sm:inline">
                             {t.nav.docs}
@@ -508,6 +519,119 @@ export default function Home() {
                     </div>
                 </section>
 
+                <section id="pricing" className="scroll-mt-20">
+                    <div className="mb-8 text-center">
+                        <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-bold tracking-wide text-indigo-700">
+                            {t.pricing.badge}
+                        </span>
+                        <h2 className="mt-3 text-2xl font-bold text-slate-950 sm:text-3xl">{t.pricing.title}</h2>
+                        <p className="mx-auto mt-2 max-w-2xl text-sm text-slate-600">{t.pricing.subtitle}</p>
+                    </div>
+
+                    <div className="grid gap-6 lg:grid-cols-3">
+                        <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6">
+                            <div>
+                                <h3 className="text-lg font-bold text-slate-950">{t.pricing.selfHosted.name}</h3>
+                                <div className="mt-3 flex items-baseline gap-2">
+                                    <span className="text-3xl font-extrabold tabular-nums text-slate-950">
+                                        {t.pricing.selfHosted.price}
+                                    </span>
+                                    <span className="text-xs font-semibold text-slate-600">
+                                        {t.pricing.selfHosted.period}
+                                    </span>
+                                </div>
+                                <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                                    {t.pricing.selfHosted.desc}
+                                </p>
+                                <ul className="mt-5 space-y-2.5 text-xs text-slate-700">
+                                    {t.pricing.selfHosted.features.map((feat) => (
+                                        <li key={feat} className="flex items-start gap-2">
+                                            <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-500" />
+                                            <span>{feat}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                            <a
+                                href="#install-server"
+                                className="mt-6 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-900 transition hover:bg-slate-50"
+                            >
+                                {t.pricing.selfHosted.cta}
+                            </a>
+                        </div>
+
+                        <div className="relative flex flex-col justify-between rounded-2xl border-2 border-indigo-600 bg-white p-6">
+                            <div>
+                                <div className="flex items-center justify-between gap-2">
+                                    <h3 className="text-lg font-bold text-slate-950">{t.pricing.hostedByok.name}</h3>
+                                    <span className="rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                                        {t.pricing.popularLabel}
+                                    </span>
+                                </div>
+                                <div className="mt-3 flex items-baseline gap-2">
+                                    <span className="text-3xl font-extrabold tabular-nums text-indigo-700">
+                                        {t.pricing.hostedByok.price}
+                                    </span>
+                                    <span className="text-xs font-semibold text-slate-600">
+                                        {t.pricing.hostedByok.period}
+                                    </span>
+                                </div>
+                                <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                                    {t.pricing.hostedByok.desc}
+                                </p>
+                                <ul className="mt-5 space-y-2.5 text-xs text-slate-700">
+                                    {t.pricing.hostedByok.features.map((feat) => (
+                                        <li key={feat} className="flex items-start gap-2">
+                                            <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-600" />
+                                            <span>{feat}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setQrisOpen(true)}
+                                className="mt-6 inline-flex cursor-pointer items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-indigo-700"
+                            >
+                                {t.pricing.hostedByok.cta}
+                            </button>
+                        </div>
+
+                        <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6">
+                            <div>
+                                <h3 className="text-lg font-bold text-slate-950">{t.pricing.enterprise.name}</h3>
+                                <div className="mt-3 flex items-baseline gap-2">
+                                    <span className="text-3xl font-extrabold tabular-nums text-slate-950">
+                                        {t.pricing.enterprise.price}
+                                    </span>
+                                    <span className="text-xs font-semibold text-slate-600">
+                                        {t.pricing.enterprise.period}
+                                    </span>
+                                </div>
+                                <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                                    {t.pricing.enterprise.desc}
+                                </p>
+                                <ul className="mt-5 space-y-2.5 text-xs text-slate-700">
+                                    {t.pricing.enterprise.features.map((feat) => (
+                                        <li key={feat} className="flex items-start gap-2">
+                                            <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-500" />
+                                            <span>{feat}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                            <a
+                                href="https://amvsd.id"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mt-6 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-900 transition hover:bg-slate-50"
+                            >
+                                {t.pricing.enterprise.cta}
+                            </a>
+                        </div>
+                    </div>
+                </section>
+
                 <section id="install-server" className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <div>
@@ -706,6 +830,119 @@ export default function Home() {
                     </div>
                 </section>
 
+                <section id="pricing" className="scroll-mt-20">
+                    <div className="mb-8 text-center">
+                        <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-bold tracking-wide text-indigo-700">
+                            {t.pricing.badge}
+                        </span>
+                        <h2 className="mt-3 text-2xl font-bold text-slate-950 sm:text-3xl">{t.pricing.title}</h2>
+                        <p className="mx-auto mt-2 max-w-2xl text-sm text-slate-600">{t.pricing.subtitle}</p>
+                    </div>
+
+                    <div className="grid gap-6 lg:grid-cols-3">
+                        <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6">
+                            <div>
+                                <h3 className="text-lg font-bold text-slate-950">{t.pricing.selfHosted.name}</h3>
+                                <div className="mt-3 flex items-baseline gap-2">
+                                    <span className="text-3xl font-extrabold tabular-nums text-slate-950">
+                                        {t.pricing.selfHosted.price}
+                                    </span>
+                                    <span className="text-xs font-semibold text-slate-600">
+                                        {t.pricing.selfHosted.period}
+                                    </span>
+                                </div>
+                                <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                                    {t.pricing.selfHosted.desc}
+                                </p>
+                                <ul className="mt-5 space-y-2.5 text-xs text-slate-700">
+                                    {t.pricing.selfHosted.features.map((feat) => (
+                                        <li key={feat} className="flex items-start gap-2">
+                                            <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-500" />
+                                            <span>{feat}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                            <a
+                                href="#install-server"
+                                className="mt-6 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-900 transition hover:bg-slate-50"
+                            >
+                                {t.pricing.selfHosted.cta}
+                            </a>
+                        </div>
+
+                        <div className="relative flex flex-col justify-between rounded-2xl border-2 border-indigo-600 bg-white p-6">
+                            <div>
+                                <div className="flex items-center justify-between gap-2">
+                                    <h3 className="text-lg font-bold text-slate-950">{t.pricing.hostedByok.name}</h3>
+                                    <span className="rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                                        {t.pricing.popularLabel}
+                                    </span>
+                                </div>
+                                <div className="mt-3 flex items-baseline gap-2">
+                                    <span className="text-3xl font-extrabold tabular-nums text-indigo-700">
+                                        {t.pricing.hostedByok.price}
+                                    </span>
+                                    <span className="text-xs font-semibold text-slate-600">
+                                        {t.pricing.hostedByok.period}
+                                    </span>
+                                </div>
+                                <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                                    {t.pricing.hostedByok.desc}
+                                </p>
+                                <ul className="mt-5 space-y-2.5 text-xs text-slate-700">
+                                    {t.pricing.hostedByok.features.map((feat) => (
+                                        <li key={feat} className="flex items-start gap-2">
+                                            <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-600" />
+                                            <span>{feat}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setQrisOpen(true)}
+                                className="mt-6 inline-flex cursor-pointer items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-indigo-700"
+                            >
+                                {t.pricing.hostedByok.cta}
+                            </button>
+                        </div>
+
+                        <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6">
+                            <div>
+                                <h3 className="text-lg font-bold text-slate-950">{t.pricing.enterprise.name}</h3>
+                                <div className="mt-3 flex items-baseline gap-2">
+                                    <span className="text-3xl font-extrabold tabular-nums text-slate-950">
+                                        {t.pricing.enterprise.price}
+                                    </span>
+                                    <span className="text-xs font-semibold text-slate-600">
+                                        {t.pricing.enterprise.period}
+                                    </span>
+                                </div>
+                                <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                                    {t.pricing.enterprise.desc}
+                                </p>
+                                <ul className="mt-5 space-y-2.5 text-xs text-slate-700">
+                                    {t.pricing.enterprise.features.map((feat) => (
+                                        <li key={feat} className="flex items-start gap-2">
+                                            <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-500" />
+                                            <span>{feat}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                            <a
+                                href="https://amvsd.id"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mt-6 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-900 transition hover:bg-slate-50"
+                            >
+                                {t.pricing.enterprise.cta}
+                            </a>
+                        </div>
+                    </div>
+                </section>
+
                 <section id="install-server" className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6">
                     <div className="mb-6">
                         <h2 className="text-2xl font-bold text-slate-950">{t.faq.title}</h2>
@@ -851,6 +1088,109 @@ export default function Home() {
                     </div>
                 </div>
             </footer>
+
+            {qrisOpen && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="qris-modal-title"
+                >
+                    <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+                        <div className="flex items-start justify-between gap-4">
+                            <div>
+                                <h3 id="qris-modal-title" className="text-lg font-bold text-slate-950">
+                                    {t.pricing.qris.title}
+                                </h3>
+                                <p className="mt-1 text-xs leading-relaxed text-slate-600">{t.pricing.qris.subtitle}</p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setQrisOpen(false)}
+                                aria-label={t.pricing.qris.close}
+                                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                            >
+                                {t.pricing.qris.close}
+                            </button>
+                        </div>
+
+                        <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
+                            <dl className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2">
+                                <div>
+                                    <dt className="font-semibold text-slate-600">{t.pricing.qris.merchantLabel}</dt>
+                                    <dd className="mt-0.5 font-bold text-slate-950">AMVSD</dd>
+                                </div>
+                                <div>
+                                    <dt className="font-semibold text-slate-600">{t.pricing.qris.amountLabel}</dt>
+                                    <dd className="mt-0.5 font-extrabold tabular-nums text-indigo-700">
+                                        {t.pricing.qris.amountValue}
+                                    </dd>
+                                </div>
+                                <div className="sm:col-span-2">
+                                    <dt className="font-semibold text-slate-600">{t.pricing.qris.nmidLabel}</dt>
+                                    <dd className="mt-0.5 flex flex-wrap items-center justify-between gap-2">
+                                        <code className="rounded bg-white px-2 py-1 font-mono text-xs font-bold text-slate-950 ring-1 ring-slate-200">
+                                            ID1026520211099
+                                        </code>
+                                        <button
+                                            type="button"
+                                            onClick={copyNmid}
+                                            className="cursor-pointer rounded-md border border-indigo-300 bg-white px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50"
+                                        >
+                                            {copiedNmid ? t.pricing.qris.copiedNmid : t.pricing.qris.copyNmid}
+                                        </button>
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt className="font-semibold text-slate-600">{t.pricing.qris.locationLabel}</dt>
+                                    <dd className="mt-0.5 font-semibold text-slate-900">
+                                        Kab. Pekalongan (Kode Pos 51164)
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt className="font-semibold text-slate-600">{t.pricing.qris.categoryLabel}</dt>
+                                    <dd className="mt-0.5 font-semibold text-slate-900">UMI (Usaha Mikro)</dd>
+                                </div>
+                                <div>
+                                    <dt className="font-semibold text-slate-600">{t.pricing.qris.providerLabel}</dt>
+                                    <dd className="mt-0.5 font-semibold text-slate-900">DANA (ID: 93600915)</dd>
+                                </div>
+                                <div>
+                                    <dt className="font-semibold text-slate-600">{t.pricing.qris.currencyLabel}</dt>
+                                    <dd className="mt-0.5 font-semibold text-slate-900">IDR (Rupiah)</dd>
+                                </div>
+                            </dl>
+                        </div>
+
+                        <div className="mt-4">
+                            <h4 className="text-xs font-bold text-slate-900">{t.pricing.qris.stepsTitle}</h4>
+                            <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-xs leading-relaxed text-slate-600">
+                                {t.pricing.qris.steps.map((step) => (
+                                    <li key={step}>{step}</li>
+                                ))}
+                            </ol>
+                        </div>
+
+                        <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setQrisOpen(false)}
+                                className="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
+                            >
+                                {t.pricing.qris.close}
+                            </button>
+                            <a
+                                href="https://amvsd.id"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+                            >
+                                {t.pricing.qris.confirmCta}
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
