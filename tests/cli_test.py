@@ -226,6 +226,9 @@ class AmvCliTests(unittest.TestCase):
         self.assertIn(b"\r\n\r\n", encoded)
         self.assertIsInstance(self.cli.LSP_MANAGER.status(), list)
         self.assertTrue(callable(self.cli.run_tui_mode))
+        clipped = self.cli._tui_clip_ansi("\033[36mHelloWorld\033[0m", 5)
+        self.assertIn("Hello", clipped)
+        self.assertNotIn("World", clipped)
 
     def test_trace_symbol_graph_and_repo_map_and_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
