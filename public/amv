@@ -3184,94 +3184,130 @@ def read_interactive_input(prompt_str: str, cmd_history: list) -> tuple[str, str
         termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
 
 
-def run_tui_mode(history: list, session_id: str, model: str, provider: str, skill: str, mode: str, auto_approve: bool, session_tokens: int) -> tuple[str, str, str, str, bool, int]:
-    try:
-        import curses
-    except ImportError:
-        print(f"  {RED}Mode TUI membutuhkan modul curses yang tidak tersedia di sistem ini.{RESET}\n")
-        return model, provider, skill, mode, auto_approve, session_tokens
+def _tui_read_key() -> str:
+    if os.name == "nt":
+        import msvcrt
+        ch = msvcrt.getwch()
+        if ch in ("\x00", "\xe0"):
+            ext = msvcrt.getwch()
+            return {"H": "UP", "P": "DOWN", "I": "PGUP", "Q": "PGDN"}.get(ext, "")
+        if ch == "\x1b":
+            return "ESC"
+        if ch in ("\r", "\n"):
+            return "ENTER"
+        if ch in ("\x08", "\x7f"):
+            return "BACKSPACE"
+        return ch
+    fd = sys.stdin.fileno()
+    ch = sys.stdin.read(1)
+    if ch == "\x1b":
+        if select.select([fd], [], [], 0.05)[0]:
+            seq = sys.stdin.read(2)
+            if seq == "[A":
+                return "UP"
+            if seq == "[B":
+                return "DOWN"
+            if seq in ("[5", "[6") and select.select([fd], [], [], 0.05)[0]:
+                sys.stdin.read(1)
+                return "PGUP" if seq == "[5" else "PGDN"
+        return "ESC"
+    if ch in ("\r", "\n"):
+        return "ENTER"
+    if ch in ("\x7f", "\b"):
+        return "BACKSPACE"
+    if ch in ("\x03", "\x04"):
+        return "ESC"
+    return ch
 
+
+def run_tui_mode(history: list, session_id: str, model: str, provider: str, skill: str, mode: str, auto_approve: bool, session_tokens: int) -> tuple[str, str, str, str, bool, int]:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return model, provider, skill, mode, auto_approve, session_tokens
 
-    def _tui_main(stdscr):
-        nonlocal model, provider, skill, mode, auto_approve, session_tokens
-        curses.curs_set(1)
-        stdscr.keypad(True)
-        if curses.has_colors():
-            curses.start_color()
-            curses.use_default_colors()
-            curses.init_pair(1, curses.COLOR_CYAN, -1)
-            curses.init_pair(2, curses.COLOR_MAGENTA, -1)
-            curses.init_pair(3, curses.COLOR_GREEN, -1)
-            curses.init_pair(4, curses.COLOR_YELLOW, -1)
+    input_buf: list[str] = []
+    scroll_offset = 0
+    status_msg = "Siap. Ketik prompt atau /exit untuk keluar TUI."
 
-        input_buf = []
-        scroll_offset = 0
-        status_msg = "Siap. Ketik prompt atau /exit untuk keluar TUI."
+    def build_lines(width: int) -> list[tuple[str, str]]:
+        lines: list[tuple[str, str]] = []
+        w = max(20, width - 2)
+        for msg in history:
+            role = msg.get("role", "")
+            raw_c = msg.get("content")
+            if isinstance(raw_c, list):
+                txt = " ".join(p.get("text", "[image]") for p in raw_c if isinstance(p, dict))
+            else:
+                txt = str(raw_c or "")
+            if role == "user":
+                prefix, col = "you › ", CYAN
+            elif role == "assistant":
+                prefix, col = "amv › ", PINK
+            elif role == "tool":
+                prefix, col = f"  [{msg.get('name', 'tool')}] ", YELLOW
+                txt = txt.splitlines()[0][:120] if txt else ""
+            else:
+                continue
+            first = True
+            for para in (txt.splitlines() or [""]):
+                cur = (prefix + para) if first else ("      " + para)
+                first = False
+                while len(cur) > w:
+                    lines.append((cur[:w], col))
+                    cur = "      " + cur[w:]
+                lines.append((cur, col))
+            lines.append(("", ""))
+        if not lines:
+            lines.append((f"Selamat datang di AMVGateway TUI v{CLI_VERSION}. Ketik prompt di bawah.", GREEN))
+        return lines
 
-        def build_lines(width: int) -> list[tuple[str, int]]:
-            lines: list[tuple[str, int]] = []
-            w = max(20, width - 2)
-            for msg in history:
-                role = msg.get("role", "")
-                raw_c = msg.get("content")
-                if isinstance(raw_c, list):
-                    txt = " ".join(p.get("text", "[image]") for p in raw_c if isinstance(p, dict))
-                else:
-                    txt = str(raw_c or "")
-                if role == "user":
-                    prefix, col = "you › ", 1
-                elif role == "assistant":
-                    prefix, col = "amv › ", 2
-                elif role == "tool":
-                    prefix, col = f"  [{msg.get('name', 'tool')}] ", 4
-                    txt = txt.splitlines()[0][:120] if txt else ""
-                else:
-                    continue
-                first = True
-                for para in (txt.splitlines() or [""]):
-                    cur = (prefix + para) if first else ("      " + para)
-                    first = False
-                    while len(cur) > w:
-                        lines.append((cur[:w], col))
-                        cur = "      " + cur[w:]
-                    lines.append((cur, col))
-                lines.append(("", 0))
-            if not lines:
-                lines.append((f"Selamat datang di AMVGateway TUI v{CLI_VERSION}. Ketik prompt di bawah.", 3))
-            return lines
+    def render_screen(status_override: str | None = None) -> tuple[int, int]:
+        tsize = shutil.get_terminal_size((80, 24))
+        w, h = max(40, tsize.columns), max(10, tsize.lines)
+        pane_h = max(3, h - 4)
+        all_lines = build_lines(w)
+        max_scroll = max(0, len(all_lines) - pane_h)
+        nonlocal scroll_offset
+        scroll_offset = max(0, min(scroll_offset, max_scroll))
+        start_idx = max(0, len(all_lines) - pane_h - scroll_offset)
+        visible = all_lines[start_idx : start_idx + pane_h]
 
+        out = ["\033[H"]
+        header = f" AMVGateway TUI v{CLI_VERSION} | {os.path.basename(ACTIVE_DIR)} | {model} | {mode.upper()} | auto:{'ON' if auto_approve else 'OFF'} "
+        out.append(f"\033[7m{header[:w].ljust(w)}\033[0m\033[K\n")
+        for r in range(pane_h):
+            if r < len(visible):
+                ln, col = visible[r]
+                out.append(f" {col}{ln[:w-2]}{RESET}\033[K\n")
+            else:
+                out.append("\033[K\n")
+        jobs_cnt = sum(1 for k in BACKGROUND_JOBS if (get_job_status(k, 0) or {}).get("running"))
+        lsp_cnt = sum(1 for s in LSP_MANAGER.status() if s["running"])
+        s_txt = status_override or status_msg
+        sbar = f" {s_txt} | tok:{session_tokens} | jobs:{jobs_cnt} | lsp:{lsp_cnt} | PgUp/PgDn scroll | Esc keluar "
+        out.append(f"\033[7m{sbar[:w].ljust(w)}\033[0m\033[K\n")
+        prompt_txt = "› " + "".join(input_buf)
+        shown = prompt_txt[-(w - 1):]
+        out.append(f"{BOLD}{INDIGO}{shown}{RESET}\033[K")
+        out.append(f"\033[{h};{min(w, len(shown) + 1)}H")
+        sys.stdout.write("".join(out))
+        sys.stdout.flush()
+        return pane_h, max_scroll
+
+    old_attrs = None
+    if os.name != "nt" and termios is not None and tty is not None:
+        fd = sys.stdin.fileno()
+        old_attrs = termios.tcgetattr(fd)
+        tty.setraw(fd)
+
+    sys.stdout.write("\033[?1049h\033[2J\033[H")
+    sys.stdout.flush()
+    try:
         while True:
-            h, w = stdscr.getmaxyx()
-            stdscr.erase()
-            header = f" AMVGateway TUI v{CLI_VERSION} | {os.path.basename(ACTIVE_DIR)} | {model} | {mode.upper()} | auto:{'ON' if auto_approve else 'OFF'} "
-            stdscr.addnstr(0, 0, header.ljust(w), w, curses.A_REVERSE)
-
-            pane_h = max(3, h - 4)
-            all_lines = build_lines(w)
-            max_scroll = max(0, len(all_lines) - pane_h)
-            scroll_offset = max(0, min(scroll_offset, max_scroll))
-            start_idx = max(0, len(all_lines) - pane_h - scroll_offset)
-            visible = all_lines[start_idx : start_idx + pane_h]
-            for row, (ln, col) in enumerate(visible, start=1):
-                attr = curses.color_pair(col) if (col and curses.has_colors()) else curses.A_NORMAL
-                stdscr.addnstr(row, 1, ln, w - 2, attr)
-
-            jobs_cnt = sum(1 for k in BACKGROUND_JOBS if (get_job_status(k, 0) or {}).get("running"))
-            lsp_cnt = sum(1 for s in LSP_MANAGER.status() if s["running"])
-            sbar = f" {status_msg} | tok:{session_tokens} | jobs:{jobs_cnt} | lsp:{lsp_cnt} | PgUp/PgDn scroll | Esc keluar "
-            stdscr.addnstr(h - 2, 0, sbar.ljust(w), w, curses.A_REVERSE)
-
-            prompt_txt = "› " + "".join(input_buf)
-            stdscr.addnstr(h - 1, 0, prompt_txt[-(w - 1):], w - 1)
-            stdscr.move(h - 1, min(w - 1, len(prompt_txt)))
-            stdscr.refresh()
-
-            ch = stdscr.get_wch()
-            if ch == "\x1b":
+            pane_h, max_scroll = render_screen()
+            key = _tui_read_key()
+            if key == "ESC":
                 break
-            if ch in ("\n", "\r"):
+            if key == "ENTER":
                 text = "".join(input_buf).strip()
                 input_buf.clear()
                 if not text:
@@ -3285,9 +3321,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     continue
                 expanded = expand_at_mentions(text, ACTIVE_DIR)
                 history.append({"role": "user", "content": expanded})
-                status_msg = f"Thinking ({model})..."
-                stdscr.addnstr(h - 2, 0, f" {status_msg}".ljust(w), w, curses.A_REVERSE)
-                stdscr.refresh()
+                render_screen(f"Thinking ({model})...")
                 try:
                     sink = io.StringIO()
                     with contextlib.redirect_stdout(sink):
@@ -3299,21 +3333,25 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     status_msg = f"Selesai · {used_prov} · {used_model} · {ms}ms · {tok} tok"
                 except Exception as exc:
                     status_msg = f"Error: {str(exc)[:60]}"
-            elif ch in (curses.KEY_BACKSPACE, "\x7f", "\b"):
+            elif key == "BACKSPACE":
                 if input_buf:
                     input_buf.pop()
-            elif ch == curses.KEY_PPAGE:
+            elif key == "PGUP":
                 scroll_offset = min(max_scroll, scroll_offset + max(1, pane_h // 2))
-            elif ch == curses.KEY_NPAGE:
+            elif key == "PGDN":
                 scroll_offset = max(0, scroll_offset - max(1, pane_h // 2))
-            elif ch == curses.KEY_UP:
+            elif key == "UP":
                 scroll_offset = min(max_scroll, scroll_offset + 1)
-            elif ch == curses.KEY_DOWN:
+            elif key == "DOWN":
                 scroll_offset = max(0, scroll_offset - 1)
-            elif isinstance(ch, str) and ch >= " ":
-                input_buf.append(ch)
+            elif len(key) == 1 and key >= " ":
+                input_buf.append(key)
+    finally:
+        if old_attrs is not None and termios is not None:
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old_attrs)
+        sys.stdout.write("\033[?1049l")
+        sys.stdout.flush()
 
-    curses.wrapper(_tui_main)
     return model, provider, skill, mode, auto_approve, session_tokens
 
 
