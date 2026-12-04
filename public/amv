@@ -4749,7 +4749,7 @@ def main() -> int:
                 "  amv --version                            Tampilkan versi CLI"
             )
             return 0
-        if remaining and remaining[0] == "update":
+        if remaining and remaining[0] in ("update", "upgrade"):
             return perform_self_update()
         prompt = expand_at_mentions(" ".join(remaining).strip(), ACTIVE_DIR)
         if stdin_payload:
