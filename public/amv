@@ -2250,15 +2250,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 return f"Direktori tidak ditemukan: {cand}", auto_approve
             ACTIVE_DIR = cand
             os.chdir(ACTIVE_DIR)
-            global ENGINE_MODE
-    if known.cli_standalone:
-        ENGINE_MODE = "local"
-    elif known.cli_hybrid:
-        ENGINE_MODE = "hybrid"
-    elif known.cli_gateway:
-        ENGINE_MODE = "gateway"
-
-    record_recent_dir(ACTIVE_DIR)
+            record_recent_dir(ACTIVE_DIR)
             ctx = detect_workspace_context(ACTIVE_DIR)
             print(f"  {CYAN}▸ Fokus pindah ke: {BOLD}{ACTIVE_DIR}{RESET} {DIM}({', '.join(ctx['stacks'])}){RESET}")
             return f"Workspace berpindah ke {ACTIVE_DIR} (stack: {', '.join(ctx['stacks'])}).", auto_approve
@@ -5377,15 +5369,7 @@ def main() -> int:
                     continue
                 ACTIVE_DIR = cand
                 os.chdir(ACTIVE_DIR)
-                global ENGINE_MODE
-    if known.cli_standalone:
-        ENGINE_MODE = "local"
-    elif known.cli_hybrid:
-        ENGINE_MODE = "hybrid"
-    elif known.cli_gateway:
-        ENGINE_MODE = "gateway"
-
-    record_recent_dir(ACTIVE_DIR)
+                record_recent_dir(ACTIVE_DIR)
                 print(f"  {GREEN}✓ Berpindah ke:{RESET} {BOLD}{ACTIVE_DIR}{RESET}\n")
                 print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
                 continue
