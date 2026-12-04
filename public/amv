@@ -139,6 +139,12 @@ SUBAGENT_REGISTRY: dict[str, dict] = {}
 SUBAGENT_RUNS: list[dict] = []
 SCHEDULED_TASKS: dict[str, dict] = {}
 EXTRA_ALLOWED_DIRS: list[str] = []
+ENGINE_MODE = (os.environ.get("AMV_ENGINE") or _cfg.get("engine_mode") or "hybrid").strip().lower()
+if ENGINE_MODE not in ("gateway", "local", "hybrid"):
+    ENGINE_MODE = "hybrid"
+LOCAL_LLM_URL = normalize_base_url(os.environ.get("AMV_LOCAL_URL") or _cfg.get("local_url") or "http://127.0.0.1:11434/v1")
+LOCAL_LLM_MODEL = os.environ.get("AMV_LOCAL_MODEL") or _cfg.get("local_model") or "llama3.2"
+LOCAL_LLM_KEY = os.environ.get("AMV_LOCAL_KEY") or _cfg.get("local_key") or "ollama"
 
 
 def push_undo_snapshot(entry: dict) -> None:
@@ -2244,7 +2250,15 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 return f"Direktori tidak ditemukan: {cand}", auto_approve
             ACTIVE_DIR = cand
             os.chdir(ACTIVE_DIR)
-            record_recent_dir(ACTIVE_DIR)
+            global ENGINE_MODE
+    if known.cli_standalone:
+        ENGINE_MODE = "local"
+    elif known.cli_hybrid:
+        ENGINE_MODE = "hybrid"
+    elif known.cli_gateway:
+        ENGINE_MODE = "gateway"
+
+    record_recent_dir(ACTIVE_DIR)
             ctx = detect_workspace_context(ACTIVE_DIR)
             print(f"  {CYAN}▸ Fokus pindah ke: {BOLD}{ACTIVE_DIR}{RESET} {DIM}({', '.join(ctx['stacks'])}){RESET}")
             return f"Workspace berpindah ke {ACTIVE_DIR} (stack: {', '.join(ctx['stacks'])}).", auto_approve
@@ -2935,6 +2949,7 @@ SLASH_COMMANDS = [
     "/worktree",
     "/add-dir",
     "/rename",
+    "/engine",
     "/export",
     "/setup",
     "/login",
@@ -3225,19 +3240,26 @@ def ensure_api_key() -> str:
     return API_KEY
 
 
-def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
-    key = ensure_api_key()
+def resolve_engine_target(force_local: bool = False) -> tuple[str, str, bool]:
+    if force_local or ENGINE_MODE == "local" or (ENGINE_MODE == "hybrid" and not API_KEY):
+        return LOCAL_LLM_URL, LOCAL_LLM_KEY, True
+    return BASE_URL, API_KEY, False
 
-    payload = {"model": model, "messages": messages}
-    if provider:
-        payload["provider"] = provider
-    if skill:
-        payload["skill"] = skill
+
+def _build_gateway_request(target_url: str, key: str, is_local: bool, messages, model: str, provider: str, skill: str, tools=None, stream: bool = False):
+    use_model = LOCAL_LLM_MODEL if (is_local and model == "auto") else model
+    payload = {"model": use_model, "messages": messages}
+    if stream:
+        payload["stream"] = True
+    if not is_local:
+        if provider:
+            payload["provider"] = provider
+        if skill:
+            payload["skill"] = skill
     if tools:
         payload["tools"] = tools
-
-    req = urllib.request.Request(
-        f"{BASE_URL}/chat/completions",
+    return urllib.request.Request(
+        f"{target_url}/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
@@ -3245,7 +3267,14 @@ def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
             "User-Agent": f"AMVGateway-CLI/{CLI_VERSION}",
         },
         method="POST",
-    )
+    ), use_model
+
+
+def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
+    target_url, key, is_local = resolve_engine_target()
+    if not is_local and not key:
+        key = ensure_api_key()
+    req, use_model = _build_gateway_request(target_url, key, is_local, messages, model, provider, skill, tools, stream=False)
 
     started = time.time()
     last_err = None
@@ -3256,9 +3285,9 @@ def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
                 elapsed_ms = int((time.time() - started) * 1000)
                 data = json.loads(raw)
                 msg = data["choices"][0]["message"]
-                used_provider = resp.headers.get("x-amv-provider", provider or "auto")
-                cache_status = resp.headers.get("x-amv-cache", "MISS")
-                used_model = data.get("model", model)
+                used_provider = "local-ollama" if is_local else resp.headers.get("x-amv-provider", provider or "auto")
+                cache_status = "BYPASS" if is_local else resp.headers.get("x-amv-cache", "MISS")
+                used_model = data.get("model", use_model)
                 tokens = data.get("usage", {}).get("total_tokens", 0)
                 return msg, used_provider, used_model, cache_status, elapsed_ms, tokens
         except urllib.error.HTTPError as e:
@@ -3271,36 +3300,35 @@ def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
                 time.sleep(1.0 * (2 ** attempt))
                 last_err = RuntimeError(f"HTTP {e.code}: {err_msg}")
                 continue
+            if not is_local and ENGINE_MODE == "hybrid" and e.code in (502, 503, 504):
+                print(f"  {YELLOW}⚡ Hybrid fallback -> Local Engine ({LOCAL_LLM_URL}){RESET}")
+                l_req, l_model = _build_gateway_request(LOCAL_LLM_URL, LOCAL_LLM_KEY, True, messages, model, provider, skill, tools, stream=False)
+                with urllib.request.urlopen(l_req, timeout=120) as l_resp:
+                    l_data = json.loads(l_resp.read().decode("utf-8"))
+                    elapsed_ms = int((time.time() - started) * 1000)
+                    return l_data["choices"][0]["message"], "local-ollama", l_data.get("model", l_model), "BYPASS", elapsed_ms, l_data.get("usage", {}).get("total_tokens", 0)
             raise RuntimeError(f"HTTP {e.code}: {err_msg}")
         except urllib.error.URLError as e:
             if attempt < 2:
                 time.sleep(1.0 * (2 ** attempt))
                 last_err = RuntimeError(f"Network error: {e}")
                 continue
+            if not is_local and ENGINE_MODE == "hybrid":
+                print(f"  {YELLOW}⚡ Hybrid fallback -> Local Engine ({LOCAL_LLM_URL}){RESET}")
+                l_req, l_model = _build_gateway_request(LOCAL_LLM_URL, LOCAL_LLM_KEY, True, messages, model, provider, skill, tools, stream=False)
+                with urllib.request.urlopen(l_req, timeout=120) as l_resp:
+                    l_data = json.loads(l_resp.read().decode("utf-8"))
+                    elapsed_ms = int((time.time() - started) * 1000)
+                    return l_data["choices"][0]["message"], "local-ollama", l_data.get("model", l_model), "BYPASS", elapsed_ms, l_data.get("usage", {}).get("total_tokens", 0)
             raise RuntimeError(f"Network error: {e}")
     raise last_err or RuntimeError("Gagal menghubungi AMVGateway.")
 
 
 def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=None):
-    key = ensure_api_key()
-    payload = {"model": model, "messages": messages, "stream": True}
-    if provider:
-        payload["provider"] = provider
-    if skill:
-        payload["skill"] = skill
-    if tools:
-        payload["tools"] = tools
-
-    req = urllib.request.Request(
-        f"{BASE_URL}/chat/completions",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {key}",
-            "User-Agent": f"AMVGateway-CLI/{CLI_VERSION}",
-        },
-        method="POST",
-    )
+    target_url, key, is_local = resolve_engine_target()
+    if not is_local and not key:
+        key = ensure_api_key()
+    req, use_model = _build_gateway_request(target_url, key, is_local, messages, model, provider, skill, tools, stream=True)
 
     started = time.time()
     chunks = []
@@ -4697,6 +4725,19 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     history_ver += 1
                     scroll_offset = 0
                     continue
+                elif text.startswith("/engine"):
+                    global ENGINE_MODE
+                    ep = text.split(None, 1)[1].strip().lower() if " " in text else ""
+                    if ep in ("gateway", "local", "hybrid"):
+                        ENGINE_MODE = ep
+                        _cfg["engine_mode"] = ENGINE_MODE
+                        save_config(_cfg)
+                        history.append({"role": "assistant", "content": f"✓ Engine mode: `{ENGINE_MODE}` (local={LOCAL_LLM_URL})"})
+                    else:
+                        history.append({"role": "assistant", "content": f"Engine saat ini: `{ENGINE_MODE}` (opsi: gateway | local | hybrid)"})
+                    history_ver += 1
+                    scroll_offset = 0
+                    continue
                 elif text.startswith("/rename "):
                     lbl_new = text[8:].strip()
                     if lbl_new:
@@ -5067,6 +5108,9 @@ def main() -> int:
     parser.add_argument("--auto", dest="cli_auto", action="store_true")
     parser.add_argument("--tui", dest="cli_tui", action="store_true")
     parser.add_argument("--worktree", dest="cli_worktree", nargs="?", const="auto", default=None)
+    parser.add_argument("--standalone", dest="cli_standalone", action="store_true")
+    parser.add_argument("--hybrid", dest="cli_hybrid", action="store_true")
+    parser.add_argument("--gateway", dest="cli_gateway", action="store_true")
     parser.add_argument("-c", "--continue", dest="cli_continue", action="store_true")
     parser.add_argument("-r", "--resume", dest="cli_resume", default=None)
     parser.add_argument("--json", dest="json_out", action="store_true")
@@ -5080,6 +5124,14 @@ def main() -> int:
         else:
             print(f"{RED}Error: Direktori tidak ditemukan: {cand}{RESET}", file=sys.stderr)
             return 1
+
+    global ENGINE_MODE
+    if known.cli_standalone:
+        ENGINE_MODE = "local"
+    elif known.cli_hybrid:
+        ENGINE_MODE = "hybrid"
+    elif known.cli_gateway:
+        ENGINE_MODE = "gateway"
 
     record_recent_dir(ACTIVE_DIR)
     if known.cli_worktree:
@@ -5170,7 +5222,7 @@ def main() -> int:
 
     print_amv_logo()
 
-    if not API_KEY:
+    if not API_KEY and ENGINE_MODE == "gateway":
         try:
             model, provider = run_onboarding(model, provider)
         except (EOFError, KeyboardInterrupt):
@@ -5325,7 +5377,15 @@ def main() -> int:
                     continue
                 ACTIVE_DIR = cand
                 os.chdir(ACTIVE_DIR)
-                record_recent_dir(ACTIVE_DIR)
+                global ENGINE_MODE
+    if known.cli_standalone:
+        ENGINE_MODE = "local"
+    elif known.cli_hybrid:
+        ENGINE_MODE = "hybrid"
+    elif known.cli_gateway:
+        ENGINE_MODE = "gateway"
+
+    record_recent_dir(ACTIVE_DIR)
                 print(f"  {GREEN}✓ Berpindah ke:{RESET} {BOLD}{ACTIVE_DIR}{RESET}\n")
                 print_session_box(session_id, model, provider, skill, mode, auto_approve, len(history), session_tokens)
                 continue
@@ -6215,6 +6275,15 @@ def main() -> int:
                 else:
                     save_session_snapshot(ACTIVE_DIR, session_id, history, {"label": arg, "model": model, "provider": provider, "mode": mode})
                     print(f"  {GREEN}✓ Sesi {session_id} dinamai:{RESET} {CYAN}{arg}{RESET}\n")
+                continue
+            if cmd == "/engine":
+                if arg in ("gateway", "local", "hybrid"):
+                    ENGINE_MODE = arg
+                    _cfg["engine_mode"] = ENGINE_MODE
+                    save_config(_cfg)
+                    print(f"  {GREEN}✓ Engine mode diubah ke:{RESET} {CYAN}{ENGINE_MODE}{RESET} (local={LOCAL_LLM_URL})\n")
+                else:
+                    print(f"  {BOLD}Engine Mode:{RESET} {CYAN}{ENGINE_MODE}{RESET}  (gunakan: /engine gateway | local | hybrid)\n")
                 continue
             if cmd == "/worktree":
                 wt_parts = arg.split(None, 1) if arg else []

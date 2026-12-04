@@ -434,6 +434,25 @@ class AmvCliTests(unittest.TestCase):
                 self.cli.ACTIVE_DIR = old_dir
                 self.cli.EXTRA_ALLOWED_DIRS[:] = old_extra
 
+    def test_hybrid_engine_mode_resolution(self):
+        old_mode = self.cli.ENGINE_MODE
+        old_key = self.cli.API_KEY
+        try:
+            self.cli.ENGINE_MODE = "gateway"
+            self.cli.API_KEY = "amv_test"
+            url, key, is_loc = self.cli.resolve_engine_target()
+            self.assertFalse(is_loc)
+            self.assertEqual(key, "amv_test")
+
+            self.cli.ENGINE_MODE = "hybrid"
+            self.cli.API_KEY = ""
+            url2, key2, is_loc2 = self.cli.resolve_engine_target()
+            self.assertTrue(is_loc2)
+            self.assertEqual(url2, self.cli.LOCAL_LLM_URL)
+        finally:
+            self.cli.ENGINE_MODE = old_mode
+            self.cli.API_KEY = old_key
+
 
 if __name__ == "__main__":
     unittest.main()
