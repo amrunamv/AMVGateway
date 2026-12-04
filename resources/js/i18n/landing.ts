@@ -127,24 +127,24 @@ export const TRANSLATIONS: Record<
             title: 'Fitur Utama',
             items: [
                 {
-                    title: 'Circuit Breaker & Auto-Fallback',
-                    desc: 'Otomatis beralih ke provider cadangan saat 429/5xx dan mengisolasi provider bermasalah selama 30 detik.',
+                    title: 'Combo Chains, Circuit Breaker & Fallback',
+                    desc: 'Susun rantai model (combo:coding) & auto-fallback 402/429/5xx dengan isolasi circuit breaker 30 detik.',
                 },
                 {
-                    title: 'OpenAI & Native Anthropic API',
-                    desc: 'Kompatibel dengan /api/v1/chat/completions, /api/v1/embeddings, serta translasi native Anthropic /v1/messages.',
+                    title: 'Consumer OAuth & Multi-Key Rotation',
+                    desc: 'Hubungkan ChatGPT/Codex, Claude Pro/Max, GitHub Copilot, & OpenRouter PKCE dengan auto-refresh + pooling banyak API key.',
                 },
                 {
-                    title: 'SSE Streaming & Response Caching',
-                    desc: 'Mendukung live streaming sekaligus menghemat kuota token melalui caching respons berulang dengan TTL kustom.',
+                    title: 'RTK Token Saver & Response Caching',
+                    desc: 'Kompresi otomatis git diff/tree/log (hemat 20–40% token input) plus caching respons berulang ber-TTL.',
                 },
                 {
-                    title: 'RPM Limiter, Kuota & /api/metrics',
-                    desc: 'Kontrol kuota token harian, pembatas RPM per API key, reset otomatis, dan endpoint Prometheus /api/metrics.',
+                    title: 'RBAC, Unlimited Quota & Cost Tracking',
+                    desc: 'Batasi model/provider per key, kuota harian kustom atau Unlimited (0), pelacakan biaya USD real-time, & Prometheus /api/metrics.',
                 },
             ],
             mascotTitle: 'Siap Jalankan Gateway AI Anda?',
-            mascotDesc: 'Kelola provider, plugin, skill, dan pantau aliran AI secara realtime di Console.',
+            mascotDesc: 'Kelola 42+ provider, Combo Chains, plugin RTK, dan pantau routing tree 4-tahap secara realtime di Console.',
             mascotCta: 'Masuk ke Console',
         },
         faq: {
@@ -174,15 +174,15 @@ export const TRANSLATIONS: Record<
             ],
         },
         cliAgent: {
-            badge: 'AMV Coding Agent CLI v3.0.0',
-            title: 'Terminal Coding Agent Lengkap — Lebih Unggul dari Standar Industri',
+            badge: 'AMV Coding Agent CLI v3.1.0',
+            title: 'Terminal Coding Agent Lengkap — Setara Antigravity & Claude Code',
             subtitle:
-                'Jalankan `amv` (REPL atau `--tui` full-screen) dengan Persistent LSP, Codebase Knowledge Graph, Background Jobs, Git Checkpoints, Vision `@image`, dan Gateway Sync terpusat.',
+                'Jalankan `amv` (REPL atau `--tui` Pure-ANSI) dengan Parallel Swarm (`/swarm`), Live Plan Checklist, Persistent LSP, Knowledge Graph, RTK Token Saver, dan Git Checkpoints.',
             items: [
                 {
-                    cmd: '--tui · /mode · Alt+M · Ctrl+X',
-                    title: 'Full-Screen TUI, Streaming & Multiline',
-                    desc: 'Pilih REPL cepat atau full-screen curses TUI (`--tui`), animasi berpikir bebas emoji, multiline `"""..."""`, `@file`/`@image` vision, dan `!shell` passthrough.',
+                    cmd: '--tui · /swarm · Alt+M · Ctrl+X',
+                    title: 'Pure-ANSI TUI, Parallel Swarm & Live Plan',
+                    desc: 'Animasi progress bar, timeline tool, konfirmasi interaktif di TUI, `/swarm` hingga 4 sub-agent paralel, dan live checklist `PLAN` di sidebar.',
                 },
                 {
                     cmd: '/lsp · get_diagnostics · /mcp',
@@ -335,15 +335,15 @@ export const TRANSLATIONS: Record<
             ],
         },
         cliAgent: {
-            badge: 'AMV Coding Agent CLI v3.0.0',
-            title: 'Full Terminal Coding Agent — Beyond Industry Standards',
+            badge: 'AMV Coding Agent CLI v3.1.0',
+            title: 'Full Terminal Coding Agent — On Par with Antigravity & Claude Code',
             subtitle:
-                'Run `amv` (lightweight REPL or full-screen `--tui`) with Persistent LSP, Codebase Knowledge Graph, Background Jobs, Git Checkpoints, `@image` Vision, and centralized Gateway Sync.',
+                'Run `amv` (REPL or Pure-ANSI `--tui`) with Parallel Sub-Agent Swarm (`/swarm`), Live Plan Checklist, Persistent LSP, Knowledge Graph, RTK Token Saver, and Git Checkpoints.',
             items: [
                 {
-                    cmd: '--tui · /mode · Alt+M · Ctrl+X',
-                    title: 'Full-Screen TUI, Streaming & Multiline',
-                    desc: 'Switch between fast REPL and full-screen curses TUI (`--tui`), emoji-free thinking pulse, multiline `"""..."""`, `@file`/`@image` vision, and `!shell` passthrough.',
+                    cmd: '--tui · /swarm · Alt+M · Ctrl+X',
+                    title: 'Pure-ANSI TUI, Parallel Swarm & Live Plan',
+                    desc: 'Animated progress bar, tool timeline, native TUI tool approvals, `/swarm` up to 4 parallel sub-agents, and live sidebar `PLAN` checklist.',
                 },
                 {
                     cmd: '/lsp · get_diagnostics · /mcp',

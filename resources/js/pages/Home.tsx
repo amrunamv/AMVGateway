@@ -572,6 +572,40 @@ export default function Home() {
                             </button>
                         ))}
                     </div>
+
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
+                        {[
+                            'Z.AI GLM',
+                            'Zhipu BigModel',
+                            'MiniMax',
+                            'SiliconFlow',
+                            'DeepInfra',
+                            'Novita AI',
+                            'Nebius Studio',
+                            'Hyperbolic',
+                            'Chutes AI',
+                            'Featherless',
+                            'Kluster AI',
+                            'Lambda',
+                            'Lepton AI',
+                            'AI21 Jamba',
+                            'Reka AI',
+                            'StepFun',
+                            '01.AI Yi',
+                            'Baichuan',
+                            'ByteDance Doubao',
+                            'GitHub Models',
+                            'LM Studio',
+                            'vLLM / TGI',
+                        ].map((extra) => (
+                            <span
+                                key={extra}
+                                className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+                            >
+                                {extra}
+                            </span>
+                        ))}
+                    </div>
                 </section>
 
                 <section id="quickstart" className="scroll-mt-20 grid gap-6 lg:grid-cols-2">
