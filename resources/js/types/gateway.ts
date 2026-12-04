@@ -154,7 +154,17 @@ export const PLUGIN_CATALOG = [
         version: '1.0.0',
         source: 'catalog',
         hook: 'pre_request',
-        description: 'Routing cerdas (priority / lowest_latency) dan alias nama model.',
-        config_json: JSON.stringify({ strategy: 'priority', aliases: { fast: 'gpt-4o-mini' } }, null, 2),
+        description: 'Routing cerdas (priority / lowest_latency), alias model, dan Combo Chains multi-provider.',
+        config_json: JSON.stringify(
+            {
+                strategy: 'priority',
+                aliases: { fast: 'gpt-4o-mini' },
+                combos: {
+                    'combo:coding': ['claude:claude-3-5-sonnet-latest', 'openai:gpt-4o', 'deepseek:deepseek-chat'],
+                },
+            },
+            null,
+            2,
+        ),
     },
 ];

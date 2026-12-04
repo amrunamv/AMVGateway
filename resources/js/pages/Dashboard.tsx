@@ -22,6 +22,8 @@ interface Props {
     skills: Skill[];
     recentLogs: RequestLog[];
     consoleToken: string;
+    providerHealth?: Record<string, { circuitOpen: boolean; avgLatencyMs: number | null }>;
+    providerKeyCounts?: Record<string, number>;
     stats: Stats;
 }
 
@@ -32,6 +34,8 @@ export default function Dashboard({
     skills,
     recentLogs: initialLogs,
     consoleToken,
+    providerHealth = {},
+    providerKeyCounts = {},
     stats: initialStats,
 }: Props) {
     const [activeTab, setActiveTab] = useState<TabKey>('overview');
@@ -1255,6 +1259,20 @@ export default function Dashboard({
                                                                 ? 'No Auth'
                                                                 : 'API Key'}
                                                     </span>
+                                                    {(providerKeyCounts[String(p.id)] ?? 0) > 1 && (
+                                                        <span className="rounded bg-violet-50 px-1.5 py-0.5 text-[11px] font-semibold text-violet-700">
+                                                            {providerKeyCounts[String(p.id)]} Keys
+                                                        </span>
+                                                    )}
+                                                    {providerHealth[p.slug]?.circuitOpen ? (
+                                                        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                                                            Cooldown 30s
+                                                        </span>
+                                                    ) : providerHealth[p.slug]?.avgLatencyMs != null ? (
+                                                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                                            {providerHealth[p.slug].avgLatencyMs}ms
+                                                        </span>
+                                                    ) : null}
                                                     {p.auth_status && (
                                                         <span
                                                             className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${

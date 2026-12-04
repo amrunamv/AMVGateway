@@ -259,6 +259,7 @@ pub async fn proxy_chat_with_format(
     let mut webhook_alerts: Vec<(String, Vec<i64>)> = Vec::new();
     let mut routing_strategy = String::from("priority");
     let mut model_aliases: HashMap<String, String> = HashMap::new();
+    let mut combo_chains: HashMap<String, Vec<(String, String)>> = HashMap::new();
 
     for plugin in active_plugins {
         let cfg = serde_json::from_str::<Value>(&plugin.config_json).unwrap_or_else(|_| json!({}));
@@ -321,20 +322,59 @@ pub async fn proxy_chat_with_format(
                         }
                     }
                 }
+                if let Some(combos) = cfg.get("combos").and_then(|v| v.as_object()) {
+                    for (cname, steps) in combos {
+                        if let Some(arr) = steps.as_array() {
+                            let mut chain = Vec::new();
+                            for item in arr {
+                                if let Some(spec) = item.as_str().map(str::trim)
+                                    && let Some((pslug, pmodel)) = spec.split_once(':')
+                                {
+                                    chain.push((pslug.trim().to_string(), pmodel.trim().to_string()));
+                                }
+                            }
+                            if !chain.is_empty() {
+                                combo_chains.insert(cname.trim().to_ascii_lowercase(), chain);
+                            }
+                        }
+                    }
+                }
             }
             _ => {}
         }
     }
 
+    let mut combo_models: HashMap<String, String> = HashMap::new();
+    let mut combo_order: HashMap<String, usize> = HashMap::new();
     if let Some(ref mut m) = input.model {
         let key_alias = m.trim().to_ascii_lowercase();
-        if let Some(mapped) = model_aliases.get(&key_alias) {
+        if let Some(chain) = combo_chains.get(&key_alias) {
+            let all_active = resolve_providers(input.provider.as_deref()).await?;
+            for (step_idx, (pslug, pmodel)) in chain.iter().enumerate() {
+                if let Some(found) = all_active.iter().find(|p| p.slug.eq_ignore_ascii_case(pslug))
+                    && key.is_provider_allowed(&found.slug)
+                    && key.is_model_allowed(pmodel)
+                {
+                    combo_models.entry(found.slug.clone()).or_insert_with(|| pmodel.clone());
+                    combo_order.entry(found.slug.clone()).or_insert(step_idx);
+                }
+            }
+        } else if let Some(mapped) = model_aliases.get(&key_alias) {
             *m = mapped.clone();
         }
     }
 
     let mut providers = resolve_providers(input.provider.as_deref()).await?;
     providers.retain(|p| key.is_provider_allowed(&p.slug));
+    if !combo_order.is_empty() {
+        providers.sort_by_key(|p| {
+            (
+                combo_order.get(&p.slug).copied().unwrap_or(usize::MAX),
+                p.priority,
+                p.id,
+            )
+        });
+    }
     if providers.is_empty() {
         return Ok(ProxyOutcome::Error {
             status: StatusCode::FORBIDDEN,
@@ -352,14 +392,16 @@ pub async fn proxy_chat_with_format(
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"));
 
-    if let Some(ref model_name) = requested_model {
+    if combo_models.is_empty()
+        && let Some(ref model_name) = requested_model
+    {
         if !key.is_model_allowed(model_name) {
             return Ok(ProxyOutcome::Error {
                 status: StatusCode::FORBIDDEN,
                 message: format!("Model '{model_name}' is not allowed for this gateway key."),
             });
         }
-    } else {
+    } else if combo_models.is_empty() {
         providers.retain(|p| key.is_model_allowed(&p.default_model));
         if providers.is_empty() {
             return Ok(ProxyOutcome::Error {
@@ -419,7 +461,9 @@ pub async fn proxy_chat_with_format(
         }
         refresh_provider_token_if_needed(provider).await;
 
-        let model = if idx == 0 {
+        let model = if let Some(cm) = combo_models.get(&provider.slug) {
+            cm.clone()
+        } else if idx == 0 {
             requested_model
                 .clone()
                 .unwrap_or_else(|| provider.default_model.clone())
@@ -1157,6 +1201,30 @@ pub fn open_circuits_count() -> usize {
         .values()
         .filter(|s| matches!(s.open_until, Some(until) if now < until))
         .count()
+}
+
+pub fn provider_health_snapshot(slugs: &[String]) -> Value {
+    let now = Instant::now();
+    let mut map = serde_json::Map::new();
+    for slug in slugs {
+        let open = CIRCUIT_BREAKER
+            .get()
+            .and_then(|l| l.read().ok())
+            .and_then(|g| g.get(slug).and_then(|s| s.open_until))
+            .is_some_and(|until| now < until);
+        let avg_ms = PROVIDER_LATENCY
+            .get()
+            .and_then(|l| l.read().ok())
+            .and_then(|g| g.get(slug).copied());
+        map.insert(
+            slug.clone(),
+            json!({
+                "circuitOpen": open,
+                "avgLatencyMs": avg_ms,
+            }),
+        );
+    }
+    Value::Object(map)
 }
 
 fn check_and_record_rpm(key_id: i64, key_rpm_limit: i64) -> bool {

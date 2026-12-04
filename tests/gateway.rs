@@ -395,3 +395,85 @@ async fn provider_supports_multiple_api_keys_rotation(app: Application) {
         .assert_header("x-amv-provider", "multikey");
     http.assert_sent_count(1);
 }
+
+#[laravel::test]
+async fn model_router_combo_chains_route_in_order(app: Application) {
+    let http = client::fake().with(
+        "combo-b.example.test/v1/chat/completions",
+        json!({
+            "id": "chatcmpl-combo-1",
+            "model": "gpt-4o",
+            "choices": [{
+                "index": 0,
+                "finish_reason": "stop",
+                "message": { "role": "assistant", "content": "Combo routed!" }
+            }],
+            "usage": { "prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6 }
+        }),
+    );
+
+    create!(Provider {
+        name: "Combo A".to_string(),
+        slug: "combo-a".to_string(),
+        base_url: "https://combo-a.example.test/v1".to_string(),
+        api_key: Some("sk-a".to_string()),
+        default_model: "model-a".to_string(),
+        priority: 10,
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    create!(Provider {
+        name: "Combo B".to_string(),
+        slug: "combo-b".to_string(),
+        base_url: "https://combo-b.example.test/v1".to_string(),
+        api_key: Some("sk-b".to_string()),
+        default_model: "model-b".to_string(),
+        priority: 50,
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    create!(app::models::Plugin {
+        name: "Model Router".to_string(),
+        slug: "model-router".to_string(),
+        version: "1.0.0".to_string(),
+        source: "catalog".to_string(),
+        hook: "pre_request".to_string(),
+        description: "Combo router".to_string(),
+        config_json: json!({
+            "combos": {
+                "combo:coding": ["combo-b:gpt-4o", "combo-a:model-a"]
+            }
+        })
+        .to_string(),
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    let raw_token = "amv_combo_test_key_123456";
+    create!(GatewayKey {
+        name: "Combo Client".to_string(),
+        key_prefix: "amv_combo_te".to_string(),
+        key_hash: sha256_hex(raw_token),
+        daily_token_limit: 5000,
+        tokens_used_today: 0,
+        is_active: true,
+    })
+    .await
+    .unwrap();
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {raw_token}"))
+        .json(json!({
+            "model": "combo:coding",
+            "messages": [{ "role": "user", "content": "Route combo" }]
+        }))
+        .await
+        .assert_ok()
+        .assert_header("x-amv-provider", "combo-b");
+    http.assert_sent_count(1);
+}

@@ -30,6 +30,14 @@ pub async fn index() -> laravel::Result<Page> {
     let total_cost_micros: i64 = RequestLog::query().sum(RequestLog::cost_usd_micros).await?.unwrap_or(0);
     let total_cost_usd = (total_cost_micros as f64) / 1_000_000.0;
 
+    let provider_slugs: Vec<String> = providers.iter().map(|p| p.slug.clone()).collect();
+    let provider_health = crate::actions::proxy_chat::provider_health_snapshot(&provider_slugs);
+    let mut provider_key_counts = serde_json::Map::new();
+    for p in &providers {
+        let cnt = crate::actions::proxy_chat::parse_provider_api_keys(p.api_key.as_deref()).len();
+        provider_key_counts.insert(p.id.to_string(), serde_json::json!(cnt));
+    }
+
     let console_token = configured_password()
         .map(|pw| expected_api_token(&pw))
         .unwrap_or_default();
@@ -43,6 +51,8 @@ pub async fn index() -> laravel::Result<Page> {
             skills,
             recentLogs => recent_logs,
             consoleToken => console_token,
+            providerHealth => provider_health,
+            providerKeyCounts => serde_json::Value::Object(provider_key_counts),
             stats => serde_json::json!({
                 "totalRequests": total_requests,
                 "cacheHits": cache_hits,
