@@ -890,49 +890,78 @@ def interactive_select(title: str, items: list[tuple[str, str]]) -> str | None:
 
     def render(cur_items):
         sys.stdout.write("\033[2J\033[H")
-        sys.stdout.write(f"{BOLD}{INDIGO}{title}{RESET}  {DIM}(↑/↓ pilih, ketik untuk filter, Enter konfirmasi, Esc batal){RESET}\n")
-        sys.stdout.write(f"{CYAN}Filter:{RESET} {query}\n\n")
+        sys.stdout.write(f"{BOLD}{INDIGO}{title}{RESET}  {DIM}(↑/↓/PgUp/PgDn pilih, ketik filter, Enter konfirmasi, Esc batal){RESET}\r\n")
+        sys.stdout.write(f"{CYAN}Filter:{RESET} {query}\r\n\r\n")
         nonlocal idx
         if not cur_items:
-            sys.stdout.write(f"  {DIM}(tidak ada yang cocok){RESET}\n")
+            sys.stdout.write(f"  {DIM}(tidak ada yang cocok){RESET}\r\n")
+            start = 0
         else:
             idx = max(0, min(idx, len(cur_items) - 1))
-            start = max(0, idx - max_rows // 2)
+            start = min(max(0, len(cur_items) - max_rows), max(0, idx - max_rows // 2))
             window = cur_items[start : start + max_rows]
             for offset, (k, desc) in enumerate(window):
                 real_i = start + offset
                 prefix = f"{GREEN}▸{RESET} " if real_i == idx else "  "
                 k_fmt = f"{BOLD}{CYAN}{k}{RESET}" if real_i == idx else k
                 d_fmt = f"  {DIM}{desc[:50]}{RESET}" if desc else ""
-                sys.stdout.write(f"{prefix}{k_fmt}{d_fmt}\n")
+                sys.stdout.write(f"{prefix}{k_fmt}{d_fmt}\r\n")
         sys.stdout.flush()
+        return start
 
     try:
         tty.setraw(fd)
+        sys.stdout.write("\033[?1000h\033[?1006h")
+        sys.stdout.flush()
         while True:
             cur = filtered()
-            render(cur)
-            ch = sys.stdin.read(1)
-            if ch in ("\r", "\n"):
-                return cur[idx][0] if cur else None
-            if ch in ("\x03", "\x04"):
+            win_start = render(cur)
+            raw_b = os.read(fd, 1)
+            if not raw_b:
                 return None
-            if ch == "\x1b":
+            if raw_b in (b"\r", b"\n"):
+                return cur[idx][0] if cur else None
+            if raw_b in (b"\x03", b"\x04"):
+                return None
+            if raw_b == b"\x1b":
                 if select.select([fd], [], [], 0.05)[0]:
-                    seq = sys.stdin.read(2)
-                    if seq == "[A" and cur:
+                    seq = os.read(fd, 1)
+                    while select.select([fd], [], [], 0.01)[0] and len(seq) < 24:
+                        seq += os.read(fd, 1)
+                        if seq.endswith((b"~", b"A", b"B", b"C", b"D", b"H", b"F", b"M", b"m")):
+                            break
+                    if (seq in (b"[A", b"OA") or seq.startswith(b"[<64;")) and cur:
                         idx = (idx - 1) % len(cur)
-                    elif seq == "[B" and cur:
+                    elif (seq in (b"[B", b"OB") or seq.startswith(b"[<65;")) and cur:
                         idx = (idx + 1) % len(cur)
+                    elif seq == b"[5~" and cur:
+                        idx = max(0, idx - max_rows)
+                    elif seq == b"[6~" and cur:
+                        idx = min(len(cur) - 1, idx + max_rows)
+                    elif seq.startswith(b"[<0;") and seq.endswith(b"M") and cur:
+                        parts_m = seq[4:-1].decode("ascii", errors="ignore").split(";")
+                        if len(parts_m) == 2 and parts_m[1].isdigit():
+                            mr = int(parts_m[1])
+                            clicked_i = win_start + (mr - 4)
+                            if 0 <= clicked_i < len(cur):
+                                return cur[clicked_i][0]
                 else:
                     return None
-            elif ch in ("\x7f", "\b"):
+            elif raw_b in (b"\x7f", b"\x08"):
                 query = query[:-1]
                 idx = 0
-            elif ch >= " ":
-                query += ch
+            elif raw_b[0] >= 32:
+                extra = raw_b
+                first = raw_b[0]
+                need = 1 if (first & 0xE0) == 0xC0 else (2 if (first & 0xF0) == 0xE0 else (3 if (first & 0xF8) == 0xF0 else 0))
+                for _ in range(need):
+                    if select.select([fd], [], [], 0.02)[0]:
+                        extra += os.read(fd, 1)
+                query += extra.decode("utf-8", errors="ignore")
                 idx = 0
     finally:
+        sys.stdout.write("\033[?1006l\033[?1000l\033[2J\033[H")
+        sys.stdout.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
         sys.stdout.write("\r\033[K\n")
         sys.stdout.flush()
@@ -3350,7 +3379,12 @@ def read_interactive_input(prompt_str: str, cmd_history: list) -> tuple[str, str
                         cursor = len(buf)
                         redraw()
                     elif len(matches) > 1:
-                        sys.stdout.write(f"\r\n  {DIM}{'  '.join(matches[:10])}{RESET}\r\n")
+                        termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+                        picked_cmd = interactive_select("Pilih Perintah AMV CLI", [(m, "") for m in matches])
+                        tty.setraw(fd)
+                        if picked_cmd:
+                            buf = list(picked_cmd + " ")
+                            cursor = len(buf)
                         redraw()
                 continue
             if b in (127, 8):  # Backspace
@@ -4746,6 +4780,14 @@ def main() -> int:
                     save_config(_cfg)
                     print(f"{GREEN}✓ Mode diubah ke: {mode.upper()}{RESET}\n")
                 else:
+                    if not arg and sys.stdin.isatty() and sys.stdout.isatty() and termios is not None:
+                        picked = interactive_select("Pilih Mode AMV CLI", SUB_RECOMMENDATIONS["/mode"])
+                        if picked in ("agent", "plan", "chat"):
+                            mode = picked
+                            _cfg["mode"] = mode
+                            save_config(_cfg)
+                            print(f"{GREEN}✓ Mode diubah ke: {mode.upper()}{RESET}\n")
+                        continue
                     if arg:
                         print(f"  {RED}Mode tidak dikenal: {arg}{RESET}")
                     print_recommendations("/mode", mode)
@@ -4762,6 +4804,14 @@ def main() -> int:
                     save_config(_cfg)
                     print(f"{GREEN}✓ Auto-Approve: OFF{RESET}\n")
                 else:
+                    if not arg and sys.stdin.isatty() and sys.stdout.isatty() and termios is not None:
+                        picked = interactive_select("Pilih Auto-Approve", SUB_RECOMMENDATIONS["/auto"])
+                        if picked in ("on", "off"):
+                            auto_approve = picked == "on"
+                            _cfg["auto_approve"] = auto_approve
+                            save_config(_cfg)
+                            print(f"{GREEN}✓ Auto-Approve: {'ON' if auto_approve else 'OFF'}{RESET}\n")
+                        continue
                     print_recommendations("/auto", "on" if auto_approve else "off")
                 continue
             if cmd == "/map":
@@ -5058,6 +5108,14 @@ def main() -> int:
                 continue
             if cmd == "/provider":
                 if not arg:
+                    if sys.stdin.isatty() and sys.stdout.isatty() and termios is not None:
+                        picked = interactive_select("Pilih Provider AI", SUB_RECOMMENDATIONS["/provider"])
+                        if picked:
+                            provider = "" if picked == "auto" else picked
+                            _cfg["provider"] = provider
+                            save_config(_cfg)
+                            print(f"{GREEN}✓ Provider diubah ke:{RESET} {provider or 'auto-fallback'}\n")
+                        continue
                     print_recommendations("/provider", provider or "auto")
                 else:
                     provider = "" if arg == "auto" else arg
