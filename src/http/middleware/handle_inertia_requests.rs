@@ -5,8 +5,12 @@ pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
+        let (lang, seo) =
+            crate::http::seo::build_seo_payload(request.uri().path(), request.uri().query());
         Ok(props! {
             name => laravel::config().app.name.clone(),
+            lang => lang,
+            seo => seo,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
     }

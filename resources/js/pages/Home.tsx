@@ -1,5 +1,5 @@
-import { Head, Link } from '@inertiajs/react';
-import { useState } from 'react';
+import { Head, Link, usePage } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
 
 import InteractiveCliPreview from '../components/InteractiveCliPreview';
 import { Lang, TRANSLATIONS } from '../i18n/landing';
@@ -139,8 +139,14 @@ console.log(res.choices[0].message.content);`,
 };
 
 export default function Home() {
+    const pageProps = usePage<{ lang?: Lang; seo?: { title?: string; description?: string } }>().props;
     const [lang, setLang] = useState<Lang>(() => {
         if (typeof window !== 'undefined') {
+            const urlLang = new URLSearchParams(window.location.search).get('lang');
+            if (urlLang === 'id' || urlLang === 'en' || urlLang === 'zh') return urlLang;
+            if (pageProps.lang === 'id' || pageProps.lang === 'en' || pageProps.lang === 'zh') {
+                return pageProps.lang;
+            }
             const saved = window.localStorage.getItem('amv_lang');
             if (saved === 'id' || saved === 'en' || saved === 'zh') return saved;
         }
@@ -148,10 +154,23 @@ export default function Home() {
     });
     const t = TRANSLATIONS[lang];
 
+    useEffect(() => {
+        if (typeof document !== 'undefined') {
+            document.documentElement.lang = lang;
+        }
+    }, [lang]);
+
     function switchLang(next: Lang) {
         setLang(next);
         if (typeof window !== 'undefined') {
             window.localStorage.setItem('amv_lang', next);
+            const url = new URL(window.location.href);
+            if (next === 'id') {
+                url.searchParams.delete('lang');
+            } else {
+                url.searchParams.set('lang', next);
+            }
+            window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
         }
     }
 
@@ -202,7 +221,15 @@ export default function Home() {
 
     return (
         <div className="min-h-screen overflow-x-hidden bg-gradient-to-b from-indigo-50/50 via-slate-50 to-white text-slate-900">
-            <Head title="AMVGateway — Open-Source Rust AI Gateway & Model Router" />
+            <Head
+                title={
+                    lang === 'zh'
+                        ? 'AMVGateway — 开源 Rust AI 网关、模型路由与编程代理 CLI'
+                        : lang === 'en'
+                          ? 'AMVGateway — Open-Source Rust AI Gateway, Model Router & Coding Agent CLI'
+                          : 'AMVGateway — Open-Source Rust AI Gateway, Model Router & Coding Agent CLI'
+                }
+            />
 
             <header className="sticky top-0 z-20 border-b border-indigo-100 bg-white/90 backdrop-blur">
                 <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6 sm:py-3.5">
