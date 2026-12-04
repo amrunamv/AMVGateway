@@ -5852,7 +5852,8 @@ def main() -> int:
                 history, model, provider, skill, mode, auto_approve
             )
             session_tokens += tokens
-            print(f"\n{PINK}{BOLD}amv ›{RESET} {content}\n")
+            if not _STREAMED_TO_STDOUT:
+                print(f"\n{PINK}{BOLD}amv ›{RESET} {content}\n")
             print(f"{DIM}  [{mode} · {dir_name} · {used_prov} · {used_model} · {ms} ms · {tokens} tok · cache:{cache}]{RESET}\n")
         except KeyboardInterrupt:
             print(f"\n{YELLOW}⚠ Request dibatalkan (Ctrl+C).{RESET}\n")
