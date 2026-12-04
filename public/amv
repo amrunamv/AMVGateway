@@ -2706,8 +2706,8 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
         if name == "browser_action":
             act = str(args.get("action") or "open").lower()
             url = str(args.get("url") or "").strip()
-            ok_u, err_u = validate_public_http_url(url)
-            if not ok_u:
+            err_u = _validate_public_http_url(url)
+            if err_u:
                 return f"URL ditolak: {err_u}", auto_approve
             if act == "screenshot":
                 out_rel = str(args.get("out_path") or ".amv/artifacts/screenshot.png")
