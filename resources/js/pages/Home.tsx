@@ -1180,10 +1180,16 @@ export default function Home() {
                                 {t.pricing.qris.close}
                             </button>
                             <a
-                                href="https://amvsd.id"
+                                href={`https://wa.me/6281391782567?text=${encodeURIComponent(
+                                    lang === 'zh'
+                                        ? '您好 AMVSD，我已通过 QRIS (NMID: ID1026520211099) 支付 Hosted Cloud BYOK Pro (Rp 49.000)。以下是我的付款凭证和控制台账号：'
+                                        : lang === 'en'
+                                          ? 'Hello AMVSD, I have paid Rp 49.000 via QRIS (NMID: ID1026520211099) for Hosted Cloud BYOK Pro. Here is my payment proof and Console account:'
+                                          : 'Halo AMVSD, saya sudah transfer QRIS Rp 49.000 (NMID: ID1026520211099) untuk aktivasi Hosted Cloud BYOK Pro. Berikut bukti transfer & akun Console saya:',
+                                )}`}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+                                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
                             >
                                 {t.pricing.qris.confirmCta}
                             </a>
