@@ -300,6 +300,15 @@ class AmvCliTests(unittest.TestCase):
             finally:
                 self.cli.ACTIVE_DIR = old_dir
 
+    def test_benchmark_parser_and_default_test_cmd(self):
+        models, prompt = self.cli._parse_benchmark_arg("gpt-4o-mini, deepseek-chat | Jelaskan Rust", "gemini-flash-latest")
+        self.assertEqual(models, ["gpt-4o-mini", "deepseek-chat"])
+        self.assertEqual(prompt, "Jelaskan Rust")
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "Cargo.toml"), "w", encoding="utf-8") as fh:
+                fh.write("[package]\nname='x'\n")
+            self.assertEqual(self.cli.detect_default_test_cmd(tmp), "cargo test")
+
 
 if __name__ == "__main__":
     unittest.main()

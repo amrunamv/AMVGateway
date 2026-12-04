@@ -2651,6 +2651,9 @@ SLASH_COMMANDS = [
     "/retry",
     "/jobs",
     "/test",
+    "/fix",
+    "/review",
+    "/benchmark",
     "/compact",
     "/cost",
     "/swarm",
@@ -3181,6 +3184,82 @@ def run_with_spinner(fn, label="Thinking"):
         return fn()
     finally:
         indicator.stop()
+
+
+def detect_default_test_cmd(root: str) -> str:
+    ctx = detect_workspace_context(root)
+    if "Rust" in ctx["stacks"]:
+        return "cargo test"
+    if "Flutter" in ctx["stacks"] or os.path.isfile(os.path.join(root, "pubspec.yaml")):
+        return "flutter test"
+    if "Node.js" in ctx["stacks"]:
+        return "npm run build"
+    if "Python" in ctx["stacks"]:
+        return "pytest"
+    if "Go" in ctx["stacks"]:
+        return "go test ./..."
+    return ""
+
+
+def _parse_benchmark_arg(raw: str, current_model: str) -> tuple[list[str], str]:
+    if "|" in raw:
+        m_part, p_part = raw.split("|", 1)
+        models = [m.strip() for m in m_part.split(",") if m.strip()][:4]
+        prompt = p_part.strip()
+    else:
+        models = []
+        prompt = raw.strip()
+    if not models:
+        defaults = [current_model, "gemini-flash-latest", "gpt-4o-mini", "deepseek-chat"]
+        models = list(dict.fromkeys([m for m in defaults if m]))[:3]
+    return models, prompt
+
+
+def run_benchmark_models(prompt: str, models_list: list[str]) -> tuple[str, int]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _run_one(m_name: str):
+        try:
+            msg, prov, u_mod, cache, ms, tok = call_gateway(
+                [{"role": "user", "content": prompt}],
+                m_name,
+                "",
+                "",
+                None,
+            )
+            txt = (msg.get("content") or "").strip().splitlines()
+            snippet = " ".join(txt[:2])[:140]
+            return (m_name, prov, ms, tok, snippet)
+        except Exception as exc:
+            return (m_name, "error", 0, 0, _format_friendly_error(exc)[:120])
+
+    with ThreadPoolExecutor(max_workers=min(4, max(1, len(models_list)))) as pool:
+        rows = list(pool.map(_run_one, models_list))
+
+    total_tok = sum(r[3] for r in rows)
+    lines = [
+        f"Benchmark ({len(rows)} model paralel):",
+        "| Model | Provider | Latency | Tokens | Ringkasan Output |",
+        "|---|---|---:|---:|---|",
+    ]
+    for m_name, prov, ms, tok, snip in rows:
+        lines.append(f"| `{m_name}` | {prov} | {ms} ms | {tok:,} | {snip.replace('|', '/')} |")
+    return "\n".join(lines), total_tok
+
+
+def build_code_review_prompt(root: str) -> str:
+    p1 = subprocess.run(["git", "diff", "--staged"], cwd=root, capture_output=True, text=True)
+    p2 = subprocess.run(["git", "diff"], cwd=root, capture_output=True, text=True)
+    raw_diff = (p1.stdout + "\n" + p2.stdout).strip()
+    if not raw_diff:
+        return ""
+    comp = compress_tool_output_rtk(raw_diff, max_lines=160, max_chars=7000)
+    return (
+        "Lakukan Senior Code Review menyeluruh pada git diff berikut. "
+        "Identifikasi bug, race condition, celah keamanan (SSRF/SQLi/secret leak), dead code, dan test yang kurang. "
+        "Kelompokkan temuan berdasarkan tingkat keparahan: CRITICAL, HIGH, MEDIUM, LOW dengan referensi file/baris:\n\n"
+        f"```diff\n{comp}\n```"
+    )
 
 
 def auto_compact_history(history: list, max_chars: int = 48000) -> bool:
@@ -4131,6 +4210,39 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     history_ver += 1
                     scroll_offset = 0
                     continue
+                if text == "/review":
+                    rev_prompt = build_code_review_prompt(ACTIVE_DIR)
+                    if not rev_prompt:
+                        history.append({"role": "assistant", "content": "Tidak ada perubahan git diff untuk direview."})
+                        history_ver += 1
+                        scroll_offset = 0
+                        continue
+                    text = rev_prompt
+                elif text == "/fix" or text.startswith("/fix "):
+                    f_arg = text[4:].strip() if text.startswith("/fix ") else ""
+                    t_cmd = f_arg or detect_default_test_cmd(ACTIVE_DIR)
+                    if not t_cmd:
+                        history.append({"role": "assistant", "content": "Gunakan: /fix <perintah_test>"})
+                        history_ver += 1
+                        scroll_offset = 0
+                        continue
+                    f_proc = subprocess.run(t_cmd, shell=True, cwd=ACTIVE_DIR, capture_output=True, text=True, timeout=120)
+                    if f_proc.returncode == 0:
+                        history.append({"role": "assistant", "content": f"✓ `{t_cmd}` sudah lulus (exit=0). Tidak ada error yang perlu diperbaiki."})
+                        history_ver += 1
+                        scroll_offset = 0
+                        continue
+                    f_out = compress_tool_output_rtk((f_proc.stdout + "\n" + f_proc.stderr).strip(), max_lines=100, max_chars=4500)
+                    text = f"Perintah `{t_cmd}` gagal (exit={f_proc.returncode}). Diagnosa akar masalah, perbaiki kode, lalu verifikasi ulang hingga lulus:\n\n{f_out}"
+                elif text.startswith("/benchmark ") or text.startswith("/bench "):
+                    b_raw = text.split(None, 1)[1].strip()
+                    b_models, b_prompt = _parse_benchmark_arg(b_raw, model)
+                    res_tbl, b_tok = run_benchmark_models(b_prompt, b_models)
+                    session_tokens += b_tok
+                    history.append({"role": "assistant", "content": res_tbl})
+                    history_ver += 1
+                    scroll_offset = 0
+                    continue
                 if text == "/doctor":
                     ws_d = detect_workspace_context(ACTIVE_DIR)
                     lsp_cnt_d = sum(1 for s in LSP_MANAGER.status() if s["running"])
@@ -5037,6 +5149,55 @@ def main() -> int:
                 proc = subprocess.run(test_cmd, shell=True, cwd=ACTIVE_DIR, capture_output=True, text=True, timeout=120)
                 out = (proc.stdout + proc.stderr).strip()
                 print(out[-3000:] + "\n")
+                continue
+            if cmd == "/fix":
+                test_cmd = arg or detect_default_test_cmd(ACTIVE_DIR)
+                if not test_cmd:
+                    print(f"  {YELLOW}Gunakan: /fix <perintah_test>{RESET}\n")
+                    continue
+                print(f"  {CYAN}⚡ Menjalankan {test_cmd} untuk auto-diagnose & fix...{RESET}")
+                proc = subprocess.run(test_cmd, shell=True, cwd=ACTIVE_DIR, capture_output=True, text=True, timeout=120)
+                if proc.returncode == 0:
+                    print(f"  {GREEN}✓ {test_cmd} sudah lulus (exit=0).{RESET}\n")
+                    continue
+                fail_out = compress_tool_output_rtk((proc.stdout + "\n" + proc.stderr).strip(), max_lines=100, max_chars=4500)
+                fix_prompt = f"Perintah `{test_cmd}` gagal (exit={proc.returncode}). Diagnosa akar masalah, perbaiki kode, dan jalankan verifikasi ulang hingga lulus:\n\n{fail_out}"
+                history.append({"role": "user", "content": fix_prompt})
+                try:
+                    content, used_prov, used_model, cache, ms, tok, auto_approve = run_agent_turn(
+                        history, model, provider, skill, "agent", auto_approve
+                    )
+                    session_tokens += tok
+                    print(f"\n{PINK}{BOLD}amv{RESET} {DIM}({used_prov} · {used_model} · {ms}ms · {tok} tok){RESET}\n{content}\n")
+                except Exception as exc:
+                    print(f"\n{RED}Error /fix:{RESET} {_format_friendly_error(exc)}\n")
+                continue
+            if cmd == "/review":
+                rev_prompt = build_code_review_prompt(ACTIVE_DIR)
+                if not rev_prompt:
+                    print(f"  {YELLOW}Tidak ada perubahan git diff untuk direview.{RESET}\n")
+                    continue
+                history.append({"role": "user", "content": rev_prompt})
+                try:
+                    content, used_prov, used_model, cache, ms, tok, auto_approve = run_agent_turn(
+                        history, model, provider, skill, "plan", auto_approve
+                    )
+                    session_tokens += tok
+                    print(f"\n{PINK}{BOLD}amv{RESET} {DIM}({used_prov} · {used_model} · {ms}ms · {tok} tok){RESET}\n{content}\n")
+                except Exception as exc:
+                    print(f"\n{RED}Error /review:{RESET} {_format_friendly_error(exc)}\n")
+                continue
+            if cmd in ("/benchmark", "/bench"):
+                if not arg:
+                    print(f"  {YELLOW}Gunakan:{RESET} /benchmark <prompt> atau /benchmark model1,model2 | <prompt>\n")
+                    continue
+                b_models, b_prompt = _parse_benchmark_arg(arg, model)
+                tbl, b_tok = run_with_spinner(
+                    lambda: run_benchmark_models(b_prompt, b_models),
+                    label=f"Benchmark paralel ({', '.join(b_models)})...",
+                )
+                session_tokens += b_tok
+                print(f"\n{tbl}\n")
                 continue
             if cmd == "/clear":
                 history.clear()
