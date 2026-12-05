@@ -35,12 +35,29 @@ interface AdminUserRow {
     plan_expires_at?: string | null;
 }
 
+interface CliRunItem {
+    id: number;
+    runId: string;
+    model: string;
+    provider: string;
+    mode: string;
+    ok: boolean;
+    turns: number;
+    tokens: number;
+    durationMs: number;
+    stoppedReason: string;
+    toolCallsCount: number;
+    filesModified: string[];
+    createdAt: string;
+}
+
 interface Props {
     providers: Provider[];
     gatewayKeys: GatewayKey[];
     plugins: Plugin[];
     skills: Skill[];
     recentLogs: RequestLog[];
+    cliRuns?: CliRunItem[];
     consoleToken: string;
     currentUser?: CurrentUser | null;
     providerHealth?: Record<string, { circuitOpen: boolean; avgLatencyMs: number | null }>;
@@ -54,6 +71,7 @@ export default function Dashboard({
     plugins,
     skills,
     recentLogs: initialLogs,
+    cliRuns: initialCliRuns = [],
     consoleToken,
     currentUser = null,
     providerHealth = {},
@@ -64,6 +82,9 @@ export default function Dashboard({
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [livePolling, setLivePolling] = useState(true);
     const [liveLogs, setLiveLogs] = useState<RequestLog[]>(initialLogs);
+    const [liveCliRuns, setLiveCliRuns] = useState<CliRunItem[]>(initialCliRuns);
+    const [cliRunFilter, setCliRunFilter] = useState<'all' | 'completed' | 'max_turns' | 'max_tokens' | 'timeout'>('all');
+    const [selectedCliRun, setSelectedCliRun] = useState<CliRunItem | null>(null);
     const [liveStats, setLiveStats] = useState<Stats>(initialStats);
     const [adminUsersOpen, setAdminUsersOpen] = useState(false);
     const [adminUsers, setAdminUsers] = useState<AdminUserRow[]>([]);
@@ -208,6 +229,7 @@ export default function Dashboard({
                 if (cancelled) return;
                 setActiveThinking(data.activeThinking || null);
                 if (Array.isArray(data.recentLogs)) setLiveLogs(data.recentLogs);
+                if (Array.isArray(data.cliRuns)) setLiveCliRuns(data.cliRuns);
                 if (data.stats) {
                     setLiveStats((prev) => ({
                         ...prev,
@@ -1574,6 +1596,104 @@ export default function Dashboard({
                                             ))
                                         )}
                                     </div>
+                                </section>
+                                <section className="rounded-xl border border-slate-200 bg-white p-4">
+                                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                        <h2 className="text-base font-bold text-slate-900">CLI Agent Runs</h2>
+                                        <div className="flex flex-wrap items-center gap-1">
+                                            {(['all', 'completed', 'max_turns', 'max_tokens', 'timeout'] as const).map((st) => (
+                                                <button
+                                                    key={st}
+                                                    type="button"
+                                                    onClick={() => setCliRunFilter(st)}
+                                                    className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                                                        cliRunFilter === st
+                                                            ? 'bg-slate-900 text-white'
+                                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                                    }`}
+                                                >
+                                                    {st}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div className="space-y-2">
+                                        {(() => {
+                                            const filteredRuns =
+                                                cliRunFilter === 'all'
+                                                    ? liveCliRuns
+                                                    : liveCliRuns.filter((r) => r.stoppedReason === cliRunFilter);
+                                            if (filteredRuns.length === 0) {
+                                                return (
+                                                    <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                                                        Belum ada eksekusi AMV CLI untuk filter ini.
+                                                    </p>
+                                                );
+                                            }
+                                            return filteredRuns.slice(0, 6).map((run) => (
+                                                <button
+                                                    key={run.id}
+                                                    type="button"
+                                                    onClick={() => setSelectedCliRun(run)}
+                                                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-left text-xs transition hover:border-slate-300 hover:bg-slate-50"
+                                                >
+                                                    <div className="min-w-0">
+                                                        <p className="truncate font-semibold text-slate-900">
+                                                            {run.runId} · {run.model}
+                                                        </p>
+                                                        <p className="tabular-nums text-[11px] text-slate-600">
+                                                            {run.turns} turns · {run.toolCallsCount} tools ·{' '}
+                                                            {run.tokens.toLocaleString()} tok · {run.durationMs} ms
+                                                        </p>
+                                                    </div>
+                                                    <span
+                                                        className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                                                            run.ok
+                                                                ? 'bg-emerald-100 text-emerald-800'
+                                                                : 'bg-red-100 text-red-800'
+                                                        }`}
+                                                    >
+                                                        {run.stoppedReason}
+                                                    </span>
+                                                </button>
+                                            ));
+                                        })()}
+                                    </div>
+                                    {selectedCliRun && (
+                                        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                                            <div className="mb-2 flex items-center justify-between gap-2">
+                                                <span className="font-bold text-slate-900">
+                                                    Detail: {selectedCliRun.runId}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedCliRun(null)}
+                                                    className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                                                >
+                                                    Tutup
+                                                </button>
+                                            </div>
+                                            <p className="text-[11px] text-slate-700">
+                                                Provider: <span className="font-semibold">{selectedCliRun.provider}</span> · Mode:{' '}
+                                                <span className="font-semibold">{selectedCliRun.mode}</span> · Status:{' '}
+                                                <span className="font-semibold">{selectedCliRun.stoppedReason}</span>
+                                            </p>
+                                            <p className="mt-1 text-[11px] font-semibold text-slate-800">
+                                                Files Modified ({selectedCliRun.filesModified?.length || 0}):
+                                            </p>
+                                            {selectedCliRun.filesModified && selectedCliRun.filesModified.length > 0 ? (
+                                                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-slate-700">
+                                                    {selectedCliRun.filesModified.map((f) => (
+                                                        <li key={f} className="truncate font-mono">
+                                                            {f}
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            ) : (
+                                                <p className="mt-1 text-[11px] text-slate-500">Tidak ada file yang diubah.</p>
+                                            )}
+                                        </div>
+                                    )}
                                 </section>
                             </div>
                         </div>

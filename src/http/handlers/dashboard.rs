@@ -1,11 +1,59 @@
 use laravel::http::{IntoResponse, StatusCode};
 use laravel::inertia::{self, Page, props};
+use laravel::model::create;
 use laravel::prelude::*;
 
 use crate::http::middleware::console_auth::{
     ConsoleActor, console_token_for_actor, resolve_api_actor, resolve_web_actor,
 };
-use crate::models::{GatewayKey, Plugin, Provider, RequestLog, Skill, User};
+use crate::models::{CliRun, GatewayKey, Plugin, Provider, RequestLog, Skill, User};
+
+fn cli_run_to_json(r: &CliRun) -> serde_json::Value {
+    let files: serde_json::Value = serde_json::from_str(&r.files_modified_json).unwrap_or_else(|_| serde_json::json!([]));
+    serde_json::json!({
+        "id": r.id,
+        "userId": r.user_id,
+        "runId": r.run_id,
+        "model": r.model,
+        "provider": r.provider,
+        "mode": r.mode,
+        "ok": r.ok,
+        "turns": r.turns,
+        "tokens": r.tokens,
+        "durationMs": r.duration_ms,
+        "stoppedReason": r.stopped_reason,
+        "toolCallsCount": r.tool_calls_count,
+        "filesModified": files,
+        "createdAt": r.created_at,
+    })
+}
+
+pub async fn store_cli_run(request: Request) -> laravel::Result<Response> {
+    let uid = resolve_api_actor(&request).map(|a| a.user_id).unwrap_or(0);
+    let body = request.json::<serde_json::Value>().unwrap_or_else(|_| serde_json::json!({}));
+    let files_json = body
+        .get("files_modified")
+        .map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".to_string()))
+        .unwrap_or_else(|| "[]".to_string());
+
+    let run = create!(CliRun {
+        user_id: uid,
+        run_id: body.get("run_id").and_then(|v| v.as_str()).unwrap_or("cli").to_string(),
+        model: body.get("model").and_then(|v| v.as_str()).unwrap_or("auto").to_string(),
+        provider: body.get("provider").and_then(|v| v.as_str()).unwrap_or("auto").to_string(),
+        mode: body.get("mode").and_then(|v| v.as_str()).unwrap_or("agent").to_string(),
+        ok: body.get("ok").and_then(|v| v.as_bool()).unwrap_or(true),
+        turns: body.get("turns").and_then(|v| v.as_i64()).unwrap_or(0),
+        tokens: body.get("tokens").and_then(|v| v.as_i64()).unwrap_or(0),
+        duration_ms: body.get("duration_ms").and_then(|v| v.as_i64()).unwrap_or(0),
+        stopped_reason: body.get("stopped_reason").and_then(|v| v.as_str()).unwrap_or("completed").to_string(),
+        tool_calls_count: body.get("tool_calls_count").and_then(|v| v.as_i64()).unwrap_or(0),
+        files_modified_json: files_json,
+    })
+    .await?;
+
+    Ok((StatusCode::CREATED, Json(serde_json::json!({ "ok": true, "run": cli_run_to_json(&run) }))).into_response())
+}
 
 pub async fn index(request: Request) -> laravel::Result<Page> {
     let actor = resolve_web_actor(&request).unwrap_or(ConsoleActor {
@@ -102,6 +150,16 @@ pub async fn index(request: Request) -> laravel::Result<Page> {
         }))
     };
 
+    let cli_runs: Vec<serde_json::Value> = CliRun::query()
+        .filter(CliRun::user_id.eq(uid))
+        .order_by(CliRun::id.desc())
+        .limit(20)
+        .get()
+        .await?
+        .iter()
+        .map(cli_run_to_json)
+        .collect();
+
     Ok(inertia::render(
         "Dashboard",
         props! {
@@ -110,6 +168,7 @@ pub async fn index(request: Request) -> laravel::Result<Page> {
             plugins,
             skills,
             recentLogs => recent_logs,
+            cliRuns => cli_runs,
             consoleToken => console_token,
             currentUser => current_user,
             providerHealth => provider_health,
@@ -157,9 +216,20 @@ pub async fn telemetry(request: Request) -> laravel::Result<Json<serde_json::Val
         .unwrap_or(0);
     let total_cost_usd = (total_cost_micros as f64) / 1_000_000.0;
 
+    let cli_runs: Vec<serde_json::Value> = CliRun::query()
+        .filter(CliRun::user_id.eq(uid))
+        .order_by(CliRun::id.desc())
+        .limit(20)
+        .get()
+        .await?
+        .iter()
+        .map(cli_run_to_json)
+        .collect();
+
     Ok(Json(serde_json::json!({
         "activeThinking": crate::actions::proxy_chat::current_thinking(),
         "recentLogs": recent_logs,
+        "cliRuns": cli_runs,
         "stats": {
             "totalRequests": total_requests,
             "cacheHits": cache_hits,

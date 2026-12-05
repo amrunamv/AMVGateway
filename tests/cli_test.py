@@ -453,6 +453,639 @@ class AmvCliTests(unittest.TestCase):
             self.cli.ENGINE_MODE = old_mode
             self.cli.API_KEY = old_key
 
+    def test_harness_guardrails_trace_and_events(self):
+        old_call_gw = self.cli.call_gateway
+        old_dir = self.cli.ACTIVE_DIR
+        try:
+            with tempfile.TemporaryDirectory() as ws:
+                self.cli.ACTIVE_DIR = ws
+                events = []
+                calls = {"n": 0}
+
+                def fake_ok(msgs, model, provider, skill, tools=None):
+                    calls["n"] += 1
+                    if calls["n"] == 1:
+                        return (
+                            {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [
+                                    {"id": "c1", "function": {"name": "list_files", "arguments": "{\"path\": \".\"}"}}
+                                ],
+                            },
+                            "mock-prov",
+                            "mock-model",
+                            "MISS",
+                            15,
+                            45,
+                        )
+                    return ({"role": "assistant", "content": "Done."}, "mock-prov", "mock-model", "MISS", 10, 35)
+
+                self.cli.call_gateway = fake_ok
+                trace = {}
+                content, prov, model, _, _, tok, _ = self.cli.run_agent_turn(
+                    [{"role": "user", "content": "check"}],
+                    "auto",
+                    "",
+                    "",
+                    "agent",
+                    True,
+                    max_turns=5,
+                    timeout_sec=30.0,
+                    max_tokens=500,
+                    trace_out=trace,
+                    event_cb=events.append,
+                )
+                self.assertEqual(content, "Done.")
+                self.assertEqual(prov, "mock-prov")
+                self.assertEqual(model, "mock-model")
+                self.assertEqual(tok, 80)
+                self.assertEqual(trace["turns"], 2)
+                self.assertEqual(trace["stopped_reason"], "completed")
+                self.assertEqual(len(trace["tool_calls"]), 1)
+                self.assertEqual(trace["tool_calls"][0]["name"], "list_files")
+                ev_types = [e["event"] for e in events]
+                self.assertEqual(ev_types, ["step_start", "tool_call", "tool_result", "step_start"])
+
+                def always_tool(msgs, model, provider, skill, tools=None):
+                    return (
+                        {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {"id": "c1", "function": {"name": "list_files", "arguments": "{\"path\": \".\"}"}}
+                            ],
+                        },
+                        "mock-prov",
+                        "mock-model",
+                        "MISS",
+                        5,
+                        60,
+                    )
+
+                self.cli.call_gateway = always_tool
+                t_turns = {}
+                c_turns, *_ = self.cli.run_agent_turn(
+                    [{"role": "user", "content": "loop"}], "auto", "", "", "agent", True,
+                    max_turns=2, trace_out=t_turns,
+                )
+                self.assertEqual(t_turns["stopped_reason"], "max_turns")
+                self.assertEqual(t_turns["turns"], 2)
+                self.assertIn("2 iterasi", c_turns)
+
+                t_tok = {}
+                c_tok, *_ = self.cli.run_agent_turn(
+                    [{"role": "user", "content": "budget"}], "auto", "", "", "agent", True,
+                    max_turns=5, max_tokens=50, trace_out=t_tok,
+                )
+                self.assertEqual(t_tok["stopped_reason"], "max_tokens")
+                self.assertIn("50 token", c_tok)
+        finally:
+            self.cli.call_gateway = old_call_gw
+            self.cli.ACTIVE_DIR = old_dir
+
+    def test_ask_user_question_non_interactive_guard(self):
+        out, _ = self.cli.execute_tool("ask_user_question", {"question": "Lanjut?"}, "agent", True)
+        self.assertIn("[Non-interactive mode]", out)
+
+    def test_policy_json_and_allowed_tools_guard(self):
+        old_dir = self.cli.ACTIVE_DIR
+        old_cli_allowed = self.cli.CLI_ALLOWED_TOOLS
+        try:
+            with tempfile.TemporaryDirectory() as ws:
+                self.cli.ACTIVE_DIR = ws
+                os.makedirs(os.path.join(ws, ".amv"), exist_ok=True)
+                with open(os.path.join(ws, ".amv", "policy.json"), "w", encoding="utf-8") as fh:
+                    json.dump({
+                        "blocked_tools": ["delete_file"],
+                        "allowed_commands": ["python3 --version"],
+                        "allowed_domains": ["example.com"],
+                    }, fh)
+                out_blk, _ = self.cli.execute_tool("delete_file", {"path": "a.txt"}, "agent", True)
+                self.assertIn("blocked_tools", out_blk)
+
+                out_cmd, _ = self.cli.execute_tool("run_command", {"command": "rm -rf /tmp/x"}, "agent", True)
+                self.assertIn("allowed_commands", out_cmd)
+
+                out_dom, _ = self.cli.execute_tool("fetch_url", {"url": "https://evil.org/data"}, "agent", True)
+                self.assertIn("allowed_domains", out_dom)
+
+                self.cli.CLI_ALLOWED_TOOLS = ["list_files"]
+                out_cli, _ = self.cli.execute_tool("read_file", {"path": "a.txt"}, "agent", True)
+                self.assertIn("--allowed-tools", out_cli)
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+            self.cli.CLI_ALLOWED_TOOLS = old_cli_allowed
+
+    def test_serve_stdio_json_rpc(self):
+        import io
+        old_dir = self.cli.ACTIVE_DIR
+        try:
+            with tempfile.TemporaryDirectory() as ws:
+                self.cli.ACTIVE_DIR = ws
+                with open(os.path.join(ws, "hello.txt"), "w", encoding="utf-8") as fh:
+                    fh.write("hi")
+                inp = io.StringIO(
+                    json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n"
+                    + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n"
+                    + json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_files", "arguments": {"path": "."}}}) + "\n"
+                    + json.dumps({"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": {}}) + "\n"
+                )
+                outp = io.StringIO()
+                rc = self.cli.serve_stdio("auto", "", "", "agent", True, in_stream=inp, out_stream=outp)
+                self.assertEqual(rc, 0)
+                lines = [json.loads(l) for l in outp.getvalue().strip().splitlines()]
+                self.assertEqual(len(lines), 4)
+                self.assertEqual(lines[0]["result"]["serverInfo"]["name"], "amv-cli")
+                tool_names = [t["name"] for t in lines[1]["result"]["tools"]]
+                self.assertIn("run_agent_turn", tool_names)
+                self.assertIn("list_files", tool_names)
+                self.assertFalse(lines[2]["result"]["isError"])
+                self.assertIn("hello.txt", lines[2]["result"]["content"][0]["text"])
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+
+    def test_run_eval_spec_saves_report(self):
+        old_dir = self.cli.ACTIVE_DIR
+        old_call_gw = self.cli.call_gateway
+        try:
+            with tempfile.TemporaryDirectory() as ws:
+                self.cli.ACTIVE_DIR = ws
+                spec_fp = os.path.join(ws, "spec.json")
+                with open(spec_fp, "w", encoding="utf-8") as fh:
+                    json.dump({
+                        "name": "smoke-eval",
+                        "prompt": "Check workspace",
+                        "verify_cmd": "python3 -c \"print('verify-ok')\"",
+                        "max_turns": 3,
+                    }, fh)
+                self.cli.call_gateway = lambda msgs, m, p, s, tools=None: (
+                    {"role": "assistant", "content": "Checked."}, "mock-prov", "mock-model", "MISS", 8, 25
+                )
+                rc, report = self.cli.run_eval_spec(spec_fp, "auto", "", "", "agent")
+                self.assertEqual(rc, 0)
+                self.assertTrue(report["ok"])
+                self.assertTrue(report["verify"]["ok"])
+                self.assertTrue(os.path.isfile(report["report_path"]))
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+            self.cli.call_gateway = old_call_gw
+
+    def test_serve_stdio_content_length_framing(self):
+        import io
+        body = json.dumps({"jsonrpc": "2.0", "id": 10, "method": "ping", "params": {}})
+        framed_in = f"Content-Length: {len(body.encode('utf-8'))}\r\n\r\n{body}"
+        inp = io.StringIO(framed_in)
+        outp = io.StringIO()
+        rc = self.cli.serve_stdio("auto", "", "", "agent", True, in_stream=inp, out_stream=outp)
+        self.assertEqual(rc, 0)
+        raw_out = outp.getvalue()
+        self.assertTrue(raw_out.startswith("Content-Length: "))
+        _, resp_body = raw_out.split("\r\n\r\n", 1)
+        self.assertEqual(json.loads(resp_body)["id"], 10)
+
+    def test_run_optimize_spec_picks_winner(self):
+        old_dir = self.cli.ACTIVE_DIR
+        old_call_gw = self.cli.call_gateway
+        try:
+            with tempfile.TemporaryDirectory() as ws:
+                self.cli.ACTIVE_DIR = ws
+                spec_fp = os.path.join(ws, "opt.json")
+                with open(spec_fp, "w", encoding="utf-8") as fh:
+                    json.dump({
+                        "name": "opt-test",
+                        "prompt": "Check",
+                        "candidates": ["# Fast Harness\nAlways answer concisely."],
+                        "apply": True,
+                    }, fh)
+
+                def fake_gw(msgs, m, p, s, tools=None):
+                    amv_fp = os.path.join(ws, "AMV.md")
+                    is_fast = os.path.isfile(amv_fp) and "Fast Harness" in open(amv_fp, encoding="utf-8").read()
+                    tok = 10 if is_fast else 100
+                    return ({"role": "assistant", "content": "OK"}, "mock-prov", "mock-model", "MISS", 5, tok)
+
+                self.cli.call_gateway = fake_gw
+                rc, summary = self.cli.run_optimize_spec(spec_fp, "auto", "", "", "agent")
+                self.assertEqual(rc, 0)
+                self.assertEqual(summary["winner"], "candidate_1")
+                self.assertTrue(summary["applied"])
+                self.assertTrue(os.path.isfile(os.path.join(ws, "AMV.md")))
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+            self.cli.call_gateway = old_call_gw
+
+    def test_harness2_sync_workspace(self):
+        import sys as _sys
+        h2_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "integrations", "harness2")
+        if h2_dir not in _sys.path:
+            _sys.path.insert(0, h2_dir)
+        from amv_executor import sync_harness_to_workspace
+        with tempfile.TemporaryDirectory() as ws:
+            written = sync_harness_to_workspace(ws, {
+                "system_prompt": "Be concise.",
+                "guardrails": "Never delete tests.",
+                "skills": {"lint": "# Lint Skill\nRun linter."},
+                "policy": {"blocked_tools": ["delete_file"]},
+            })
+            self.assertEqual(len(written), 3)
+            self.assertTrue(os.path.isfile(os.path.join(ws, "AGENTS.md")))
+            self.assertTrue(os.path.isfile(os.path.join(ws, ".amv", "skills", "lint", "SKILL.md")))
+            self.assertTrue(os.path.isfile(os.path.join(ws, ".amv", "policy.json")))
+
+    def test_stdio_progress_notifications_and_repo_map_injection(self):
+        import io
+        old_dir = self.cli.ACTIVE_DIR
+        old_call_gw = self.cli.call_gateway
+        try:
+            with tempfile.TemporaryDirectory() as ws:
+                self.cli.ACTIVE_DIR = ws
+                with open(os.path.join(ws, "app.py"), "w", encoding="utf-8") as fh:
+                    fh.write("def greet_world():\n    return 'hi'\n")
+                seen_sys = []
+
+                def fake_gw(msgs, m, p, s, tools=None):
+                    seen_sys.append(msgs[0]["content"] if msgs and msgs[0].get("role") == "system" else "")
+                    return ({"role": "assistant", "content": "OK"}, "mock-prov", "mock-model", "MISS", 5, 15)
+
+                self.cli.call_gateway = fake_gw
+                inp = io.StringIO(
+                    json.dumps({
+                        "jsonrpc": "2.0",
+                        "id": 7,
+                        "method": "tools/call",
+                        "params": {"name": "run_agent_turn", "arguments": {"prompt": "halo"}},
+                    }) + "\n"
+                )
+                outp = io.StringIO()
+                rc = self.cli.serve_stdio("auto", "", "", "agent", True, in_stream=inp, out_stream=outp)
+                self.assertEqual(rc, 0)
+                lines = [json.loads(l) for l in outp.getvalue().strip().splitlines()]
+                self.assertTrue(any(l.get("method") == "notifications/progress" for l in lines))
+                self.assertEqual(lines[-1]["id"], 7)
+                self.assertTrue(seen_sys and "Repo Map (" in seen_sys[0])
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+            self.cli.call_gateway = old_call_gw
+
+    def test_edit_guards_glob_subproject_and_quality_gate(self):
+        old_dir = self.cli.ACTIVE_DIR
+        old_call_gw = self.cli.call_gateway
+        try:
+            with tempfile.TemporaryDirectory() as ws:
+                self.cli.ACTIVE_DIR = ws
+                sub_mod = os.path.join(ws, "backend", "src", "modules", "feed")
+                os.makedirs(sub_mod, exist_ok=True)
+                with open(os.path.join(ws, "backend", "tsconfig.json"), "w", encoding="utf-8") as fh:
+                    fh.write("{}")
+                ts_fp = os.path.join(sub_mod, "feed.service.ts")
+                with open(ts_fp, "w", encoding="utf-8") as fh:
+                    fh.write("import { x } from './x.js';\nexport class FeedService {\n  static async getFeed(\n    a: string\n  ) { return a; }\n}\n")
+
+                # 1. Subproject root detection
+                self.assertEqual(
+                    self.cli._detect_subproject_root(ts_fp, ws),
+                    os.path.abspath(os.path.join(ws, "backend")),
+                )
+
+                # 2. Recursive glob find_files
+                ff_out, _ = self.cli.execute_tool("find_files", {"path": "backend", "pattern": "modules/**/*.ts"}, "agent", True)
+                self.assertIn("backend/src/modules/feed/feed.service.ts", ff_out)
+
+                # 3. Signature-only edit_file guard & ESM require guard
+                self.cli.execute_tool("read_file", {"path": "backend/src/modules/feed/feed.service.ts"}, "agent", True)
+                sig_err, _ = self.cli.execute_tool(
+                    "edit_file",
+                    {
+                        "path": "backend/src/modules/feed/feed.service.ts",
+                        "target": "static async getFeed(",
+                        "replacement": "static async getFeed(\n  b: string\n) {\n  const y = 1;\n  const z = 2;\n  return b;\n}",
+                    },
+                    "agent",
+                    True,
+                )
+                self.assertIn("Ditolak edit_file", sig_err)
+
+                sig_1line_err, _ = self.cli.execute_tool(
+                    "edit_file",
+                    {
+                        "path": "backend/src/modules/feed/feed.service.ts",
+                        "target": "static async getFeed(",
+                        "replacement": "static async getFeed(b: string, minRating: number = 0)",
+                    },
+                    "agent",
+                    True,
+                )
+                self.assertIn("Ditolak edit_file", sig_1line_err)
+
+                esm_err, _ = self.cli.execute_tool(
+                    "edit_file",
+                    {
+                        "path": "backend/src/modules/feed/feed.service.ts",
+                        "target": "return a;",
+                        "replacement": "const fs = require('fs'); return a;",
+                    },
+                    "agent",
+                    True,
+                )
+                self.assertIn("Ditolak:", esm_err)
+
+                # 4. Final quality gate catches syntax error on modified .py file and loops once to fix
+                py_fp = os.path.join(ws, "calc.py")
+                with open(py_fp, "w", encoding="utf-8") as fh:
+                    fh.write("x = 1\n")
+                self.cli.READ_FILES_CACHE.add(os.path.realpath(py_fp))
+                turns = {"n": 0}
+
+                def gate_gw(msgs, m, p, s, tools=None):
+                    turns["n"] += 1
+                    if turns["n"] == 1:
+                        return (
+                            {"role": "assistant", "content": None, "tool_calls": [
+                                {"id": "c1", "function": {"name": "edit_file", "arguments": json.dumps({"path": "calc.py", "target": "x = 1", "replacement": "def broken(:"})}}
+                            ]},
+                            "mock", "mock", "MISS", 5, 10,
+                        )
+                    if turns["n"] == 2:
+                        return ({"role": "assistant", "content": "Selesai awal."}, "mock", "mock", "MISS", 5, 10)
+                    if turns["n"] == 3:
+                        return (
+                            {"role": "assistant", "content": None, "tool_calls": [
+                                {"id": "c2", "function": {"name": "edit_file", "arguments": json.dumps({"path": "calc.py", "target": "def broken(:", "replacement": "x = 2"})}}
+                            ]},
+                            "mock", "mock", "MISS", 5, 10,
+                        )
+                    return ({"role": "assistant", "content": "Sudah diperbaiki."}, "mock", "mock", "MISS", 5, 10)
+
+                self.cli.call_gateway = gate_gw
+                tr = {}
+                final_c, *_ = self.cli.run_agent_turn(
+                    [{"role": "user", "content": "ubah calc.py"}], "auto", "", "", "agent", True,
+                    max_turns=6, trace_out=tr,
+                )
+                self.assertEqual(final_c, "Sudah diperbaiki.")
+                self.assertEqual(tr["turns"], 4)
+
+                # 5. undo_edit tool restores previous content cleanly
+                self.cli.execute_tool("edit_file", {"path": "calc.py", "target": "x = 2", "replacement": "x = 999"}, "agent", True)
+                undo_out, _ = self.cli.execute_tool("undo_edit", {}, "agent", True)
+                self.assertIn("Berhasil mengembalikan calc.py", undo_out)
+                with open(py_fp, "r", encoding="utf-8") as fh:
+                    self.assertEqual(fh.read().strip(), "x = 2")
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+            self.cli.call_gateway = old_call_gw
+
+    def test_run_diagnostics_esbuild_and_tsc_subproject(self):
+        old_dir = self.cli.ACTIVE_DIR
+        old_sub_run = self.cli.subprocess.run
+        old_which = self.cli.shutil.which
+        try:
+            with tempfile.TemporaryDirectory() as ws:
+                self.cli.ACTIVE_DIR = ws
+                be = os.path.join(ws, "backend")
+                os.makedirs(os.path.join(be, "node_modules", ".bin"), exist_ok=True)
+                with open(os.path.join(be, "tsconfig.json"), "w", encoding="utf-8") as fh:
+                    fh.write("{}")
+                esb = os.path.join(be, "node_modules", ".bin", "esbuild")
+                with open(esb, "w", encoding="utf-8") as fh:
+                    fh.write("#!/bin/sh\nexit 0\n")
+                test_ts = os.path.join(be, "test_sample.ts")
+                with open(test_ts, "w", encoding="utf-8") as fh:
+                    fh.write("const x: number = 1;\n")
+
+                recorded = []
+
+                def fake_run(cmd, cwd=None, capture_output=True, text=True, timeout=35):
+                    recorded.append((list(cmd), cwd))
+                    return type("Proc", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+                self.cli.subprocess.run = fake_run
+                self.cli.shutil.which = lambda name: "/usr/bin/npx" if name == "npx" else old_which(name)
+                diag = self.cli.run_diagnostics("backend/test_sample.ts", ws, fast_only=True)
+                self.assertEqual(diag, "")
+                self.assertEqual(len(recorded), 2)
+                tsc_cmd, tsc_cwd = recorded[0]
+                esb_cmd, esb_cwd = recorded[1]
+                self.assertEqual(os.path.realpath(tsc_cwd), os.path.realpath(be))
+                self.assertEqual(os.path.realpath(esb_cwd), os.path.realpath(be))
+                self.assertIn("tsc", tsc_cmd)
+                self.assertEqual(os.path.realpath(esb_cmd[0]), os.path.realpath(esb))
+                self.assertFalse(any(arg.startswith("--loader=") for arg in esb_cmd))
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+            self.cli.subprocess.run = old_sub_run
+            self.cli.shutil.which = old_which
+
+    def test_non_git_file_snapshot_checkpoint_and_restore(self):
+        with tempfile.TemporaryDirectory() as ws:
+            fp = os.path.join(ws, "app.py")
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write("version = 1\n")
+            cp = self.cli.create_checkpoint(ws, "before-refactor")
+            self.assertEqual(cp["kind"], "file_snapshot")
+            self.assertIn("app.py", cp["files"])
+
+            with open(fp, "w", encoding="utf-8") as fh:
+                fh.write("version = 99\n")
+            self.cli.restore_checkpoint(ws, cp["id"])
+            with open(fp, "r", encoding="utf-8") as fh:
+                self.assertEqual(fh.read().strip(), "version = 1")
+
+    def test_multi_edit_invalid_args_returns_schema_hint(self):
+        out, _ = self.cli.execute_tool("multi_edit", {"path": "x.ts multiple bad"}, "agent", True)
+        self.assertIn("Format multi_edit tidak valid", out)
+        self.assertIn('"edits"', out)
+
+    def test_tui_mode_starts_and_exits_cleanly(self):
+        import pty
+        import select
+        import subprocess
+        import time
+        with tempfile.TemporaryDirectory() as ws:
+            master, slave = pty.openpty()
+            proc = subprocess.Popen(
+                [sys.executable, CLI_PATH, "-C", ws, "--tui"],
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                close_fds=True,
+            )
+            os.close(slave)
+            out = bytearray()
+            t0 = time.time()
+            sent_exit = False
+            try:
+                while time.time() - t0 < 6.0:
+                    r, _, _ = select.select([master], [], [], 0.15)
+                    if master in r:
+                        try:
+                            chunk = os.read(master, 4096)
+                            if not chunk:
+                                break
+                            out.extend(chunk)
+                        except OSError:
+                            break
+                    if not sent_exit and b"AMV TUI" in out:
+                        os.write(master, b"/exit\r")
+                        sent_exit = True
+                    if proc.poll() is not None:
+                        break
+                if proc.poll() is None:
+                    os.write(master, b"\x03")
+                    proc.wait(timeout=3)
+            finally:
+                os.close(master)
+            self.assertEqual(proc.returncode, 0, out.decode("utf-8", errors="replace")[-400:])
+            self.assertIn(b"AMV TUI", out)
+
+    def test_grep_search_recursive_glob_matches_nested_ts(self):
+        old_dir = self.cli.ACTIVE_DIR
+        try:
+            with tempfile.TemporaryDirectory() as ws:
+                self.cli.ACTIVE_DIR = ws
+                sub = os.path.join(ws, "backend", "src", "modules", "feed")
+                os.makedirs(sub, exist_ok=True)
+                with open(os.path.join(sub, "algo.ts"), "w", encoding="utf-8") as fh:
+                    fh.write("export function calculateHyperlocalScore() { return 1.0; }\n")
+                out, _ = self.cli.execute_tool(
+                    "grep_search",
+                    {"path": ".", "glob": "**/*.ts", "pattern": "calculateHyperlocalScore"},
+                    "agent",
+                    True,
+                )
+                self.assertIn("backend/src/modules/feed/algo.ts", out)
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+
+    def test_serve_stdio_session_id_persists_history(self):
+        import io
+        old_dir = self.cli.ACTIVE_DIR
+        old_call_gw = self.cli.call_gateway
+        try:
+            with tempfile.TemporaryDirectory() as ws:
+                self.cli.ACTIVE_DIR = ws
+                seen_msg_counts = []
+
+                def fake_gw(msgs, m, p, s, tools=None):
+                    seen_msg_counts.append(len([x for x in msgs if x.get("role") in ("user", "assistant")]))
+                    return ({"role": "assistant", "content": f"Reply #{len(seen_msg_counts)}"}, "mock", "mock", "MISS", 5, 10)
+
+                self.cli.call_gateway = fake_gw
+                inp = io.StringIO(
+                    json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run_agent_turn", "arguments": {"prompt": "First", "session_id": "s1"}}}) + "\n"
+                    + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_agent_turn", "arguments": {"prompt": "Second", "session_id": "s1"}}}) + "\n"
+                )
+                outp = io.StringIO()
+                rc = self.cli.serve_stdio("auto", "", "", "agent", True, in_stream=inp, out_stream=outp)
+                self.assertEqual(rc, 0)
+                self.assertEqual(seen_msg_counts, [1, 3])
+                resps = [json.loads(l) for l in outp.getvalue().strip().splitlines() if json.loads(l).get("id")]
+                self.assertEqual(json.loads(resps[-1]["result"]["content"][0]["text"])["session_id"], "s1")
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+            self.cli.call_gateway = old_call_gw
+
+    def test_repl_slash_commands_smoke(self):
+        import pty
+        import re
+        import select
+        import subprocess
+        import time
+        with tempfile.TemporaryDirectory() as ws:
+            with open(os.path.join(ws, "main.py"), "w", encoding="utf-8") as fh:
+                fh.write("print('ok')\n")
+            master, slave = pty.openpty()
+            env = dict(os.environ, AMV_API_KEY="amv_test_dummy")
+            proc = subprocess.Popen(
+                [sys.executable, CLI_PATH, "-C", ws],
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                env=env,
+                close_fds=True,
+            )
+            os.close(slave)
+            out = bytearray()
+            cmds = ["/help", "/pwd", "/tree 1", "/git", "/memory", "/cost", "/exit"]
+            idx = 0
+            t0 = time.time()
+            last_send = t0
+            try:
+                while time.time() - t0 < 8.0:
+                    r, _, _ = select.select([master], [], [], 0.1)
+                    if master in r:
+                        try:
+                            chunk = os.read(master, 4096)
+                            if not chunk:
+                                break
+                            out.extend(chunk)
+                        except OSError:
+                            break
+                    if idx < len(cmds) and time.time() - last_send > (0.9 if idx == 0 else 0.25):
+                        os.write(master, (cmds[idx] + "\r").encode("utf-8"))
+                        idx += 1
+                        last_send = time.time()
+                    if proc.poll() is not None:
+                        break
+                if proc.poll() is None:
+                    os.write(master, b"/exit\r")
+                    proc.wait(timeout=3)
+            finally:
+                os.close(master)
+            txt = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", out.decode("utf-8", errors="replace"))
+            self.assertEqual(proc.returncode, 0, txt[-400:])
+            self.assertNotIn("Traceback", txt)
+            self.assertIn("amv eval", txt)
+            self.assertIn("File-Snapshot Checkpoints", txt)
+
+    def test_auto_recovery_gate_on_failed_run_command_and_agent_model(self):
+        old_dir = self.cli.ACTIVE_DIR
+        old_call_gw = self.cli.call_gateway
+        old_cfg = dict(self.cli._cfg)
+        try:
+            with tempfile.TemporaryDirectory() as ws:
+                self.cli.ACTIVE_DIR = ws
+                self.cli._cfg["agent_model"] = "preferred-coding-model"
+                seen_models = []
+                step = {"n": 0}
+
+                def recovery_gw(msgs, m, p, s, tools=None):
+                    seen_models.append(m)
+                    step["n"] += 1
+                    if step["n"] == 1:
+                        return (
+                            {"role": "assistant", "content": None, "tool_calls": [
+                                {"id": "c1", "function": {"name": "run_command", "arguments": json.dumps({"command": "python3 -c 'import sys; sys.exit(1)'"})}}
+                            ]},
+                            "mock", m, "MISS", 5, 10,
+                        )
+                    if step["n"] == 2:
+                        return ({"role": "assistant", "content": "Mau lanjut?"}, "mock", m, "MISS", 5, 10)
+                    if step["n"] == 3:
+                        return (
+                            {"role": "assistant", "content": None, "tool_calls": [
+                                {"id": "c2", "function": {"name": "run_command", "arguments": json.dumps({"command": "python3 -c 'print(123)'"})}}
+                            ]},
+                            "mock", m, "MISS", 5, 10,
+                        )
+                    return ({"role": "assistant", "content": "Lulus."}, "mock", m, "MISS", 5, 10)
+
+                self.cli.call_gateway = recovery_gw
+                tr = {}
+                content, *_ = self.cli.run_agent_turn(
+                    [{"role": "user", "content": "test"}], "auto", "", "", "agent", True,
+                    max_turns=6, trace_out=tr,
+                )
+                self.assertEqual(content, "Lulus.")
+                self.assertEqual(tr["turns"], 4)
+                self.assertTrue(all(m == "preferred-coding-model" for m in seen_models))
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+            self.cli.call_gateway = old_call_gw
+            self.cli._cfg.clear()
+            self.cli._cfg.update(old_cfg)
+
 
 if __name__ == "__main__":
     unittest.main()

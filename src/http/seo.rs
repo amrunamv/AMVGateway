@@ -461,10 +461,71 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
                 ],
                 "license": "https://opensource.org/licenses/MIT",
                 "author": { "@id": "https://amvsd.id/#organization" },
-                "offers": {
-                    "@type": "Offer",
-                    "price": "0",
-                    "priceCurrency": "USD"
+                "offers": [
+                    {
+                        "@type": "Offer",
+                        "name": "Self-Hosted BYOK (MIT Open-Source)",
+                        "price": "0",
+                        "priceCurrency": "IDR",
+                        "availability": "https://schema.org/InStock"
+                    },
+                    {
+                        "@type": "Offer",
+                        "name": "Hosted Cloud BYOK Pro",
+                        "price": "49000",
+                        "priceCurrency": "IDR",
+                        "priceSpecification": {
+                            "@type": "UnitPriceSpecification",
+                            "price": "49000",
+                            "priceCurrency": "IDR",
+                            "billingDuration": "P1M"
+                        },
+                        "availability": "https://schema.org/InStock"
+                    }
+                ],
+                "dateModified": "2026-12-05"
+            },
+            {
+                "@type": "WebPage",
+                "@id": format!("{canonical_url}#webpage"),
+                "url": canonical_url,
+                "name": title,
+                "description": description,
+                "inLanguage": og_locale.replace('_', "-"),
+                "isPartOf": { "@id": "https://ai.amvsd.id/#website" },
+                "about": { "@id": "https://ai.amvsd.id/#software" },
+                "dateModified": "2026-12-05",
+                "speakable": {
+                    "@type": "SpeakableSpecification",
+                    "cssSelector": ["h1", "#architecture", "#faq"]
+                }
+            },
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": if base_path == "/" {
+                    json!([
+                        {
+                            "@type": "ListItem",
+                            "position": 1,
+                            "name": "Home",
+                            "item": "https://ai.amvsd.id/"
+                        }
+                    ])
+                } else {
+                    json!([
+                        {
+                            "@type": "ListItem",
+                            "position": 1,
+                            "name": "Home",
+                            "item": "https://ai.amvsd.id/"
+                        },
+                        {
+                            "@type": "ListItem",
+                            "position": 2,
+                            "name": title,
+                            "item": canonical_url
+                        }
+                    ])
                 }
             },
             {

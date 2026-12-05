@@ -24,6 +24,13 @@ Allow: /llms.txt
 Allow: /llms-full.txt
 Allow: /openapi.json
 
+User-agent: ChatGPT-User
+Allow: /
+Allow: /docs
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /openapi.json
+
 User-agent: PerplexityBot
 Allow: /
 Allow: /docs
@@ -38,7 +45,20 @@ Allow: /llms.txt
 Allow: /llms-full.txt
 Allow: /openapi.json
 
+User-agent: Claude-SearchBot
+Allow: /
+Allow: /docs
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /openapi.json
+
 User-agent: Google-Extended
+Allow: /
+Allow: /docs
+Allow: /llms.txt
+Allow: /llms-full.txt
+
+User-agent: Meta-ExternalAgent
 Allow: /
 Allow: /docs
 Allow: /llms.txt

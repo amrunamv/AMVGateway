@@ -17,6 +17,7 @@ pub fn routes(route: &mut Router) {
     route.get("/v1/usage", gateway_keys::usage);
     route.get("/v1/skills", skills::v1_index);
     route.get("/v1/plugins", plugins::v1_index);
+    route.post("/v1/cli/runs", dashboard::store_cli_run);
 
     route.get("/providers", providers::index);
     route.post("/providers", providers::store);

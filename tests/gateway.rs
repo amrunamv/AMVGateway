@@ -618,3 +618,33 @@ async fn consumer_oauth_presets_and_rtk_token_saver_work(app: Application) {
             && !body.contains("unchanged context line number 150")
     });
 }
+
+#[laravel::test]
+async fn cli_runs_persist_and_appear_in_telemetry(app: Application) {
+    let created = app
+        .post("/api/v1/cli/runs")
+        .json(json!({
+            "run_id": "eval-smoke-1",
+            "model": "gemini-2.5-flash",
+            "provider": "gemini",
+            "mode": "agent",
+            "ok": true,
+            "turns": 3,
+            "tokens": 420,
+            "duration_ms": 850,
+            "stopped_reason": "completed",
+            "tool_calls_count": 2,
+            "files_modified": ["src/main.rs"]
+        }))
+        .await;
+    created.assert_status(201);
+
+    let tel = app.get("/api/console/telemetry").await;
+    tel.assert_ok();
+    let tel_json: serde_json::Value = tel.json();
+    let runs = tel_json["cliRuns"].as_array().expect("cliRuns array");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["runId"], "eval-smoke-1");
+    assert_eq!(runs[0]["turns"], 3);
+    assert_eq!(runs[0]["tokens"], 420);
+}

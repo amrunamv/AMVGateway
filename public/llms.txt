@@ -32,6 +32,12 @@ AMVGateway exposes unified `/api/v1/chat/completions`, `/api/v1/responses`, `/ap
 - [AMV CLI Installer (Windows PowerShell)](https://ai.amvsd.id/install-cli.ps1): PowerShell script to install `amv` Coding Agent CLI (`v3.1.0`).
 - [AMVGateway Server Installer (Linux/macOS)](https://ai.amvsd.id/install.sh): Self-hosted server installation script.
 
+## Pricing & Deployment Options
+
+- **Self-Hosted BYOK (MIT License)**: `Rp 0` (Free & Open-Source). Deploy on your own VPS or local machine via `install.sh`, Docker, or Cargo with 42+ providers, AMV CLI `v3.1.0`, Combo Chains, and 429/5xx auto-fallback.
+- **Hosted Cloud BYOK Pro**: `Rp 49.000 / month` (via QRIS AMVSD, NMID `ID1026520211099`). Managed 24/7 endpoint at `https://ai.amvsd.id/api/v1` with Consumer OAuth auto-refresh, RTK Token Saver, Response Cache, multi-key RBAC, and real-time cost tracking.
+- **On-Premise & Enterprise**: Custom B2B/AMC contract by PT AMV Studio Development (private hardening, PII masking, audit log, local vLLM/Ollama integration, priority SLA).
+
 ## Optional
 
 - [GitHub Repository](https://github.com/amrunamv/AMVGateway): MIT-licensed Rust & React source code.

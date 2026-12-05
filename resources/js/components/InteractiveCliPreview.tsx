@@ -182,7 +182,7 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
                             key={p.label}
                             type="button"
                             onClick={() => runCommand(p.cmd)}
-                            className="rounded-md border border-indigo-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                            className="min-h-[44px] cursor-pointer rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 transition-all duration-150 ease-out hover:border-blue-700 hover:bg-blue-50 hover:text-blue-800 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 sm:min-h-[36px] sm:py-1.5"
                         >
                             {p.label}
                         </button>
@@ -190,27 +190,27 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
                 </div>
             </div>
 
-            <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 text-slate-100 shadow-lg">
+            <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#0B1120] text-slate-100">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2.5 sm:px-4">
                     <div className="flex min-w-0 items-center gap-2">
                         <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-rose-500/80 sm:h-3 sm:w-3" />
                         <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-400/80 sm:h-3 sm:w-3" />
                         <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500/80 sm:h-3 sm:w-3" />
                         <span className="ml-1 truncate text-xs font-semibold text-slate-300 sm:ml-2">
-                            amv — AMVGateway CLI
+                            amv | AMVGateway CLI
                         </span>
                     </div>
                     <span className="shrink-0 text-[11px] font-semibold text-emerald-400">● Connected</span>
                 </div>
 
                 <div className="border-b border-slate-800/80 px-3 py-3 font-mono sm:px-5 sm:py-4">
-                    <pre className="hidden overflow-x-auto text-[10px] leading-tight text-indigo-400 sm:block sm:text-xs">
+                    <pre className="hidden overflow-x-auto text-[10px] leading-tight text-blue-400 sm:block sm:text-xs">
                         {`    ▄▄▄       ███▄ ▄███▓ ██▒   █▓   AMVGateway CLI
    ▒████▄    ▓██▒▀█▀ ██▒▓██░   █▒   One AI Gateway for Every Model
    ▒██  ▀█▄  ▓██    ▓██░ ▓██  █▒░   Model: ${model} | Provider: ${provider} | Skill: ${skill}`}
                     </pre>
-                    <div className="space-y-0.5 text-[11px] text-indigo-300 sm:hidden">
-                        <p className="font-bold text-indigo-400">AMVGateway CLI</p>
+                    <div className="space-y-0.5 text-[11px] text-blue-300 sm:hidden">
+                        <p className="font-bold text-blue-400">AMVGateway CLI</p>
                         <p className="truncate text-slate-400">
                             {model} · {provider} · {skill}
                         </p>
@@ -225,7 +225,7 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
                         <div key={entry.id}>
                             {entry.kind === 'user' && (
                                 <p className="text-slate-100">
-                                    <span className="font-bold text-indigo-400">you › </span>
+                                    <span className="font-bold text-blue-400">you › </span>
                                     {entry.text}
                                 </p>
                             )}
@@ -235,34 +235,35 @@ export default function InteractiveCliPreview({ lang }: { lang: Lang }) {
                             {entry.kind === 'assistant' && (
                                 <div className="space-y-1">
                                     <pre className="whitespace-pre-wrap break-words text-slate-200">
-                                        <span className="font-bold text-pink-400">amv › </span>
+                                        <span className="font-bold text-amber-400">amv › </span>
                                         {entry.text}
                                     </pre>
                                     {entry.meta && (
-                                        <p className="break-words text-[11px] text-slate-500">{entry.meta}</p>
+                                        <p className="break-words text-[11px] text-slate-400">{entry.meta}</p>
                                     )}
                                 </div>
                             )}
                         </div>
                     ))}
-                    {thinking && <p className="animate-pulse text-cyan-400">⠋ {t.thinking}</p>}
+                    {thinking && <p className="animate-pulse text-sky-400">⠋ {t.thinking}</p>}
                 </div>
 
                 <form
                     onSubmit={handleSubmit}
                     className="flex items-center gap-2 border-t border-slate-800 bg-slate-900/60 px-3 py-2.5 font-mono text-xs sm:px-5 sm:py-3"
                 >
-                    <span className="shrink-0 font-bold text-indigo-400">you ›</span>
+                    <span className="shrink-0 font-bold text-blue-400">you ›</span>
                     <input
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
                         placeholder={t.placeholder}
-                        className="min-w-0 flex-1 bg-transparent text-base text-slate-100 placeholder-slate-500 focus:outline-none sm:text-xs"
+                        aria-label={t.placeholder}
+                        className="min-h-[44px] min-w-0 flex-1 rounded bg-transparent px-1 text-base text-slate-100 placeholder-slate-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 sm:min-h-[36px] sm:text-xs"
                     />
                     <button
                         type="submit"
                         disabled={thinking}
-                        className="shrink-0 rounded-md bg-gradient-to-r from-indigo-600 to-pink-600 px-3 py-1 font-sans text-xs font-semibold text-white hover:opacity-95 disabled:opacity-50"
+                        className="min-h-[44px] shrink-0 cursor-pointer rounded-md bg-blue-700 px-4 py-2 font-sans text-xs font-semibold text-white transition-all duration-150 ease-out hover:bg-blue-800 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 disabled:opacity-50 sm:min-h-[36px] sm:py-1.5"
                     >
                         {t.send}
                     </button>

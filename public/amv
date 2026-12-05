@@ -31,10 +31,11 @@ except ImportError:
     termios = None
     tty = None
 
-try:
-    import readline  # noqa: F401
-except ImportError:
-    pass
+if sys.stdin.isatty() and sys.stdout.isatty() and "--json" not in sys.argv and "--json-events" not in sys.argv:
+    try:
+        import readline  # noqa: F401
+    except ImportError:
+        pass
 
 if os.name == "nt":
     os.system("")
@@ -279,9 +280,15 @@ def build_repo_map(root: str) -> str:
     idx = load_codebase_index(root) or build_codebase_index(root)
     by_dir: dict[str, list[str]] = {}
     for s in idx.get("symbols", []):
-        top = s["file"].split(os.sep)[0] if os.sep in s["file"] else "."
+        parts = s["file"].split(os.sep)
+        if len(parts) >= 3:
+            top = os.path.join(parts[0], parts[1])
+        elif len(parts) == 2:
+            top = parts[0]
+        else:
+            top = "."
         by_dir.setdefault(top, [])
-        if len(by_dir[top]) < 8:
+        if len(by_dir[top]) < 6:
             by_dir[top].append(f"{s['name']} ({os.path.basename(s['file'])}:{s['line']})")
     lines = [f"Repo Map ({os.path.basename(root)} · {idx.get('file_count', 0)} files · {idx.get('symbol_count', 0)} symbols):"]
     for d in sorted(by_dir):
@@ -485,11 +492,42 @@ def checkpoints_dir_for(root: str) -> str:
 
 
 def create_checkpoint(root: str, label: str = "") -> dict:
-    if not os.path.isdir(os.path.join(root, ".git")):
-        raise RuntimeError("Checkpoint membutuhkan repositori Git (.git) di workspace.")
     cdir = checkpoints_dir_for(root)
     os.makedirs(cdir, exist_ok=True)
     cid = f"cp-{int(time.time())}-{uuid.uuid4().hex[:6]}"
+    if not os.path.isdir(os.path.join(root, ".git")):
+        snap_dir = os.path.join(cdir, cid, "files")
+        os.makedirs(snap_dir, exist_ok=True)
+        saved_files: list[str] = []
+        for cur, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and d not in (".amv", ".dart_tool", ".venv"))
+            for fn in sorted(files):
+                fp = os.path.join(cur, fn)
+                try:
+                    if os.path.getsize(fp) > 512 * 1024:
+                        continue
+                    rel = os.path.relpath(fp, root)
+                    dst = os.path.join(snap_dir, rel)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(fp, dst)
+                    saved_files.append(rel)
+                    if len(saved_files) >= 500:
+                        break
+                except Exception:
+                    pass
+            if len(saved_files) >= 500:
+                break
+        meta = {
+            "id": cid,
+            "kind": "file_snapshot",
+            "label": label or "file snapshot checkpoint",
+            "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "file_count": len(saved_files),
+            "files": saved_files,
+        }
+        with open(os.path.join(cdir, f"{cid}.json"), "w", encoding="utf-8") as fh:
+            json.dump(meta, fh, ensure_ascii=False, indent=2)
+        return meta
     head_p = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, timeout=5)
     head = head_p.stdout.strip() if head_p.returncode == 0 else ""
     stash_p = subprocess.run(["git", "stash", "create"], cwd=root, capture_output=True, text=True, timeout=5)
@@ -527,6 +565,17 @@ def restore_checkpoint(root: str, cid: str) -> dict:
         raise RuntimeError(f"Checkpoint tidak ditemukan: {cid}")
     with open(path, "r", encoding="utf-8") as fh:
         meta = json.load(fh)
+    if meta.get("kind") == "file_snapshot":
+        snap_dir = os.path.join(checkpoints_dir_for(root), cid, "files")
+        if not os.path.isdir(snap_dir):
+            raise RuntimeError(f"Direktori snapshot checkpoint tidak ditemukan: {cid}")
+        for rel in meta.get("files", []):
+            src = os.path.join(snap_dir, rel)
+            dst = os.path.join(root, rel)
+            if os.path.isfile(src):
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+        return meta
     ref = meta.get("git_ref") or meta.get("head")
     if not ref:
         raise RuntimeError("Checkpoint tidak memiliki referensi Git yang valid.")
@@ -1443,7 +1492,7 @@ WRITE_TOOLS = [
         "type": "function",
         "function": {
             "name": "multi_edit",
-            "description": "Apply multiple exact target->replacement edits to a single file atomically.",
+            "description": "Apply multiple exact target->replacement edits to a single file atomically. Example: {\"path\": \"src/app.ts\", \"edits\": [{\"target\": \"old\", \"replacement\": \"new\"}]}",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1476,6 +1525,14 @@ WRITE_TOOLS = [
                 },
                 "required": ["path"],
             },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "undo_edit",
+            "description": "Revert the most recent file edit/write using the in-memory undo snapshot stack.",
+            "parameters": {"type": "object", "properties": {}},
         },
     },
     {
@@ -2096,12 +2153,93 @@ class LSPManager:
 LSP_MANAGER = LSPManager()
 
 
+def _detect_subproject_root(target: str, workspace_root: str) -> str:
+    ws_abs = os.path.abspath(workspace_root)
+    cur = os.path.abspath(target if os.path.isdir(target) else os.path.dirname(target))
+    markers = ("tsconfig.json", "package.json", "Cargo.toml", "pubspec.yaml", "go.mod", "pyproject.toml")
+    while True:
+        if any(os.path.isfile(os.path.join(cur, m)) for m in markers):
+            return cur
+        if cur == ws_abs or len(cur) < len(ws_abs):
+            break
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return ws_abs
+
+
+def _glob_match(rel_path: str, pattern: str) -> bool:
+    norm_path = rel_path.replace(os.sep, "/").lstrip("./")
+    norm_pat = pattern.replace("\\", "/").strip().lstrip("./")
+    if not norm_pat:
+        return True
+    if "/" not in norm_pat and "**" not in norm_pat:
+        return fnmatch.fnmatch(os.path.basename(norm_path), norm_pat)
+    esc = ""
+    i = 0
+    while i < len(norm_pat):
+        if norm_pat[i : i + 3] == "**/":
+            esc += "(?:.+/)?"
+            i += 3
+        elif norm_pat[i : i + 2] == "**":
+            esc += ".*"
+            i += 2
+        elif norm_pat[i] == "*":
+            esc += "[^/]*"
+            i += 1
+        elif norm_pat[i] == "?":
+            esc += "[^/]"
+            i += 1
+        else:
+            esc += re.escape(norm_pat[i])
+            i += 1
+    rx = re.compile(f"^{esc}$")
+    if rx.match(norm_path):
+        return True
+    if not norm_pat.startswith("**/") and re.compile(f"^(?:.+/)?{esc}$").match(norm_path):
+        return True
+    return False
+
+
+def _validate_code_edit(
+    fp: str,
+    old_text: str,
+    new_text: str,
+    target: str | None = None,
+    replacement: str | None = None,
+) -> str | None:
+    if target is not None and replacement is not None:
+        t_strip = target.strip()
+        if "\n" not in t_strip and len(replacement.splitlines()) > 5 and t_strip.endswith(("(", "{", "=>")):
+            return (
+                "Ditolak edit_file: 'target' hanya 1 baris pembuka blok sementara 'replacement' multi-baris. "
+                "Sertakan seluruh blok fungsi/kode yang diganti agar tidak meninggalkan duplikasi."
+            )
+        if "\n" not in t_strip and t_strip.endswith("(") and ")" in replacement and ")" not in t_strip:
+            return (
+                "Ditolak edit_file: 'target' berakhir dengan '(' (pembuka parameter) sementara 'replacement' mengandung ')'. "
+                "Sertakan seluruh daftar parameter sampai ')' agar tidak meninggalkan parameter ganda."
+            )
+    ext = os.path.splitext(fp)[1].lower()
+    if ext in (".ts", ".tsx", ".mts", ".mjs"):
+        uses_esm = bool(re.search(r"^\s*import\s+.+\s+from\s+['\"]", new_text, re.M))
+        added_require = bool(re.search(r"\brequire\s*\(", new_text)) and not bool(re.search(r"\brequire\s*\(", old_text))
+        if uses_esm and added_require:
+            return (
+                "Ditolak: File ini adalah modul ESM TypeScript (memakai import ... from). "
+                "Dilarang menyisipkan require(...); gunakan ESM import."
+            )
+    return None
+
+
 def run_diagnostics(rel_path: str, root: str, fast_only: bool = False) -> str:
     target = safe_workspace_path(rel_path or ".")
+    eff_root = _detect_subproject_root(target, root)
     ext = os.path.splitext(target)[1].lower()
     if not fast_only and os.path.isfile(target):
         try:
-            lsp_res = LSP_MANAGER.check_file(target, root)
+            lsp_res = LSP_MANAGER.check_file(target, eff_root)
             if lsp_res is not None:
                 if not lsp_res:
                     return f"LSP Diagnostics ({rel_path}): 0 masalah."
@@ -2127,18 +2265,24 @@ def run_diagnostics(rel_path: str, root: str, fast_only: bool = False) -> str:
             except Exception as exc:
                 return f"Diagnostics error (JSON {rel_path}): {exc}"
 
-    if not fast_only and not checks:
-        if (ext == ".rs" or os.path.isfile(os.path.join(root, "Cargo.toml"))) and shutil.which("cargo"):
+    if not checks and (
+        not fast_only
+        or (ext in (".ts", ".tsx") and os.path.isfile(os.path.join(eff_root, "tsconfig.json")))
+    ):
+        if not fast_only and (ext == ".rs" or os.path.isfile(os.path.join(eff_root, "Cargo.toml"))) and shutil.which("cargo"):
             checks.append(("Rust", ["cargo", "check", "--message-format=short"]))
-        if (ext in (".ts", ".tsx") or os.path.isfile(os.path.join(root, "tsconfig.json"))) and shutil.which("npx"):
+        if (ext in (".ts", ".tsx") or os.path.isfile(os.path.join(eff_root, "tsconfig.json"))) and shutil.which("npx"):
             checks.append(("TypeScript", ["npx", "--no-install", "tsc", "--noEmit"]))
-        if (ext == ".go" or os.path.isfile(os.path.join(root, "go.mod"))) and shutil.which("go"):
+        esbuild_bin = os.path.join(eff_root, "node_modules", ".bin", "esbuild")
+        if ext in (".ts", ".tsx") and os.path.isfile(target) and os.path.isfile(esbuild_bin):
+            checks.append(("esbuild", [esbuild_bin, target, "--log-level=error"]))
+        if not fast_only and (ext == ".go" or os.path.isfile(os.path.join(eff_root, "go.mod"))) and shutil.which("go"):
             checks.append(("Go", ["go", "vet", "./..."]))
-        if (ext == ".dart" or os.path.isfile(os.path.join(root, "pubspec.yaml"))) and shutil.which("flutter"):
+        if not fast_only and (ext == ".dart" or os.path.isfile(os.path.join(eff_root, "pubspec.yaml"))) and shutil.which("flutter"):
             checks.append(("Flutter", ["flutter", "analyze", "--no-pub"]))
-        elif (ext == ".dart" or os.path.isfile(os.path.join(root, "pubspec.yaml"))) and shutil.which("dart"):
+        elif not fast_only and (ext == ".dart" or os.path.isfile(os.path.join(eff_root, "pubspec.yaml"))) and shutil.which("dart"):
             checks.append(("Dart", ["dart", "analyze", target if os.path.isfile(target) else "."]))
-        if not checks and (os.path.isfile(os.path.join(root, "pyproject.toml")) or os.path.isfile(os.path.join(root, "requirements.txt"))):
+        if not fast_only and not checks and (os.path.isfile(os.path.join(eff_root, "pyproject.toml")) or os.path.isfile(os.path.join(eff_root, "requirements.txt"))):
             checks.append(("Python", [sys.executable, "-m", "compileall", "-q", "."]))
 
     if not checks:
@@ -2148,7 +2292,7 @@ def run_diagnostics(rel_path: str, root: str, fast_only: bool = False) -> str:
     has_err = False
     for label, cmd in checks:
         try:
-            proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=35)
+            proc = subprocess.run(cmd, cwd=eff_root, capture_output=True, text=True, timeout=35)
             out = (proc.stdout + "\n" + proc.stderr).strip()
             if proc.returncode == 0:
                 if not fast_only:
@@ -2200,11 +2344,55 @@ def compress_tool_output_rtk(text: str, max_lines: int = 140, max_chars: int = 6
     return out
 
 
+CLI_ALLOWED_TOOLS: list[str] | None = None
+
+
+def load_workspace_policy(root: str) -> dict:
+    p = os.path.join(root, ".amv", "policy.json")
+    if not os.path.isfile(p):
+        return {}
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def check_policy_guard(name: str, args: dict, root: str) -> str | None:
+    policy = load_workspace_policy(root)
+    cli_allowed = set(CLI_ALLOWED_TOOLS) if CLI_ALLOWED_TOOLS else None
+    file_allowed = set(policy.get("allowed_tools") or []) if policy.get("allowed_tools") else None
+    if cli_allowed is not None and name not in cli_allowed:
+        return f"Ditolak oleh --allowed-tools: tool '{name}' tidak diizinkan."
+    if file_allowed is not None and name not in file_allowed:
+        return f"Ditolak oleh .amv/policy.json (allowed_tools): tool '{name}' tidak diizinkan."
+    blocked = set(policy.get("blocked_tools") or [])
+    if name in blocked:
+        return f"Ditolak oleh .amv/policy.json (blocked_tools): tool '{name}' diblokir."
+    if name == "run_command" and policy.get("allowed_commands"):
+        cmd = str(args.get("command") or "").strip()
+        prefixes = [str(p).strip() for p in policy.get("allowed_commands", []) if str(p).strip()]
+        if prefixes and not any(cmd == p or cmd.startswith(p + " ") for p in prefixes):
+            return f"Ditolak oleh .amv/policy.json (allowed_commands): perintah '{cmd[:60]}' tidak masuk daftar izin."
+    if name == "fetch_url" and policy.get("allowed_domains"):
+        raw_url = str(args.get("url") or "").strip()
+        host = (urllib.parse.urlparse(raw_url).hostname or "").lower()
+        allowed_doms = [str(d).strip().lower() for d in policy.get("allowed_domains", []) if str(d).strip()]
+        if allowed_doms and not any(host == d or host.endswith("." + d) for d in allowed_doms):
+            return f"Ditolak oleh .amv/policy.json (allowed_domains): domain '{host}' tidak diizinkan."
+    return None
+
+
 def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
     global ACTIVE_DIR
     mutating = name in ("write_file", "edit_file", "multi_edit", "delete_file", "run_command")
     if mode == "plan" and mutating:
         return f"Ditolak: mode saat ini adalah PLAN (read-only). Tidak boleh menjalankan {name}.", auto_approve
+
+    policy_err = check_policy_guard(name, args, ACTIVE_DIR)
+    if policy_err:
+        return policy_err, auto_approve
 
     perm_decision = check_permission_rule(name, args, ACTIVE_DIR)
     if perm_decision == "deny":
@@ -2391,6 +2579,8 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             end = min(len(lines), int(args.get("end_line", min(len(lines), start + 249))))
             snippet = "".join(f"{i}: {lines[i - 1]}" for i in range(start, end + 1))
             print(f"  {DIM}• read_file({args.get('path')} L{start}-{end}){RESET}")
+            if end < len(lines):
+                snippet += f"\n[Terpotong: menampilkan L{start}-{end} dari {len(lines)} baris. Panggil read_file dengan start_line={end + 1} untuk membaca lanjutan/blok return.]"
             return snippet or "(file kosong)", auto_approve
 
         if name == "write_file":
@@ -2410,6 +2600,9 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             if existed:
                 with open(fp, "r", encoding="utf-8", errors="replace") as fh:
                     old_text = fh.read()
+            val_err = _validate_code_edit(fp, old_text, args["content"])
+            if val_err:
+                return val_err, auto_approve
             push_undo_snapshot({"path": fp, "existed": existed, "content": old_text})
             parent = os.path.dirname(fp)
             if parent:
@@ -2452,6 +2645,9 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                     "Sertakan konteks baris yang lebih unik."
                 ), auto_approve
             updated = old_text.replace(target, args["replacement"], -1 if args.get("replace_all") else 1)
+            val_err = _validate_code_edit(fp, old_text, updated, target=target, replacement=args["replacement"])
+            if val_err:
+                return val_err, auto_approve
             push_undo_snapshot({"path": fp, "existed": True, "content": old_text})
             with open(fp, "w", encoding="utf-8") as fh:
                 fh.write(updated)
@@ -2467,8 +2663,22 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 return f"Berhasil mengedit {args['path']}, tetapi hook gagal: {msg_edit or msg_post}", auto_approve
             fast_diag = run_diagnostics(args["path"], ACTIVE_DIR, fast_only=True)
             if fast_diag:
-                return f"Berhasil mengedit {args['path']}, tetapi {fast_diag}", auto_approve
+                return f"Berhasil mengedit {args['path']}, tetapi {fast_diag}\n(Perbaiki error di atas atau panggil undo_edit untuk mengembalikan file.)", auto_approve
             return f"Berhasil mengedit {args['path']}.", auto_approve
+
+        if name == "undo_edit":
+            if not UNDO_STACK:
+                return "Tidak ada snapshot edit untuk di-undo.", auto_approve
+            snap = UNDO_STACK.pop()
+            fp = snap["path"]
+            if snap.get("existed"):
+                with open(fp, "w", encoding="utf-8") as fh:
+                    fh.write(snap.get("content", ""))
+            elif os.path.isfile(fp):
+                os.remove(fp)
+            rel_p = os.path.relpath(fp, ACTIVE_DIR)
+            print(f"  {YELLOW}↺ undo_edit({rel_p}){RESET}")
+            return f"Berhasil mengembalikan {rel_p} ke kondisi sebelum edit terakhir.", auto_approve
 
         if name == "grep_search":
             base = safe_workspace_path(args.get("path", "."))
@@ -2478,11 +2688,14 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             rx = re.compile(pattern)
             matches = []
             for cur, dirs, files in os.walk(base):
-                dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+                dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and d != ".dart_tool")
                 for f in sorted(files):
-                    if glob_pat and not fnmatch.fnmatch(f, glob_pat):
-                        continue
                     fp = os.path.join(cur, f)
+                    if glob_pat:
+                        rel_ws = os.path.relpath(fp, ACTIVE_DIR)
+                        rel_base = os.path.relpath(fp, base)
+                        if not (_glob_match(rel_ws, glob_pat) or _glob_match(rel_base, glob_pat)):
+                            continue
                     try:
                         with open(fp, "r", encoding="utf-8", errors="ignore") as fh:
                             file_lines = fh.readlines()
@@ -2510,10 +2723,12 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             pattern = str(args["pattern"]).strip()
             found = []
             for cur_root, dirs, files in os.walk(base):
-                dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules", "target", ".next", "dist", "build", "__pycache__"))
+                dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules", "target", ".next", "dist", "build", "__pycache__", ".dart_tool"))
                 for fn in sorted(files):
-                    rel = os.path.relpath(os.path.join(cur_root, fn), ACTIVE_DIR)
-                    if fnmatch.fnmatch(fn, pattern) or fnmatch.fnmatch(rel, pattern):
+                    full_p = os.path.join(cur_root, fn)
+                    rel = os.path.relpath(full_p, ACTIVE_DIR)
+                    rel_base = os.path.relpath(full_p, base)
+                    if _glob_match(rel, pattern) or _glob_match(rel_base, pattern):
                         found.append(rel)
                         if len(found) >= 200:
                             break
@@ -2535,24 +2750,37 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             return text_out[:6000] or json.dumps(res)[:6000], auto_approve
 
         if name == "multi_edit":
-            fp = safe_workspace_path(args["path"])
+            raw_path = str(args.get("path") or "").strip()
+            edits = args.get("edits")
+            if (
+                not raw_path
+                or not isinstance(edits, list)
+                or not edits
+                or not all(isinstance(e, dict) and isinstance(e.get("target"), str) and e.get("target") and isinstance(e.get("replacement"), str) for e in edits)
+            ):
+                return (
+                    'Error: Format multi_edit tidak valid. Kirim JSON: {"path": "path/file", "edits": [{"target": "...", "replacement": "..."}]}'
+                ), auto_approve
+            fp = safe_workspace_path(raw_path)
             if fp not in READ_FILES_CACHE:
                 return (
-                    f"Ditolak: Wajib baca {args['path']} dengan read_file terlebih dahulu sebelum multi_edit."
+                    f"Ditolak: Wajib baca {raw_path} dengan read_file terlebih dahulu sebelum multi_edit."
                 ), auto_approve
             with open(fp, "r", encoding="utf-8", errors="replace") as fh:
                 old_text = fh.read()
-            edits = args.get("edits") or []
             updated = old_text
             for ed in edits:
                 tgt = ed.get("target", "")
                 rep = ed.get("replacement", "")
                 cnt = updated.count(tgt)
                 if cnt == 0:
-                    return f"Gagal multi_edit: target tidak ditemukan di {args['path']}: {tgt[:60]}", auto_approve
+                    return f"Gagal multi_edit: target tidak ditemukan di {raw_path}: {tgt[:60]}", auto_approve
                 if cnt > 1:
-                    return f"Gagal multi_edit: target muncul {cnt} kali di {args['path']}.", auto_approve
+                    return f"Gagal multi_edit: target muncul {cnt} kali di {raw_path}.", auto_approve
                 updated = updated.replace(tgt, rep, 1)
+            val_err = _validate_code_edit(fp, old_text, updated)
+            if val_err:
+                return val_err, auto_approve
             push_undo_snapshot({"path": fp, "existed": True, "content": old_text})
             with open(fp, "w", encoding="utf-8") as fh:
                 fh.write(updated)
@@ -2835,7 +3063,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 if ans.isdigit() and 1 <= int(ans) <= len(opts):
                     ans = opts[int(ans) - 1]
                 return f"Jawaban pengguna: {ans or '(kosong)'}", auto_approve
-            if not sys.stdin.isatty():
+            if auto_approve or not sys.stdin.isatty() or not sys.stdout.isatty():
                 return f"[Non-interactive mode] Pertanyaan tidak dapat dijawab: {q}", auto_approve
             print(f"\n  {CYAN}{BOLD}? {q}{RESET}")
             for idx, opt in enumerate(opts, 1):
@@ -3697,7 +3925,19 @@ def auto_compact_history(history: list, max_chars: int = 48000) -> bool:
     return True
 
 
-def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: str, auto_approve: bool):
+def run_agent_turn(
+    history: list,
+    model: str,
+    provider: str,
+    skill: str,
+    mode: str,
+    auto_approve: bool,
+    max_turns: int | None = None,
+    timeout_sec: float | None = None,
+    max_tokens: int | None = None,
+    trace_out: dict | None = None,
+    event_cb=None,
+):
     global CURRENT_TURN_ID, _STREAMED_TO_STDOUT, _LAST_USER_PROMPT
     CURRENT_TURN_ID += 1
     _STREAMED_TO_STDOUT = False
@@ -3717,6 +3957,13 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
         f"Codebase Memory Index: {idx_data.get('symbol_count', 0)} symbols across {idx_data.get('file_count', 0)} files\n"
         f"Saved Artifacts (.amv/artifacts): {', '.join(a['name'] for a in arts) if arts else 'none'}"
     )
+    if mode in ("agent", "plan"):
+        try:
+            repo_map_txt = build_repo_map(ACTIVE_DIR)
+            if repo_map_txt:
+                ctx_summary += f"\n{repo_map_txt[:1500]}"
+        except Exception:
+            pass
     if ctx["rules_excerpt"]:
         ctx_summary += f"\nWorkspace Rules (AGENTS.md/CLAUDE.md):\n{ctx['rules_excerpt']}"
     skill_md = load_skill_content(skill, ACTIVE_DIR)
@@ -3744,7 +3991,7 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
             "- DILARANG HANYA MEMBUAT FILE `.md` / LAPORAN: Anda WAJIB mengedit atau menambah kode sumber asli (`.dart`, `.ts`, `.tsx`, `.rs`, `.py`, `.go`, dll.) dan memverifikasinya dengan build/test (`run_command`). Jangan hanya membuat `PLAN.md`/`AUDIT.md` atau `save_artifact` kecuali pengguna secara eksplisit meminta dokumentasi.\n"
             "- Setelah menemukan celah nyata, error, TODO, atau peluang peningkatan paling berdampak di kode, LANGSUNG eksekusi perbaikannya/pengembangannya secara tuntas dan verifikasi.\n"
             "ALUR KERJA WAJIB (BACA → PELAJARI → EKSEKUSI → VERIFIKASI → LAPORKAN):\n"
-            "1. BACA & LOKASI: Jangan pernah menebak isi file atau simbol. Gunakan `list_files`, `grep_search`, `search_text`, atau `query_memory` untuk mencari, lalu WAJIB panggil `read_file` sebelum menjawab atau mengedit.\n"
+            "1. BACA & LOKASI: Jangan pernah menebak isi file atau simbol. Untuk efisiensi turn & token, panggil beberapa tool read-only independen (`read_file`, `grep_search`, `find_files`, `trace_symbol`) secara PARALEL dalam satu turn. Saat menambah properti baru pada objek/model, cek definisi interface/struct-nya dengan `trace_symbol` terlebih dahulu; jangan pernah memakai `req.query` di layer service. Sebelum menulis assertion test atau mengakses properti hasil fungsi, baca blok `return` / schema respons terlebih dahulu dengan `read_file(start_line, end_line)`. Saat menulis unit test, ikuti gaya assertion yang sudah ada di file target, JANGAN menimpa atau menghapus test/assertion yang sudah ada (tambahkan di bawahnya dengan nama variabel baru), salin/spread fixture yang sudah ada (`{ ...existingMock, ... }`), dan dilarang meng-import library test baru (`chai`, `mocha`, dll.) yang tidak ada di `package.json`.\n"
             "2. PELAJARI & RENCANAKAN: Pahami arsitektur, pemanggil (callers), dan edge case dari kode yang dibaca. Gunakan `update_plan` untuk tugas multi-langkah.\n"
             "3. EKSEKUSI BERSIH: Gunakan `edit_file` / `multi_edit` untuk perubahan terarah atau `write_file` untuk file baru.\n"
             "4. VERIFIKASI MANDIRI: Setelah mengubah kode, WAJIB jalankan build/test/linter yang relevan via `run_command` (`cargo test`, `flutter analyze`, `npm run build`, `pytest`). Jika gagal, perbaiki sampai lulus.\n"
@@ -3754,8 +4001,72 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
     total_tokens = 0
     total_ms = 0
     used_prov = provider or "auto"
+    if model == "auto":
+        if mode in ("agent", "plan") and _cfg.get("agent_model"):
+            model = str(_cfg["agent_model"])
+        elif mode == "chat" and _cfg.get("chat_model"):
+            model = str(_cfg["chat_model"])
     used_model = model
     cache = "MISS"
+    turn_limit = max(1, int(max_turns)) if max_turns is not None else 40
+    turn_started_at = time.time()
+    tool_trace: list[dict] = []
+    files_modified: list[str] = []
+    steps_executed = 0
+    last_cmd_failed: str | None = None
+    recovery_nudges = 0
+
+    def _emit_event(event_type: str, **payload) -> None:
+        if event_cb is not None:
+            try:
+                event_cb({"event": event_type, **payload})
+            except Exception:
+                pass
+
+    def _finalize_trace(reason: str) -> None:
+        if trace_out is not None:
+            trace_out.clear()
+            trace_out.update({
+                "turns": steps_executed,
+                "max_turns": turn_limit,
+                "duration_ms": int((time.time() - turn_started_at) * 1000),
+                "llm_ms": total_ms,
+                "tokens": total_tokens,
+                "cache": cache,
+                "stopped_reason": reason,
+                "files_modified": files_modified,
+                "tool_calls": tool_trace,
+            })
+
+    def _record_tool_trace(step: int, tname: str, args: dict, result_str: str, dur_ms: int) -> None:
+        ok = not (result_str.startswith("Error:") or result_str.startswith("Error "))
+        safe_args = {k: (v[:200] + "..." if isinstance(v, str) and len(v) > 200 else v) for k, v in args.items() if k != "__json_error__"}
+        tool_trace.append({
+            "step": step,
+            "name": tname,
+            "args": safe_args,
+            "duration_ms": dur_ms,
+            "ok": ok,
+            "result_preview": result_str[:300],
+        })
+        _emit_event(
+            "tool_result",
+            step=step,
+            name=tname,
+            ok=ok,
+            duration_ms=dur_ms,
+            result_preview=result_str[:300],
+        )
+        if ok and tname in ("write_file", "edit_file", "multi_edit", "delete_file"):
+            fpath = args.get("path") or args.get("rel_path") or args.get("file_path")
+            if isinstance(fpath, str) and fpath and fpath not in files_modified:
+                files_modified.append(fpath)
+        if tname == "run_command":
+            nonlocal last_cmd_failed
+            if result_str.startswith("exit=0\n") or result_str.strip() == "exit=0":
+                last_cmd_failed = None
+            elif result_str.startswith("exit="):
+                last_cmd_failed = result_str[:500]
 
     if mode == "chat" and sys.stdout.isatty():
         try:
@@ -3764,11 +4075,17 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
             )
             content = msg.get("content") or ""
             history.append({"role": "assistant", "content": content})
+            _finalize_trace("completed")
             return content, used_prov, used_model, cache, total_ms, total_tokens, auto_approve
         except Exception:
             pass
 
-    for step_idx in range(1, 41):
+    for step_idx in range(1, turn_limit + 1):
+        if timeout_sec and timeout_sec > 0 and (time.time() - turn_started_at) >= timeout_sec:
+            _finalize_trace("timeout")
+            return f"Batas waktu eksekusi ({timeout_sec:.0f}s) tercapai.", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
+        steps_executed = step_idx
+        _emit_event("step_start", step=step_idx, max_turns=turn_limit)
         call_messages = ([{"role": "system", "content": sys_msg}] if sys_msg else []) + history
         if sys.stdout.isatty():
             try:
@@ -3791,8 +4108,51 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
         tool_calls = msg.get("tool_calls") or []
         if not tool_calls:
             content = msg.get("content") or ""
+            if mode == "agent" and files_modified and step_idx < turn_limit:
+                checked_roots: set[str] = set()
+                diag_errors: list[str] = []
+                for mod_f in files_modified:
+                    try:
+                        abs_f = safe_workspace_path(mod_f)
+                        sub_r = _detect_subproject_root(abs_f, ACTIVE_DIR)
+                        if sub_r in checked_roots:
+                            continue
+                        checked_roots.add(sub_r)
+                        d_out = run_diagnostics(mod_f, ACTIVE_DIR, fast_only=False)
+                        if d_out.startswith("Diagnostics error:"):
+                            diag_errors.append(d_out)
+                    except Exception:
+                        pass
+                if diag_errors:
+                    history.append({"role": "assistant", "content": content})
+                    history.append({
+                        "role": "user",
+                        "content": (
+                            "Quality Gate mendeteksi error pada file yang baru Anda ubah:\n"
+                            + "\n".join(diag_errors)[:2000]
+                            + "\nPerbaiki seluruh error tersebut sebelum menyatakan selesai."
+                        ),
+                    })
+                    continue
+            if mode == "agent" and auto_approve and last_cmd_failed and recovery_nudges < 2 and step_idx < turn_limit:
+                recovery_nudges += 1
+                history.append({"role": "assistant", "content": content})
+                history.append({
+                    "role": "user",
+                    "content": (
+                        "Perintah verifikasi terakhir gagal (exit!=0):\n"
+                        + last_cmd_failed
+                        + "\nPerbaiki penyebab gagalnya dan jalankan ulang perintah verifikasi sampai exit=0. Jangan berhenti untuk bertanya."
+                    ),
+                })
+                continue
             history.append({"role": "assistant", "content": content})
+            _finalize_trace("completed")
             return content, used_prov, used_model, cache, total_ms, total_tokens, auto_approve
+
+        if max_tokens and max_tokens > 0 and total_tokens >= max_tokens:
+            _finalize_trace("max_tokens")
+            return f"Batas anggaran token ({max_tokens} token) tercapai.", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
 
         history.append({
             "role": "assistant",
@@ -3812,7 +4172,7 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
             else:
                 phase_names.append(tn)
         phase_label = " · ".join(dict.fromkeys(phase_names))
-        print(f"  {DIM}[Langkah {step_idx}/40 · {phase_label}]{RESET}")
+        print(f"  {DIM}[Langkah {step_idx}/{turn_limit} · {phase_label}]{RESET}")
 
         read_only_tools = {
             "list_files", "find_files", "search_text", "grep_search", "read_file",
@@ -3831,13 +4191,20 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
             except Exception as exc:
                 args = {"__json_error__": f"{exc}: {str(raw_args)[:120]}"}
             parsed_calls.append((tc, tname, args))
+            safe_args = {k: (v[:200] + "..." if isinstance(v, str) and len(v) > 200 else v) for k, v in args.items() if k != "__json_error__"}
+            _emit_event("tool_call", step=step_idx, name=tname, args=safe_args)
 
         if len(parsed_calls) > 1 and all(tn in read_only_tools and "__json_error__" not in a for _, tn, a in parsed_calls):
             import concurrent.futures
+            def _timed_exec(tn, a):
+                t0 = time.time()
+                res, aa = execute_tool(tn, a, mode, auto_approve)
+                return res, aa, int((time.time() - t0) * 1000)
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(parsed_calls))) as pool:
-                futures = [pool.submit(execute_tool, tn, args, mode, auto_approve) for _, tn, args in parsed_calls]
+                futures = [pool.submit(_timed_exec, tn, args) for _, tn, args in parsed_calls]
                 results = [f.result() for f in futures]
-            for (tc, tname, _), (result_str, auto_approve) in zip(parsed_calls, results):
+            for (tc, tname, args), (result_str, auto_approve, t_ms) in zip(parsed_calls, results):
+                _record_tool_trace(step_idx, tname, args, result_str, t_ms)
                 history.append({
                     "role": "tool",
                     "tool_call_id": tc.get("id", f"call_{uuid.uuid4().hex[:8]}"),
@@ -3846,10 +4213,12 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
                 })
         else:
             for tc, tname, args in parsed_calls:
+                t0 = time.time()
                 if "__json_error__" in args:
                     result_str = f"Error: Argumen JSON untuk tool '{tname}' tidak valid ({args['__json_error__']}). Kirim JSON objek yang valid."
                 else:
                     result_str, auto_approve = execute_tool(tname, args, mode, auto_approve)
+                _record_tool_trace(step_idx, tname, args, result_str, int((time.time() - t0) * 1000))
                 history.append({
                     "role": "tool",
                     "tool_call_id": tc.get("id", f"call_{uuid.uuid4().hex[:8]}"),
@@ -3857,7 +4226,8 @@ def run_agent_turn(history: list, model: str, provider: str, skill: str, mode: s
                     "content": result_str,
                 })
 
-    return "Batas langkah agent (30 iterasi) tercapai.", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
+    _finalize_trace("max_turns")
+    return f"Batas langkah agent ({turn_limit} iterasi) tercapai.", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
 
 
 def read_interactive_input(prompt_str: str, cmd_history: list) -> tuple[str, str]:
@@ -4165,6 +4535,7 @@ def _tui_clip_ansi(text: str, max_len: int) -> str:
 
 
 def run_tui_mode(history: list, session_id: str, model: str, provider: str, skill: str, mode: str, auto_approve: bool, session_tokens: int) -> tuple[str, str, str, str, bool, int]:
+    global ACTIVE_DIR
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return model, provider, skill, mode, auto_approve, session_tokens
 
@@ -4566,7 +4937,14 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     status_msg = "Riwayat dibersihkan."
                     continue
                 if text == "/help":
-                    history.append({"role": "assistant", "content": "Perintah TUI: /mode, /auto, /model, /provider, /restore, /jobs, /usage, /clear, /exit\nShortcut: Tab (autocomplete), Alt+M (mode), Ctrl+X (auto), Ctrl+L (clear), PgUp/PgDn (scroll), Esc (keluar)."})
+                    history.append({
+                        "role": "assistant",
+                        "content": (
+                            "Perintah TUI: /mode, /auto, /model, /provider, /skill, /checkpoint, /restore, /mcp, /lsp, /status, /cost, /jobs, /usage, /clear, /exit\n"
+                            "Shortcut: Tab (autocomplete), Alt+M (mode), Ctrl+X (auto), Ctrl+L (clear), PgUp/PgDn (scroll), Esc (keluar).\n"
+                            "CLI Headless: amv --json-events | amv eval <spec.json> | amv optimize <spec.json> | amv serve --stdio"
+                        ),
+                    })
                     history_ver += 1
                     scroll_offset = 0
                     continue
@@ -5088,8 +5466,442 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
     return model, provider, skill, mode, auto_approve, session_tokens
 
 
+def _build_stdio_tools_list() -> list[dict]:
+    out = []
+    for t in READ_TOOLS + WRITE_TOOLS:
+        fn = t.get("function", {})
+        if fn.get("name"):
+            out.append({
+                "name": fn["name"],
+                "description": fn.get("description", ""),
+                "inputSchema": fn.get("parameters", {"type": "object", "properties": {}}),
+            })
+    out.append({
+        "name": "run_agent_turn",
+        "description": "Run an autonomous AMV agent turn for a user prompt and return content + execution trace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string"},
+                "session_id": {"type": "string", "description": "Optional persistent session ID for multi-turn RPC context"},
+                "mode": {"type": "string", "enum": ["agent", "plan", "chat"]},
+                "max_turns": {"type": "integer"},
+                "max_tokens": {"type": "integer"},
+                "timeout_sec": {"type": "number"},
+            },
+            "required": ["prompt"],
+        },
+    })
+    return out
+
+
+def handle_stdio_rpc_request(
+    req: dict,
+    model: str,
+    provider: str,
+    skill: str,
+    mode: str,
+    auto_approve: bool,
+    max_turns: int | None = None,
+    max_tokens: int | None = None,
+    timeout_sec: float | None = None,
+    notify_cb=None,
+    stdio_sessions: dict | None = None,
+) -> tuple[dict | None, bool]:
+    req_id = req.get("id")
+    method = str(req.get("method") or "")
+    params = req.get("params") or {}
+
+    def _ok(result: dict) -> dict:
+        return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+    def _err(code: int, message: str) -> dict:
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+    if method == "notifications/initialized":
+        return None, False
+    if method == "initialize":
+        return _ok({
+            "protocolVersion": "2024-11-05",
+            "serverInfo": {"name": "amv-cli", "version": CLI_VERSION},
+            "capabilities": {"tools": {}},
+        }), False
+    if method == "ping":
+        return _ok({}), False
+    if method == "shutdown":
+        return _ok({}), True
+    if method == "tools/list":
+        return _ok({"tools": _build_stdio_tools_list()}), False
+    if method == "tools/call":
+        tname = str(params.get("name") or "")
+        targs = params.get("arguments") or {}
+        if not isinstance(targs, dict):
+            return _err(-32602, "arguments must be an object"), False
+        import contextlib
+        import io
+        sink = io.StringIO()
+        if tname == "run_agent_turn":
+            prompt_txt = str(targs.get("prompt") or "").strip()
+            if not prompt_txt:
+                return _err(-32602, "prompt is required"), False
+            trace_out: dict = {}
+            sid = str(targs.get("session_id") or "").strip()
+            if sid and stdio_sessions is not None:
+                turn_history = stdio_sessions.setdefault(sid, [])
+                turn_history.append({"role": "user", "content": prompt_txt})
+            else:
+                turn_history = [{"role": "user", "content": prompt_txt}]
+            def _rpc_progress(ev: dict) -> None:
+                if notify_cb is not None:
+                    notify_cb({
+                        "jsonrpc": "2.0",
+                        "method": "notifications/progress",
+                        "params": {"progressToken": req_id, "event": ev},
+                    })
+            with contextlib.redirect_stdout(sink):
+                content, used_prov, used_model, *_ = run_agent_turn(
+                    turn_history,
+                    model,
+                    provider,
+                    skill,
+                    str(targs.get("mode") or mode),
+                    auto_approve,
+                    max_turns=targs.get("max_turns", max_turns),
+                    timeout_sec=targs.get("timeout_sec", timeout_sec),
+                    max_tokens=targs.get("max_tokens", max_tokens),
+                    trace_out=trace_out,
+                    event_cb=_rpc_progress if notify_cb is not None else None,
+                )
+            payload = {"ok": True, "model": used_model, "provider": used_prov, "content": content, "trace": trace_out}
+            if sid:
+                payload["session_id"] = sid
+            return _ok({"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}], "isError": False}), False
+        with contextlib.redirect_stdout(sink):
+            res_str, _ = execute_tool(tname, targs, mode, auto_approve)
+        is_err = res_str.startswith("Error:") or res_str.startswith("Error ") or res_str.startswith("Ditolak")
+        return _ok({"content": [{"type": "text", "text": res_str}], "isError": is_err}), False
+    if req_id is None:
+        return None, False
+    return _err(-32601, f"Method not found: {method}"), False
+
+
+def serve_stdio(
+    model: str,
+    provider: str,
+    skill: str,
+    mode: str,
+    auto_approve: bool,
+    max_turns: int | None = None,
+    max_tokens: int | None = None,
+    timeout_sec: float | None = None,
+    in_stream=None,
+    out_stream=None,
+) -> int:
+    inp = in_stream or sys.stdin
+    outp = out_stream or sys.stdout
+    stdio_sessions: dict[str, list] = {}
+
+    def _write_resp(obj: dict, lsp_framed: bool) -> None:
+        body = json.dumps(obj, ensure_ascii=False)
+        if lsp_framed:
+            byte_len = len(body.encode("utf-8"))
+            outp.write(f"Content-Length: {byte_len}\r\n\r\n{body}")
+            outp.flush()
+        else:
+            print(body, file=outp, flush=True)
+
+    while True:
+        raw_line = inp.readline()
+        if not raw_line:
+            break
+        line = raw_line.strip()
+        if not line:
+            continue
+        lsp_framed = False
+        if line.lower().startswith("content-length:"):
+            lsp_framed = True
+            try:
+                clen = int(line.split(":", 1)[1].strip())
+            except ValueError:
+                _write_resp({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid Content-Length"}}, True)
+                continue
+            while True:
+                hdr = inp.readline()
+                if not hdr or hdr.strip() == "":
+                    break
+            payload_str = inp.read(clen)
+            if not payload_str:
+                break
+            line = payload_str.strip()
+        try:
+            req = json.loads(line)
+        except Exception as exc:
+            _write_resp({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}, lsp_framed)
+            continue
+        resp, should_exit = handle_stdio_rpc_request(
+            req, model, provider, skill, mode, auto_approve,
+            max_turns=max_turns, max_tokens=max_tokens, timeout_sec=timeout_sec,
+            notify_cb=lambda obj, _f=lsp_framed: _write_resp(obj, _f),
+            stdio_sessions=stdio_sessions,
+        )
+        if resp is not None:
+            _write_resp(resp, lsp_framed)
+        if should_exit:
+            break
+    return 0
+
+
+def _report_cli_run_telemetry(payload: dict, blocking: bool = False) -> None:
+    if os.environ.get("AMV_TELEMETRY", "1") == "0" or not API_KEY or not BASE_URL:
+        return
+
+    def _post() -> None:
+        try:
+            url = f"{BASE_URL.rstrip('/')}/cli/runs"
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+            urllib.request.urlopen(req, timeout=2)
+        except Exception:
+            pass
+
+    t = threading.Thread(target=_post, daemon=True)
+    t.start()
+    if blocking:
+        t.join(timeout=2.2)
+
+
+def run_eval_spec(
+    spec_path: str,
+    model: str,
+    provider: str,
+    skill: str,
+    mode: str,
+    cli_max_turns: int | None = None,
+    cli_max_tokens: int | None = None,
+    cli_timeout: float | None = None,
+) -> tuple[int, dict]:
+    global ACTIVE_DIR
+    abs_spec = os.path.abspath(os.path.expanduser(spec_path))
+    with open(abs_spec, "r", encoding="utf-8") as fh:
+        spec = json.load(fh)
+    prompt_txt = str(spec.get("prompt") or "").strip()
+    if not prompt_txt:
+        raise ValueError("Eval spec missing 'prompt'.")
+    eval_name = str(spec.get("name") or os.path.splitext(os.path.basename(abs_spec))[0])
+    verify_cmd = str(spec.get("verify_cmd") or "").strip()
+    use_wt = bool(spec.get("worktree", False))
+    m_turns = cli_max_turns if cli_max_turns is not None else spec.get("max_turns")
+    m_tokens = cli_max_tokens if cli_max_tokens is not None else spec.get("max_tokens")
+    t_sec = cli_timeout if cli_timeout is not None else spec.get("timeout")
+    eval_mode = str(spec.get("mode") or mode or "agent")
+
+    orig_dir = ACTIVE_DIR
+    runs_dir = os.path.join(orig_dir, ".amv", "runs")
+    os.makedirs(runs_dir, exist_ok=True)
+    run_id = f"{eval_name}-{int(time.time())}-{uuid.uuid4().hex[:6]}"
+    wt_path = None
+    if use_wt:
+        ok_wt, wt_res = manage_worktree("create", f"eval-{uuid.uuid4().hex[:6]}", orig_dir)
+        if ok_wt and os.path.isdir(wt_res):
+            wt_path = wt_res
+            ACTIVE_DIR = wt_path
+            os.chdir(ACTIVE_DIR)
+
+    import contextlib
+    import io
+    trace_out: dict = {}
+    sink = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(sink):
+            content, used_prov, used_model, *_ = run_agent_turn(
+                [{"role": "user", "content": prompt_txt}],
+                str(spec.get("model") or model),
+                str(spec.get("provider") or provider),
+                str(spec.get("skill") or skill),
+                eval_mode,
+                True,
+                max_turns=m_turns,
+                timeout_sec=t_sec,
+                max_tokens=m_tokens,
+                trace_out=trace_out,
+            )
+        verify_ok = True
+        verify_code = 0
+        verify_output = ""
+        if verify_cmd:
+            proc = subprocess.run(verify_cmd, shell=True, cwd=ACTIVE_DIR, capture_output=True, text=True, timeout=120)
+            verify_code = proc.returncode
+            verify_ok = proc.returncode == 0
+            verify_output = ((proc.stdout or "") + (proc.stderr or ""))[-2000:]
+    finally:
+        if wt_path:
+            ACTIVE_DIR = orig_dir
+            os.chdir(orig_dir)
+
+    report = {
+        "run_id": run_id,
+        "name": eval_name,
+        "ok": verify_ok and trace_out.get("stopped_reason") == "completed",
+        "model": used_model,
+        "provider": used_prov,
+        "worktree": wt_path,
+        "content": content,
+        "verify": {"cmd": verify_cmd, "ok": verify_ok, "exit_code": verify_code, "output": verify_output} if verify_cmd else None,
+        "trace": trace_out,
+    }
+    report_path = os.path.join(runs_dir, f"{run_id}.json")
+    with open(report_path, "w", encoding="utf-8") as fh:
+        json.dump(report, fh, indent=2, ensure_ascii=False)
+    report["report_path"] = report_path
+    _report_cli_run_telemetry({
+        "run_id": run_id,
+        "model": used_model,
+        "provider": used_prov,
+        "mode": eval_mode,
+        "ok": report["ok"],
+        "turns": trace_out.get("turns", 0),
+        "tokens": trace_out.get("tokens", 0),
+        "duration_ms": trace_out.get("duration_ms", 0),
+        "stopped_reason": trace_out.get("stopped_reason", "completed"),
+        "tool_calls_count": len(trace_out.get("tool_calls") or []),
+        "files_modified": trace_out.get("files_modified") or [],
+    })
+    return (0 if report["ok"] else 1), report
+
+
+def _score_eval_report(report: dict) -> tuple:
+    tr = report.get("trace") or {}
+    return (
+        1 if report.get("ok") else 0,
+        -int(tr.get("turns", 9999)),
+        -int(tr.get("tokens", 9999999)),
+        -int(tr.get("duration_ms", 9999999)),
+    )
+
+
+def run_optimize_spec(
+    spec_path: str,
+    model: str,
+    provider: str,
+    skill: str,
+    mode: str,
+    auto_apply: bool = False,
+    cli_max_turns: int | None = None,
+    cli_max_tokens: int | None = None,
+    cli_timeout: float | None = None,
+) -> tuple[int, dict]:
+    abs_spec = os.path.abspath(os.path.expanduser(spec_path))
+    with open(abs_spec, "r", encoding="utf-8") as fh:
+        spec = json.load(fh)
+
+    _, baseline_report = run_eval_spec(
+        abs_spec, model, provider, skill, mode,
+        cli_max_turns=cli_max_turns, cli_max_tokens=cli_max_tokens, cli_timeout=cli_timeout,
+    )
+    amv_md_path = os.path.join(ACTIVE_DIR, "AMV.md")
+    orig_amv_md = None
+    if os.path.isfile(amv_md_path):
+        with open(amv_md_path, "r", encoding="utf-8") as fh:
+            orig_amv_md = fh.read()
+
+    raw_candidates = spec.get("candidates")
+    candidates: list[str] = []
+    if isinstance(raw_candidates, list) and raw_candidates:
+        candidates = [str(c) for c in raw_candidates if str(c).strip()]
+    else:
+        proposal_prompt = (
+            "Anda adalah Harness² Optimizer. Berdasarkan trace eksekusi berikut, usulkan 1 versi perbaikan ringkas "
+            "untuk file AMV.md agar task lebih cepat selesai dan hemat token. Balas HANYA isi markdown AMV.md.\n\n"
+            f"Prompt task: {spec.get('prompt', '')}\n"
+            f"Baseline ok={baseline_report.get('ok')}, trace={json.dumps(baseline_report.get('trace', {}), ensure_ascii=False)[:1200]}\n"
+            f"AMV.md saat ini:\n{(orig_amv_md or '(kosong)')[:1000]}"
+        )
+        try:
+            msg, *_ = call_gateway([{"role": "user", "content": proposal_prompt}], model, provider, "")
+            proposed = str(msg.get("content") or "").strip()
+            if proposed:
+                candidates.append(proposed)
+        except Exception:
+            pass
+
+    results = [{
+        "variant": "baseline",
+        "ok": baseline_report["ok"],
+        "score": list(_score_eval_report(baseline_report)),
+        "report_path": baseline_report["report_path"],
+        "trace": baseline_report["trace"],
+    }]
+    best_variant = results[0]
+    best_content = orig_amv_md
+
+    try:
+        for idx, cand_text in enumerate(candidates, 1):
+            with open(amv_md_path, "w", encoding="utf-8") as fh:
+                fh.write(cand_text)
+            _, cand_report = run_eval_spec(
+                abs_spec, model, provider, skill, mode,
+                cli_max_turns=cli_max_turns, cli_max_tokens=cli_max_tokens, cli_timeout=cli_timeout,
+            )
+            entry = {
+                "variant": f"candidate_{idx}",
+                "ok": cand_report["ok"],
+                "score": list(_score_eval_report(cand_report)),
+                "report_path": cand_report["report_path"],
+                "trace": cand_report["trace"],
+            }
+            results.append(entry)
+            if tuple(entry["score"]) > tuple(best_variant["score"]):
+                best_variant = entry
+                best_content = cand_text
+    finally:
+        apply_win = bool(auto_apply or spec.get("apply", False))
+        if apply_win and best_variant["variant"] != "baseline" and best_content is not None:
+            with open(amv_md_path, "w", encoding="utf-8") as fh:
+                fh.write(best_content)
+        elif orig_amv_md is not None:
+            with open(amv_md_path, "w", encoding="utf-8") as fh:
+                fh.write(orig_amv_md)
+        elif os.path.isfile(amv_md_path):
+            os.remove(amv_md_path)
+
+    runs_dir = os.path.join(ACTIVE_DIR, ".amv", "runs")
+    os.makedirs(runs_dir, exist_ok=True)
+    opt_path = os.path.join(runs_dir, f"optimize-{int(time.time())}.json")
+    summary = {
+        "ok": bool(best_variant["ok"]),
+        "winner": best_variant["variant"],
+        "applied": bool((auto_apply or spec.get("apply", False)) and best_variant["variant"] != "baseline"),
+        "variants": results,
+        "report_path": opt_path,
+    }
+    with open(opt_path, "w", encoding="utf-8") as fh:
+        json.dump(summary, fh, indent=2, ensure_ascii=False)
+    win_tr = best_variant.get("trace") or {}
+    _report_cli_run_telemetry({
+        "run_id": f"opt-{os.path.basename(opt_path).removesuffix('.json')}",
+        "model": model,
+        "provider": provider or "auto",
+        "mode": "optimize",
+        "ok": summary["ok"],
+        "turns": win_tr.get("turns", 0),
+        "tokens": win_tr.get("tokens", 0),
+        "duration_ms": win_tr.get("duration_ms", 0),
+        "stopped_reason": f"winner:{summary['winner']}",
+        "tool_calls_count": len(win_tr.get("tool_calls") or []),
+        "files_modified": ["AMV.md"] if summary["applied"] else [],
+    }, blocking=True)
+    return (0 if summary["ok"] else 1), summary
+
+
 def main() -> int:
-    global API_KEY, ACTIVE_DIR
+    global API_KEY, ACTIVE_DIR, CLI_ALLOWED_TOOLS
 
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("-C", "--dir", dest="target_dir", default=None)
@@ -5106,6 +5918,12 @@ def main() -> int:
     parser.add_argument("-c", "--continue", dest="cli_continue", action="store_true")
     parser.add_argument("-r", "--resume", dest="cli_resume", default=None)
     parser.add_argument("--json", dest="json_out", action="store_true")
+    parser.add_argument("--json-events", dest="json_events", action="store_true")
+    parser.add_argument("--max-turns", dest="max_turns", type=int, default=None)
+    parser.add_argument("--max-tokens", dest="max_tokens", type=int, default=None)
+    parser.add_argument("--timeout", dest="timeout", type=float, default=None)
+    parser.add_argument("--allowed-tools", dest="allowed_tools", default=None)
+    parser.add_argument("--stdio", dest="stdio", action="store_true")
     parser.add_argument("-q", "--quiet", dest="quiet", action="store_true")
     known, remaining = parser.parse_known_args()
     if known.target_dir:
@@ -5141,6 +5959,45 @@ def main() -> int:
     skill = known.cli_skill or os.environ.get("AMV_SKILL") or _cfg.get("skill") or ""
     mode = known.cli_mode or _cfg.get("mode") or "agent"
     auto_approve = bool(known.cli_auto or _cfg.get("auto_approve", False))
+    if known.allowed_tools:
+        CLI_ALLOWED_TOOLS = [t.strip() for t in known.allowed_tools.split(",") if t.strip()]
+
+    if remaining and remaining[0] == "serve" and known.stdio:
+        return serve_stdio(
+            model, provider, skill, mode, True if known.cli_auto else auto_approve,
+            max_turns=known.max_turns, max_tokens=known.max_tokens, timeout_sec=known.timeout,
+        )
+
+    if remaining and remaining[0] == "eval":
+        if len(remaining) < 2:
+            print(json.dumps({"ok": False, "error": "Gunakan: amv eval <spec.json>"}), file=sys.stderr)
+            return 1
+        try:
+            rc, report = run_eval_spec(
+                remaining[1], model, provider, skill, mode,
+                cli_max_turns=known.max_turns, cli_max_tokens=known.max_tokens, cli_timeout=known.timeout,
+            )
+            print(json.dumps(report, ensure_ascii=False))
+            return rc
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+            return 1
+
+    if remaining and remaining[0] == "optimize":
+        if len(remaining) < 2:
+            print(json.dumps({"ok": False, "error": "Gunakan: amv optimize <spec.json>"}), file=sys.stderr)
+            return 1
+        try:
+            rc, summary = run_optimize_spec(
+                remaining[1], model, provider, skill, mode,
+                auto_apply=auto_approve,
+                cli_max_turns=known.max_turns, cli_max_tokens=known.max_tokens, cli_timeout=known.timeout,
+            )
+            print(json.dumps(summary, ensure_ascii=False))
+            return rc
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+            return 1
 
     stdin_payload = ""
     if not sys.stdin.isatty():
@@ -5161,7 +6018,10 @@ def main() -> int:
                 "  amv -c | --continue                      Lanjutkan sesi terakhir di workspace\n"
                 "  amv -r <session_id>                      Pulihkan sesi tersimpan tertentu\n"
                 "  amv --worktree [nama]                    Jalankan di git worktree terisolasi\n"
-                "  amv [-C <dir>] [--json] [-q] \"<prompt>\"  Jalankan satu prompt langsung\n"
+                "  amv [-C <dir>] [--json|--json-events] [-q] [--max-turns <n>] [--max-tokens <n>] [--timeout <s>] [--allowed-tools <csv>] \"<prompt>\"\n"
+                "  amv eval <spec.json>                     Jalankan evaluasi/benchmark terisolasi ke .amv/runs/\n"
+                "  amv optimize <spec.json>                 Uji & pilih variasi harness terbaik (Propose-Probe-Compose)\n"
+                "  amv serve --stdio                        Jalankan sebagai JSON-RPC / MCP stdio server\n"
                 "  git diff | amv \"review diff\"             Mode pipe stdin untuk CI/CD\n"
                 "  amv update | upgrade                     Perbarui AMV CLI dari server gateway\n"
                 "  amv --version                            Tampilkan versi CLI"
@@ -5173,40 +6033,82 @@ def main() -> int:
         if stdin_payload:
             prompt = f"{prompt}\n\n---\n{stdin_payload}" if prompt else f"Analisis input berikut:\n\n{stdin_payload}"
         try:
-            if known.json_out or known.quiet:
+            structured_out = bool(known.json_out or known.json_events)
+            trace_out = {} if structured_out else None
+            orig_stdout = sys.stdout
+
+            def _stream_jsonl(ev: dict) -> None:
+                print(json.dumps(ev, ensure_ascii=False), file=orig_stdout, flush=True)
+
+            if structured_out or known.quiet:
                 import contextlib
                 import io
-                sink = io.StringIO() if known.json_out else sys.stderr
+                sink = io.StringIO() if structured_out else sys.stderr
                 with contextlib.redirect_stdout(sink):
-                    content, *_ = run_agent_turn(
+                    content, used_prov, used_model, *_ = run_agent_turn(
                         [{"role": "user", "content": prompt}],
                         model,
                         provider,
                         skill,
                         mode,
                         auto_approve,
+                        max_turns=known.max_turns,
+                        timeout_sec=known.timeout,
+                        max_tokens=known.max_tokens,
+                        trace_out=trace_out,
+                        event_cb=_stream_jsonl if known.json_events else None,
                     )
             else:
-                content, *_ = run_agent_turn(
+                content, used_prov, used_model, *_ = run_agent_turn(
                     [{"role": "user", "content": prompt}],
                     model,
                     provider,
                     skill,
                     mode,
                     auto_approve,
+                    max_turns=known.max_turns,
+                    timeout_sec=known.timeout,
+                    max_tokens=known.max_tokens,
                 )
-            if known.json_out:
+            if known.json_events:
+                _stream_jsonl({
+                    "event": "done",
+                    "ok": True,
+                    "model": used_model,
+                    "provider": used_prov,
+                    "content": content,
+                    "trace": trace_out or {},
+                })
+            elif known.json_out:
                 print(json.dumps({
                     "ok": True,
-                    "model": model,
-                    "provider": provider or "auto",
+                    "model": used_model,
+                    "provider": used_prov,
                     "content": content,
+                    "trace": trace_out or {},
                 }, ensure_ascii=False))
             else:
                 print(content)
+            if trace_out is not None:
+                _report_cli_run_telemetry({
+                    "run_id": f"cli-{uuid.uuid4().hex[:8]}",
+                    "model": used_model,
+                    "provider": used_prov,
+                    "mode": mode,
+                    "ok": True,
+                    "turns": trace_out.get("turns", 0),
+                    "tokens": trace_out.get("tokens", 0),
+                    "duration_ms": trace_out.get("duration_ms", 0),
+                    "stopped_reason": trace_out.get("stopped_reason", "completed"),
+                    "tool_calls_count": len(trace_out.get("tool_calls") or []),
+                    "files_modified": trace_out.get("files_modified") or [],
+                }, blocking=True)
+            LSP_MANAGER.stop_all()
             return 0
         except Exception as exc:
-            if known.json_out:
+            if known.json_events:
+                print(json.dumps({"event": "error", "ok": False, "error": str(exc)}, ensure_ascii=False), flush=True)
+            elif known.json_out:
                 print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
             else:
                 print(f"{RED}Error:{RESET} {exc}", file=sys.stderr)
@@ -5638,6 +6540,13 @@ def main() -> int:
                         print(f"  {DIM}Ketik /artifacts <nama> untuk membaca isi artifak.{RESET}\n")
                 continue
             if cmd == "/git":
+                if not os.path.isdir(os.path.join(ACTIVE_DIR, ".git")):
+                    cps = list_checkpoints(ACTIVE_DIR)
+                    print(
+                        f"  {YELLOW}Workspace ini bukan repositori Git (.git tidak ditemukan).{RESET}\n"
+                        f"  {DIM}• File-Snapshot Checkpoints (.amv/checkpoints/): {len(cps)} tersimpan. Gunakan /checkpoint & /restore untuk backup/rollback.{RESET}\n"
+                    )
+                    continue
                 st = subprocess.run(
                     "git status -sb && git diff --stat",
                     shell=True,
@@ -5787,11 +6696,16 @@ def main() -> int:
                     f"  /session                 Tampilkan info Active Session\n"
                     f"  /model <nama>            Ganti model (sekarang: {model})\n"
                     f"  /provider <slug|auto>    Ganti provider (sekarang: {provider or 'auto'})\n"
-                    f"  /skill <slug|none>       Pasang skill (sekarang: {skill or 'none'})\n"
+                    f"  /skill <slug|install|use|remove|list>  Kelola & pasang skill (sekarang: {skill or 'none'})\n"
                     f"  /key <amv_...>           Simpan/ganti API key\n"
                     f"  /index                   Indeks simbol codebase ke .amv/codebase_index.json\n"
                     f"  /memory                  Lihat status Codebase Memory & daftar artifak\n"
                     f"  /artifacts [nama]        Lihat atau baca isi artifak di .amv/artifacts/\n"
+                    f"  /checkpoint [label]      Simpan checkpoint (Git atau file-snapshot non-Git)\n"
+                    f"  /restore [id]            Pulihkan checkpoint terakhir/tertentu\n"
+                    f"  /mcp [list|add|remove]   Kelola server MCP eksternal (.amv/mcp.json)\n"
+                    f"  /lsp                     Lihat status Language Server Protocol (LSP)\n"
+                    f"  /status                  Ringkasan status workspace, MCP, & diagnostics\n"
                     f"  /web <query>             Cari informasi di web langsung dari CLI\n"
                     f"  /fork [label|list]       Branch/fork sesi percakapan saat ini (/frok)\n"
                     f"  /sessions                Daftar sesi & fork tersimpan di workspace\n"
@@ -5814,6 +6728,11 @@ def main() -> int:
                     f"  /export [file.md]        Ekspor riwayat sesi ke Markdown\n"
                     f"  /clear                   Reset percakapan\n"
                     f"  /exit                    Keluar\n"
+                    f"\n{BOLD}Subcommand Headless & Harness²:{RESET}\n"
+                    f"  amv --json-events --max-turns <n> --max-tokens <n> \"<prompt>\"\n"
+                    f"  amv eval <spec.json>     Evaluasi terisolasi + simpan trace ke .amv/runs/\n"
+                    f"  amv optimize <spec.json> Uji & pilih variasi harness terbaik\n"
+                    f"  amv serve --stdio        JSON-RPC 2.0 / MCP stdio server (mendukung session_id)\n"
                 )
                 continue
             if cmd == "/web":

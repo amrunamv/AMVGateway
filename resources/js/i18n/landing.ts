@@ -130,12 +130,19 @@ export const TRANSLATIONS: Record<
     }
 > = {
     id: {
-        nav: { docs: 'Dokumentasi', console: 'Console', cli: 'AMV CLI', pricing: 'Harga', faq: 'FAQ', sitemap: 'Sitemap' },
+        nav: {
+            docs: 'Dokumentasi',
+            console: 'Console',
+            cli: 'AMV CLI',
+            pricing: 'Harga',
+            faq: 'FAQ',
+            sitemap: 'Sitemap',
+        },
         hero: {
             titleStart: 'Satu AI Gateway untuk ',
             titleAccent: 'Semua Model',
             subtitlePre:
-                'Arahkan seluruh permintaan LLM—dari OpenAI, Gemini, Claude, hingga Ollama—melalui satu endpoint /api/v1/chat/completions. Dibangun dengan Rust untuk latensi minimal, priority auto-fallback 429/5xx, SSE streaming, dan response caching',
+                'Arahkan seluruh permintaan LLM, dari OpenAI, Gemini, Claude, hingga Ollama, melalui satu endpoint /api/v1/chat/completions. Dibangun dengan Rust untuk latensi minimal, priority auto-fallback 429/5xx, SSE streaming, dan response caching',
             subtitlePost: '.',
             cliCardTitle: 'Install AMV CLI (Untuk Terminal Anda)',
             copy: 'Salin',
@@ -170,7 +177,7 @@ export const TRANSLATIONS: Record<
             subtitle: 'Rutekan permintaan ke berbagai model cloud maupun lokal dari satu endpoint terpadu.',
         },
         quickstart: {
-            title: 'Quick Start — OpenAI SDK Compatible',
+            title: 'Quick Start: OpenAI SDK Compatible',
             subtitlePre: 'Arahkan klien OpenAI Anda ke ',
             subtitlePost: ' dan ganti model kapan saja tanpa mengubah kode aplikasi.',
         },
@@ -195,7 +202,8 @@ export const TRANSLATIONS: Record<
                 },
             ],
             mascotTitle: 'Siap Jalankan Gateway AI Anda?',
-            mascotDesc: 'Kelola 42+ provider, Combo Chains, plugin RTK, dan pantau routing tree 4-tahap secara realtime di Console.',
+            mascotDesc:
+                'Kelola 42+ provider, Combo Chains, plugin RTK, dan pantau routing tree 4-tahap secara realtime di Console.',
             mascotCta: 'Masuk ke Console',
         },
         faq: {
@@ -226,7 +234,7 @@ export const TRANSLATIONS: Record<
         },
         cliAgent: {
             badge: 'AMV Coding Agent CLI v3.1.0',
-            title: 'Terminal Coding Agent Lengkap — Setara Antigravity & Claude Code',
+            title: 'Terminal Coding Agent Lengkap untuk Workflow Harian Anda',
             subtitle:
                 'Jalankan `amv` (`--tui` Pure-ANSI atau REPL) dengan Mode Engine Hybrid/Standalone (`--hybrid` / `--standalone`), 32 Tools (0 duplikat), Parallel Swarm, Worktree, `/benchmark`, `/fix`, dan `/review`.',
             items: [
@@ -327,7 +335,7 @@ export const TRANSLATIONS: Record<
                 cta: 'Hubungi AMV Studio',
             },
             qris: {
-                title: 'Pembayaran QRIS — Hosted BYOK Pro',
+                title: 'Pembayaran QRIS: Hosted BYOK Pro',
                 subtitle:
                     'Aktivasi manual tanpa biaya payment gateway. Gunakan rincian merchant resmi QRIS di bawah ini:',
                 amountLabel: 'Nominal Paket',
@@ -342,7 +350,7 @@ export const TRANSLATIONS: Record<
                 copiedNmid: 'NMID Tersalin!',
                 stepsTitle: 'Cara Pembayaran & Aktivasi',
                 steps: [
-                    'Lakukan pembayaran QRIS sebesar Rp 49.000 ke merchant AMVSD (NMID: ID1026520211099 — DANA) melalui aplikasi e-wallet atau mobile banking Anda.',
+                    'Lakukan pembayaran QRIS sebesar Rp 49.000 ke merchant AMVSD (NMID: ID1026520211099, DANA) melalui aplikasi e-wallet atau mobile banking Anda.',
                     'Simpan bukti transaksi (ID Transaksi / tangkapan layar).',
                     'Klik tombol di bawah untuk mengirim bukti pembayaran & email akun Console Anda ke WhatsApp 0813-9178-2567 agar paket Hosted BYOK Pro segera diaktifkan.',
                 ],
@@ -368,7 +376,7 @@ export const TRANSLATIONS: Record<
             titleStart: 'One AI Gateway for ',
             titleAccent: 'Every Model',
             subtitlePre:
-                'Route every LLM request—from OpenAI, Gemini, Claude, to Ollama—through a single /api/v1/chat/completions endpoint. Built in Rust for minimal latency, 429/5xx priority auto-fallback, SSE streaming, and response caching',
+                'Route every LLM request, from OpenAI, Gemini, Claude, to Ollama, through a single /api/v1/chat/completions endpoint. Built in Rust for minimal latency, 429/5xx priority auto-fallback, SSE streaming, and response caching',
             subtitlePost: '.',
             cliCardTitle: 'Install AMV CLI (For Your Terminal)',
             copy: 'Copy',
@@ -400,10 +408,10 @@ export const TRANSLATIONS: Record<
         },
         providers: {
             title: '42+ Supported AI Providers',
-            subtitle: 'Route seamlessly across cloud and local AI models from one unified endpoint.',
+            subtitle: 'Route reliably across cloud and local AI models from one unified endpoint.',
         },
         quickstart: {
-            title: 'Quick Start — OpenAI SDK Compatible',
+            title: 'Quick Start: OpenAI SDK Compatible',
             subtitlePre: 'Point any OpenAI client to ',
             subtitlePost: ' and switch models anytime without changing your application code.',
         },
@@ -459,7 +467,7 @@ export const TRANSLATIONS: Record<
         },
         cliAgent: {
             badge: 'AMV Coding Agent CLI v3.1.0',
-            title: 'Full Terminal Coding Agent — On Par with Antigravity & Claude Code',
+            title: 'Full Terminal Coding Agent for Daily Engineering Workflows',
             subtitle:
                 'Run `amv` (Pure-ANSI `--tui` or REPL) with Hybrid/Standalone Engine (`--hybrid` / `--standalone`), 32 zero-duplicate tools, Parallel Swarm, Worktree, `/benchmark`, `/fix`, and `/review`.',
             items: [
@@ -560,7 +568,7 @@ export const TRANSLATIONS: Record<
                 cta: 'Contact AMV Studio',
             },
             qris: {
-                title: 'QRIS Payment — Hosted BYOK Pro',
+                title: 'QRIS Payment: Hosted BYOK Pro',
                 subtitle:
                     'Direct manual activation without payment gateway overhead. Use the official QRIS merchant details below:',
                 amountLabel: 'Plan Amount',
@@ -575,7 +583,7 @@ export const TRANSLATIONS: Record<
                 copiedNmid: 'NMID Copied!',
                 stepsTitle: 'Payment & Activation Steps',
                 steps: [
-                    'Pay Rp 49.000 via QRIS to merchant AMVSD (NMID: ID1026520211099 — DANA) using your Indonesian e-wallet or mobile banking app.',
+                    'Pay Rp 49.000 via QRIS to merchant AMVSD (NMID: ID1026520211099, DANA) using your Indonesian e-wallet or mobile banking app.',
                     'Save your transaction receipt (Transaction ID / screenshot).',
                     'Click the button below to send your payment proof & Console account email to WhatsApp 0813-9178-2567 to activate Hosted BYOK Pro.',
                 ],
@@ -636,7 +644,7 @@ export const TRANSLATIONS: Record<
             subtitle: '通过单一统一接口无缝路由云端与本地大模型。',
         },
         quickstart: {
-            title: '快速开始 — 兼容 OpenAI SDK',
+            title: '快速开始：兼容 OpenAI SDK',
             subtitlePre: '只需将任何 OpenAI 客户端的 Base URL 指向 ',
             subtitlePost: '，即可随时切换模型而无需修改业务代码。',
         },
@@ -692,7 +700,7 @@ export const TRANSLATIONS: Record<
         },
         cliAgent: {
             badge: 'AMV Coding Agent CLI v3.0.0',
-            title: '全功能终端编程助手 — 全面超越行业标准',
+            title: '全功能终端编程助手',
             subtitle:
                 '支持轻量 REPL 与全屏 `--tui` 模式，内置持久 LSP、代码知识图谱、后台任务 `/jobs`、Git 检查点、`@image` 视觉与网关同步。',
             items: [
@@ -792,7 +800,7 @@ export const TRANSLATIONS: Record<
                 cta: '联系 AMV Studio',
             },
             qris: {
-                title: 'QRIS 支付 — 托管云 BYOK Pro',
+                title: 'QRIS 支付：托管云 BYOK Pro',
                 subtitle: '无需第三方支付网关手续费，请使用以下官方 QRIS 商户信息完成付款：',
                 amountLabel: '套餐金额',
                 amountValue: 'Rp 49.000 / 月',
@@ -806,7 +814,7 @@ export const TRANSLATIONS: Record<
                 copiedNmid: '已复制 NMID!',
                 stepsTitle: '支付与开通步骤',
                 steps: [
-                    '使用印尼电子钱包或手机银行通过 QRIS 向商户 AMVSD（NMID: ID1026520211099 — DANA）支付 Rp 49.000。',
+                    '使用印尼电子钱包或手机银行通过 QRIS 向商户 AMVSD（NMID: ID1026520211099，DANA）支付 Rp 49.000。',
                     '保存支付凭证（交易单号或截图）。',
                     '点击下方按钮将付款凭证和控制台账号邮箱发送至 WhatsApp 0813-9178-2567，即可开通 Hosted BYOK Pro。',
                 ],
