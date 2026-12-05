@@ -42,7 +42,7 @@ if os.name == "nt":
 
 CONFIG_PATH = os.path.expanduser("~/.config/amv/config.json")
 GLOBAL_SKILLS_DIR = os.path.expanduser("~/.config/amv/skills")
-CLI_VERSION = "3.2.0"
+CLI_VERSION = "3.3.0"
 CLI_CHANGELOG = [
     ("2.6.0", "2026-12-04", [
         "MCP Client (.amv/mcp.json & /mcp) untuk koneksi server MCP eksternal (stdio JSON-RPC)",
@@ -141,7 +141,102 @@ SUBAGENT_REGISTRY: dict[str, dict] = {}
 SUBAGENT_RUNS: list[dict] = []
 SUBAGENT_SESSIONS: dict[str, dict] = {}
 SWARM_BOARD: dict = {"title": "", "workers": {}, "messages": []}
+WAKEUP_QUEUE: list[dict] = []
+_WAKEUP_LOCK = threading.Lock()
+_ACTIVE_DIR_LOCAL = threading.local()
 SCHEDULED_TASKS: dict[str, dict] = {}
+
+
+def get_active_dir() -> str:
+    return getattr(_ACTIVE_DIR_LOCAL, "path", None) or ACTIVE_DIR
+
+
+def _push_wakeup(sender: str, kind: str, summary: str) -> None:
+    with _WAKEUP_LOCK:
+        WAKEUP_QUEUE.append({"sender": sender, "kind": kind, "summary": summary[:600]})
+
+
+def _drain_wakeups() -> list[dict]:
+    with _WAKEUP_LOCK:
+        if not WAKEUP_QUEUE:
+            return []
+        items = list(WAKEUP_QUEUE)
+        WAKEUP_QUEUE.clear()
+        return items
+
+
+def _orchestration_state_path(root: str) -> str:
+    return os.path.join(sessions_dir_for(root), "orchestration.json")
+
+
+def _save_orchestration_state(root: str) -> None:
+    try:
+        os.makedirs(sessions_dir_for(root), exist_ok=True)
+        payload = {
+            "subagent_sessions": {
+                sid: {
+                    "id": s["id"],
+                    "role": s.get("role", ""),
+                    "mode": s.get("mode", "plan"),
+                    "model": s.get("model", "auto"),
+                    "provider": s.get("provider", ""),
+                    "workspace": s.get("workspace", ""),
+                    "status": "stopped" if s.get("status") == "running" else s.get("status", "idle"),
+                    "result": s.get("result", ""),
+                    "history": s.get("history", [])[-20:],
+                }
+                for sid, s in SUBAGENT_SESSIONS.items()
+            },
+            "swarm": {
+                "title": SWARM_BOARD.get("title", ""),
+                "messages": SWARM_BOARD.get("messages", [])[-30:],
+                "workers": {
+                    wn: {
+                        "name": w["name"],
+                        "role": w.get("role", wn),
+                        "mode": w.get("mode", "agent"),
+                        "model": w.get("model", "auto"),
+                        "provider": w.get("provider", ""),
+                        "workspace": w.get("workspace", ""),
+                        "worktree_name": w.get("worktree_name", ""),
+                        "status": "stopped" if w.get("status") == "working" else w.get("status", "waiting"),
+                        "result": w.get("result", ""),
+                        "history": w.get("history", [])[-20:],
+                    }
+                    for wn, w in SWARM_BOARD.get("workers", {}).items()
+                },
+            },
+        }
+        with open(_orchestration_state_path(root), "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _load_orchestration_state(root: str) -> None:
+    p = _orchestration_state_path(root)
+    if not os.path.isfile(p):
+        return
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        for sid, s in (data.get("subagent_sessions") or {}).items():
+            if sid not in SUBAGENT_SESSIONS and isinstance(s, dict):
+                s_copy = dict(s)
+                s_copy["cancel_event"] = threading.Event()
+                SUBAGENT_SESSIONS[sid] = s_copy
+        sw = data.get("swarm") or {}
+        if not SWARM_BOARD.get("title") and sw.get("title"):
+            SWARM_BOARD["title"] = sw["title"]
+        if not SWARM_BOARD.get("messages") and isinstance(sw.get("messages"), list):
+            SWARM_BOARD["messages"].extend(sw["messages"])
+        for wn, w in (sw.get("workers") or {}).items():
+            if wn not in SWARM_BOARD["workers"] and isinstance(w, dict):
+                w_copy = dict(w)
+                w_copy["cancel_event"] = threading.Event()
+                SWARM_BOARD["workers"][wn] = w_copy
+    except Exception:
+        pass
 EXTRA_ALLOWED_DIRS: list[str] = []
 ENGINE_MODE = (os.environ.get("AMV_ENGINE") or _cfg.get("engine_mode") or "hybrid").strip().lower()
 if ENGINE_MODE not in ("gateway", "local", "hybrid"):
@@ -1255,6 +1350,7 @@ READ_TOOLS = [
                     "role": {"type": "string", "description": "Optional role label"},
                     "conversation_id": {"type": "string", "description": "Optional existing subagent conversation_id to resume"},
                     "background": {"type": "boolean", "description": "Run asynchronously in background and return conversation_id immediately"},
+                    "workspace": {"type": "string", "enum": ["inherit", "share", "branch"], "description": "Workspace mode: inherit (default) or share/branch isolated git worktree"},
                 },
                 "required": ["prompt"],
             },
@@ -1465,6 +1561,7 @@ WRITE_TOOLS = [
                     "title": {"type": "string", "description": "Swarm title (for title)"},
                     "model": {"type": "string", "description": "Optional model override"},
                     "mode": {"type": "string", "enum": ["plan", "agent"], "description": "Worker mode (default 'agent')"},
+                    "workspace": {"type": "string", "enum": ["inherit", "share", "branch"], "description": "Workspace isolation: inherit (default) or share/branch git worktree"},
                 },
                 "required": ["action"],
             },
@@ -1655,7 +1752,8 @@ def _validate_public_http_url(url: str) -> str | None:
 
 
 def safe_workspace_path(rel_path: str) -> str:
-    root = os.path.realpath(ACTIVE_DIR)
+    base_dir = get_active_dir()
+    root = os.path.realpath(base_dir)
     raw = os.path.expanduser(rel_path or ".")
     target = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(root, raw))
     if target == root or target.startswith(root + os.sep):
@@ -1664,7 +1762,7 @@ def safe_workspace_path(rel_path: str) -> str:
         eroot = os.path.realpath(extra)
         if target == eroot or target.startswith(eroot + os.sep):
             return target
-    raise ValueError(f"Akses ditolak di luar workspace ({ACTIVE_DIR}): {rel_path}")
+    raise ValueError(f"Akses ditolak di luar workspace ({base_dir}): {rel_path}")
 
 
 def _strip_html(text: str) -> str:
@@ -2638,6 +2736,42 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 head_b = bf.read(4096)
             if b"\x00" in head_b:
                 sz = os.path.getsize(fp)
+                ext = os.path.splitext(fp)[1].lower()
+                if ext == ".pdf":
+                    pdf_txt = ""
+                    try:
+                        p_pdf = subprocess.run(["pdftotext", fp, "-"], capture_output=True, text=True, timeout=15)
+                        if p_pdf.returncode == 0 and p_pdf.stdout.strip():
+                            pdf_txt = p_pdf.stdout.strip()
+                    except Exception:
+                        pass
+                    if not pdf_txt:
+                        try:
+                            import pypdf  # type: ignore
+                            reader = pypdf.PdfReader(fp)
+                            pdf_txt = "\n".join((pg.extract_text() or "") for pg in reader.pages[:20]).strip()
+                        except Exception:
+                            pass
+                    if pdf_txt:
+                        lines_pdf = pdf_txt.splitlines()
+                        start = max(1, int(args.get("start_line", 1)))
+                        end = min(len(lines_pdf), int(args.get("end_line", min(len(lines_pdf), start + 249))))
+                        snip_pdf = "\n".join(f"{i}: {lines_pdf[i - 1]}" for i in range(start, end + 1))
+                        print(f"  {DIM}• read_file({args.get('path')} -> PDF {len(lines_pdf)} baris){RESET}")
+                        return snip_pdf or "(PDF tanpa teks)", auto_approve
+                if ext in (".mp3", ".wav", ".m4a", ".ogg", ".flac", ".mp4", ".webm", ".mov", ".mkv"):
+                    dur_info = ""
+                    try:
+                        p_ff = subprocess.run(
+                            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", fp],
+                            capture_output=True, text=True, timeout=8,
+                        )
+                        if p_ff.returncode == 0 and p_ff.stdout.strip():
+                            dur_info = f", durasi={float(p_ff.stdout.strip()):.1f}s"
+                    except Exception:
+                        pass
+                    print(f"  {DIM}• read_file({args.get('path')} -> media {sz} bytes{dur_info}){RESET}")
+                    return f"[File media {ext}: {args.get('path')} ({sz:,} bytes{dur_info})]", auto_approve
                 print(f"  {DIM}• read_file({args.get('path')} -> binary {sz} bytes){RESET}")
                 return f"[File biner: {args.get('path')} ({sz:,} bytes) — tidak dapat dibaca sebagai teks]", auto_approve
             READ_FILES_CACHE.add(fp)
@@ -2967,19 +3101,24 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             if mode == "plan" or sub_mode not in ("plan", "agent"):
                 sub_mode = "plan"
             print(f"  {INDIGO}▸ delegate_task ({role_lbl} · {sub_mode}): {sub_prompt[:70]}{RESET}")
-            _SUBAGENT_DEPTH += 1
-            prev_streamed = _STREAMED_TO_STDOUT
             sub_model = str(args.get("model") or _ACTIVE_TURN_CTX.get("model") or _cfg.get("model") or "auto")
             sub_prov = str(args.get("provider") or _ACTIVE_TURN_CTX.get("provider") or _cfg.get("provider") or "")
             cid = str(args.get("conversation_id") or "").strip() or f"sub-{uuid.uuid4().hex[:8]}"
+            ws_mode = str(args.get("workspace") or "inherit").lower()
             sess = SUBAGENT_SESSIONS.get(cid)
             if sess is None:
+                sub_ws = ""
+                if ws_mode in ("share", "branch"):
+                    ok_w, wt_res = manage_worktree("create", f"sub-{cid}", ACTIVE_DIR)
+                    if ok_w and os.path.isdir(wt_res):
+                        sub_ws = wt_res
                 sess = {
                     "id": cid,
                     "role": role_lbl,
                     "mode": sub_mode,
                     "model": sub_model,
                     "provider": sub_prov,
+                    "workspace": sub_ws,
                     "history": [],
                     "status": "idle",
                     "result": "",
@@ -3004,24 +3143,33 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                             auto_approve,
                             max_turns=25,
                             cancel_event=sess["cancel_event"] if is_bg else parent_cancel,
+                            work_dir=sess.get("workspace") or None,
                         )
                     sess["result"] = out_txt[:6000]
                     sess["status"] = "done"
+                    if is_bg:
+                        _push_wakeup(cid, "subagent", sess["result"])
+                    _save_orchestration_state(ACTIVE_DIR)
                     return sess["result"]
                 except Exception as exc_s:
                     sess["result"] = f"Error subagent: {exc_s}"
                     sess["status"] = "error"
+                    if is_bg:
+                        _push_wakeup(cid, "subagent_error", sess["result"])
+                    _save_orchestration_state(ACTIVE_DIR)
                     return sess["result"]
 
             _SUBAGENT_DEPTH += 1
             prev_streamed = _STREAMED_TO_STDOUT
             try:
                 SUBAGENT_RUNS.append({"id": cid, "role": role_lbl, "mode": sub_mode, "prompt": str(args.get("prompt") or "")[:80]})
+                _save_orchestration_state(ACTIVE_DIR)
                 if is_bg:
                     th = threading.Thread(target=_exec_subagent, daemon=True)
                     sess["thread"] = th
                     th.start()
-                    return f"[Subagent started in background | conversation_id={cid} | role={role_lbl} | mode={sub_mode}]", auto_approve
+                    ws_note = f" | workspace={sess['workspace']}" if sess.get("workspace") else ""
+                    return f"[Subagent started in background | conversation_id={cid} | role={role_lbl} | mode={sub_mode}{ws_note}]", auto_approve
                 sub_content = _exec_subagent()
                 return f"[conversation_id={cid}]\n{sub_content}", auto_approve
             finally:
@@ -3057,11 +3205,15 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                             auto_approve,
                             max_turns=25,
                             cancel_event=target_sess.get("cancel_event"),
+                            work_dir=target_sess.get("workspace") or None,
                         )
                     target_sess["result"] = out_r[:6000]
                     target_sess["status"] = "done"
                     if recipient in SWARM_BOARD["workers"]:
                         SWARM_BOARD["messages"].append({"from": recipient, "to": "coordinator", "text": out_r[:500]})
+                    if not wait_reply:
+                        _push_wakeup(recipient, "message_reply", target_sess["result"])
+                    _save_orchestration_state(ACTIVE_DIR)
                     return target_sess["result"]
                 except Exception as exc_r:
                     target_sess["result"] = f"Error: {exc_r}"
@@ -3141,13 +3293,17 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                     return f"Worker tidak ditemukan: {wname}", auto_approve
                 if w.get("cancel_event"):
                     w["cancel_event"].set()
+                if w.get("worktree_name"):
+                    manage_worktree("remove", w["worktree_name"], ACTIVE_DIR)
                 w["status"] = "killed"
+                _save_orchestration_state(ACTIVE_DIR)
                 return f"Worker '{wname}' dihentikan.", auto_approve
             if act == "post":
                 msg_b = str(args.get("message") or "").strip()
                 if not msg_b:
                     return "Error: message kosong.", auto_approve
                 SWARM_BOARD["messages"].append({"from": "coordinator", "to": "all", "text": msg_b})
+                _save_orchestration_state(ACTIVE_DIR)
                 return f"Pesan diposting ke Swarm Board ({len(SWARM_BOARD['messages'])} total).", auto_approve
             if act == "add":
                 wname = str(args.get("name") or f"worker-{len(SWARM_BOARD['workers']) + 1}").strip()
@@ -3159,12 +3315,24 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                     wmode = "plan"
                 wmodel = str(args.get("model") or _ACTIVE_TURN_CTX.get("model") or _cfg.get("model") or "auto")
                 wprov = str(_ACTIVE_TURN_CTX.get("provider") or _cfg.get("provider") or "")
+                ws_mode = str(args.get("workspace") or "inherit").lower()
+                w_ws = ""
+                wt_lbl = ""
+                if ws_mode in ("share", "branch"):
+                    wt_lbl = f"swarm-{wname}"
+                    ok_w, wt_res = manage_worktree("create", wt_lbl, ACTIVE_DIR)
+                    if ok_w and os.path.isdir(wt_res):
+                        w_ws = wt_res
+                    else:
+                        wt_lbl = ""
                 worker = {
                     "name": wname,
                     "role": wname,
                     "mode": wmode,
                     "model": wmodel,
                     "provider": wprov,
+                    "workspace": w_ws,
+                    "worktree_name": wt_lbl,
                     "history": [{"role": "user", "content": brief}],
                     "status": "working",
                     "result": "",
@@ -3172,6 +3340,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 }
                 SWARM_BOARD["workers"][wname] = worker
                 SWARM_BOARD["messages"].append({"from": "coordinator", "to": wname, "text": brief})
+                _save_orchestration_state(ACTIVE_DIR)
 
                 def _run_worker():
                     import contextlib
@@ -3180,16 +3349,22 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                             out_w, *_ = run_agent_turn(
                                 worker["history"], wmodel, wprov, "", wmode, auto_approve,
                                 max_turns=25, cancel_event=worker["cancel_event"],
+                                work_dir=w_ws or None, enable_wakeup=False,
                             )
                         worker["result"] = out_w[:6000]
                         worker["status"] = "waiting"
                         SWARM_BOARD["messages"].append({"from": wname, "to": "coordinator", "text": out_w[:400]})
+                        _push_wakeup(wname, "swarm_worker", worker["result"])
+                        _save_orchestration_state(ACTIVE_DIR)
                     except Exception as exc_w:
                         worker["result"] = f"Error: {exc_w}"
                         worker["status"] = "error"
+                        _push_wakeup(wname, "swarm_error", worker["result"])
+                        _save_orchestration_state(ACTIVE_DIR)
 
                 threading.Thread(target=_run_worker, daemon=True).start()
-                return f"Worker '{wname}' ditambahkan ke Swarm Board (status: working).", auto_approve
+                ws_note = f", workspace={w_ws}" if w_ws else ""
+                return f"Worker '{wname}' ditambahkan ke Swarm Board (status: working{ws_note}).", auto_approve
             # status
             title_s = SWARM_BOARD["title"] or "(untitled)"
             out_lines = [f"Swarm: {title_s} | Workers: {len(SWARM_BOARD['workers'])}"]
@@ -3443,13 +3618,14 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 job = start_background_job(cmd, ACTIVE_DIR)
                 print(f"  {CYAN}• background job {job['id']} (pid={job['pid']}): {cmd}{RESET}")
                 return f"Background job dimulai: id={job['id']} pid={job['pid']} log={job['log_path']}", auto_approve
+            cur_cwd = get_active_dir()
             cmd_timeout = max(10, min(300, int(args.get("timeout_seconds") or 120)))
-            print(f"  {CYAN}⚡ run_command ({os.path.basename(ACTIVE_DIR)}): {cmd}{RESET}")
+            print(f"  {CYAN}⚡ run_command ({os.path.basename(cur_cwd)}): {cmd}{RESET}")
             try:
                 proc = subprocess.run(
                     cmd,
                     shell=True,
-                    cwd=ACTIVE_DIR,
+                    cwd=cur_cwd,
                     capture_output=True,
                     text=True,
                     timeout=cmd_timeout,
@@ -4320,10 +4496,43 @@ def run_agent_turn(
     trace_out: dict | None = None,
     event_cb=None,
     cancel_event=None,
+    work_dir: str | None = None,
+    enable_wakeup: bool = True,
+):
+    prev_local_dir = getattr(_ACTIVE_DIR_LOCAL, "path", None)
+    if work_dir:
+        _ACTIVE_DIR_LOCAL.path = work_dir
+    try:
+        return _run_agent_turn_impl(
+            history, model, provider, skill, mode, auto_approve,
+            max_turns=max_turns, timeout_sec=timeout_sec, max_tokens=max_tokens,
+            trace_out=trace_out, event_cb=event_cb, cancel_event=cancel_event,
+            enable_wakeup=enable_wakeup,
+        )
+    finally:
+        _ACTIVE_DIR_LOCAL.path = prev_local_dir
+
+
+def _run_agent_turn_impl(
+    history: list,
+    model: str,
+    provider: str,
+    skill: str,
+    mode: str,
+    auto_approve: bool,
+    max_turns: int | None = None,
+    timeout_sec: float | None = None,
+    max_tokens: int | None = None,
+    trace_out: dict | None = None,
+    event_cb=None,
+    cancel_event=None,
+    enable_wakeup: bool = True,
 ):
     global CURRENT_TURN_ID, _STREAMED_TO_STDOUT, _LAST_USER_PROMPT
     CURRENT_TURN_ID += 1
     _STREAMED_TO_STDOUT = False
+    if _SUBAGENT_DEPTH == 0 and not SUBAGENT_SESSIONS and not SWARM_BOARD["workers"]:
+        _load_orchestration_state(ACTIVE_DIR)
     _LAST_USER_PROMPT = next(
         (str(m.get("content") or "") for m in reversed(history) if m.get("role") == "user" and isinstance(m.get("content"), str)),
         "",
@@ -4563,6 +4772,16 @@ def run_agent_turn(
                     ),
                 })
                 continue
+            if enable_wakeup and _SUBAGENT_DEPTH == 0 and step_idx < turn_limit:
+                wakeups = _drain_wakeups()
+                if wakeups:
+                    history.append({"role": "assistant", "content": content})
+                    w_lines = "\n".join(f"- [{w['kind']}] {w['sender']}: {w['summary']}" for w in wakeups)
+                    history.append({
+                        "role": "user",
+                        "content": f"[System Wakeup Notification]\nTugas background selesai:\n{w_lines}\nTinjau hasil di atas dan lanjutkan langkah berikutnya.",
+                    })
+                    continue
             history.append({"role": "assistant", "content": content})
             _finalize_trace("completed")
             return content, used_prov, used_model, cache, total_ms, total_tokens, auto_approve

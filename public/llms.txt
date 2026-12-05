@@ -2,22 +2,22 @@
 
 > Self-hosted, OpenAI-compatible Unified AI Gateway and Model Router built in Rust by PT AMV Studio Development (Pekalongan, Indonesia). Routes requests across 42+ cloud and local LLM providers with Consumer Subscription OAuth (Codex, Claude, Copilot, OpenRouter PKCE), RTK Token Saver compression, Model Combo Chains, priority auto-fallback (402/429/5xx), OpenAI Responses & Anthropic Messages API compatibility, native SSE streaming, response caching, multi-key rotation, per-key RBAC, unlimited/custom daily token quotas, and real-time USD cost tracking.
 
-AMVGateway exposes unified `/api/v1/chat/completions`, `/api/v1/responses`, `/api/v1/messages`, and `/api/v1/embeddings` endpoints, plus the `amv` Coding Agent CLI (`v3.2.0`) featuring a Pure-ANSI TUI, live token streaming, AGENT/PLAN/CHAT modes, LSP diagnostics, Codebase Knowledge Graph, live web search, skill sync, and lifecycle hooks.
+AMVGateway exposes unified `/api/v1/chat/completions`, `/api/v1/responses`, `/api/v1/messages`, and `/api/v1/embeddings` endpoints, plus the `amv` Coding Agent CLI (`v3.3.0`) featuring a Pure-ANSI TUI, live token streaming, AGENT/PLAN/CHAT modes, LSP diagnostics, Codebase Knowledge Graph, live web search, skill sync, and lifecycle hooks.
 
 ## Documentation
 
 - [Homepage (Indonesian / Default)](https://ai.amvsd.id/): Overview, 42+ supported providers, quickstart snippets, and FAQ (`id-ID`).
-- [Homepage (English)](https://ai.amvsd.id/?lang=en): Full English landing page, Hybrid/Standalone AMV CLI v3.2.0 overview, and FAQ (`en-US`).
-- [Homepage (Simplified Chinese)](https://ai.amvsd.id/?lang=zh): 简体中文首页、42+ AI 提供商路由与 AMV CLI v3.2.0 介绍 (`zh-CN`).
+- [Homepage (English)](https://ai.amvsd.id/?lang=en): Full English landing page, Hybrid/Standalone AMV CLI v3.3.0 overview, and FAQ (`en-US`).
+- [Homepage (Simplified Chinese)](https://ai.amvsd.id/?lang=zh): 简体中文首页、42+ AI 提供商路由与 AMV CLI v3.3.0 介绍 (`zh-CN`).
 - [API & CLI Documentation](https://ai.amvsd.id/docs): Complete guide for REST API, OpenAI SDK & Claude Code integration, Combo Chains, OpenRouter 1-Click PKCE OAuth, plugins, `SKILL.md`, and `amv` CLI commands.
 - [HTML Sitemap](https://ai.amvsd.id/sitemap): Structured navigation directory of all pages, sections, and public endpoints.
 - [Full LLM Context](https://ai.amvsd.id/llms-full.txt): Extended technical specification, endpoint schemas, 42+ provider slugs, and CLI reference.
 
 ## Multi-Language Support (ID / EN / ZH)
 
-- **Indonesian (`id-ID`):** `https://ai.amvsd.id/` — Unified AI Gateway open-source berbasis Rust untuk 42+ provider AI dan AMV Coding Agent CLI v3.2.0 dengan Hybrid/Standalone Engine (`--hybrid`, `--standalone`, `/engine`) serta 32 tool tanpa duplikasi.
-- **English (`en-US`):** `https://ai.amvsd.id/?lang=en` — Open-source Rust Unified AI Gateway & Model Router for 42+ AI providers and AMV Coding Agent CLI v3.2.0 with Hybrid/Standalone Engine and 32 zero-duplicate tools.
-- **Simplified Chinese (`zh-CN`):** `https://ai.amvsd.id/?lang=zh` — 基于 Rust 的开源统一 AI 网关与模型路由器，支持 42+ AI 提供商与 AMV 编程代理 CLI v3.2.0（混合/独立引擎与 32 个零重复工具）。
+- **Indonesian (`id-ID`):** `https://ai.amvsd.id/` — Unified AI Gateway open-source berbasis Rust untuk 42+ provider AI dan AMV Coding Agent CLI v3.3.0 dengan Hybrid/Standalone Engine (`--hybrid`, `--standalone`, `/engine`) serta 32 tool tanpa duplikasi.
+- **English (`en-US`):** `https://ai.amvsd.id/?lang=en` — Open-source Rust Unified AI Gateway & Model Router for 42+ AI providers and AMV Coding Agent CLI v3.3.0 with Hybrid/Standalone Engine and 32 zero-duplicate tools.
+- **Simplified Chinese (`zh-CN`):** `https://ai.amvsd.id/?lang=zh` — 基于 Rust 的开源统一 AI 网关与模型路由器，支持 42+ AI 提供商与 AMV 编程代理 CLI v3.3.0（混合/独立引擎与 32 个零重复工具）。
 
 ## API & Discovery
 
@@ -28,13 +28,13 @@ AMVGateway exposes unified `/api/v1/chat/completions`, `/api/v1/responses`, `/ap
 
 ## Installers
 
-- [AMV CLI Installer (Linux/macOS)](https://ai.amvsd.id/install-cli.sh): Shell script to install `amv` Coding Agent CLI (`v3.2.0`).
-- [AMV CLI Installer (Windows PowerShell)](https://ai.amvsd.id/install-cli.ps1): PowerShell script to install `amv` Coding Agent CLI (`v3.2.0`).
+- [AMV CLI Installer (Linux/macOS)](https://ai.amvsd.id/install-cli.sh): Shell script to install `amv` Coding Agent CLI (`v3.3.0`).
+- [AMV CLI Installer (Windows PowerShell)](https://ai.amvsd.id/install-cli.ps1): PowerShell script to install `amv` Coding Agent CLI (`v3.3.0`).
 - [AMVGateway Server Installer (Linux/macOS)](https://ai.amvsd.id/install.sh): Self-hosted server installation script.
 
 ## Pricing & Deployment Options
 
-- **Self-Hosted BYOK (MIT License)**: `Rp 0` (Free & Open-Source). Deploy on your own VPS or local machine via `install.sh`, Docker, or Cargo with 42+ providers, AMV CLI `v3.2.0`, Combo Chains, and 429/5xx auto-fallback.
+- **Self-Hosted BYOK (MIT License)**: `Rp 0` (Free & Open-Source). Deploy on your own VPS or local machine via `install.sh`, Docker, or Cargo with 42+ providers, AMV CLI `v3.3.0`, Combo Chains, and 429/5xx auto-fallback.
 - **Hosted Cloud BYOK Pro**: `Rp 49.000 / month` (via QRIS AMVSD, NMID `ID1026520211099`). Managed 24/7 endpoint at `https://ai.amvsd.id/api/v1` with Consumer OAuth auto-refresh, RTK Token Saver, Response Cache, multi-key RBAC, and real-time cost tracking.
 - **On-Premise & Enterprise**: Custom B2B/AMC contract by PT AMV Studio Development (private hardening, PII masking, audit log, local vLLM/Ollama integration, priority SLA).
 

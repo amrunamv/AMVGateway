@@ -95,7 +95,7 @@ class AmvCliTests(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("3.2.0", proc.stdout)
+        self.assertIn("3.3.0", proc.stdout)
 
     def test_dangerous_command_guard(self):
         self.assertIsNotNone(self.cli._is_dangerous_command("rm -rf /"))
@@ -1169,6 +1169,56 @@ class AmvCliTests(unittest.TestCase):
             self.cli.BASE_URL = old_base
             self.cli.API_KEY = old_key
             self.cli.ENGINE_MODE = old_engine
+
+    def test_reactive_wakeup_persistence_and_media_read(self):
+        old_dir = self.cli.ACTIVE_DIR
+        old_call_gw = self.cli.call_gateway
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                self.cli.ACTIVE_DIR = tmp
+                self.cli.SUBAGENT_SESSIONS.clear()
+                self.cli.SWARM_BOARD["workers"].clear()
+                self.cli.SWARM_BOARD["messages"].clear()
+                self.cli._drain_wakeups()
+
+                # 1. Media file read returns metadata instead of generic binary error
+                mp4_path = os.path.join(tmp, "clip.mp4")
+                with open(mp4_path, "wb") as fh:
+                    fh.write(b"\x00\x00\x00\x18ftypmp42")
+                media_res, _ = self.cli.execute_tool("read_file", {"path": "clip.mp4"}, "agent", True)
+                self.assertIn("File media .mp4", media_res)
+
+                # 2. Orchestration persistence save & reload
+                self.cli.SUBAGENT_SESSIONS["sub-persist1"] = {
+                    "id": "sub-persist1", "role": "auditor", "mode": "plan",
+                    "model": "m1", "provider": "", "workspace": "", "status": "done",
+                    "result": "ok", "history": [{"role": "user", "content": "hi"}],
+                    "cancel_event": __import__("threading").Event(),
+                }
+                self.cli._save_orchestration_state(tmp)
+                self.cli.SUBAGENT_SESSIONS.clear()
+                self.cli._load_orchestration_state(tmp)
+                self.assertIn("sub-persist1", self.cli.SUBAGENT_SESSIONS)
+
+                # 3. Reactive wakeup triggers another turn automatically
+                self.cli._push_wakeup("worker-1", "swarm_worker", "Audit selesai tanpa error")
+                calls = {"n": 0}
+
+                def wakeup_gw(messages, model, provider, skill, tools=None):
+                    calls["n"] += 1
+                    if calls["n"] == 1:
+                        return ({"role": "assistant", "content": "Menunggu hasil."}, "mock", "m1", "MISS", 5, 10)
+                    return ({"role": "assistant", "content": "Wakeup diproses: Audit selesai."}, "mock", "m1", "MISS", 5, 10)
+
+                self.cli.call_gateway = wakeup_gw
+                out_w, *_ = self.cli.run_agent_turn(
+                    [{"role": "user", "content": "cek"}], "m1", "", "", "agent", True, max_turns=4
+                )
+                self.assertEqual(calls["n"], 2)
+                self.assertIn("Wakeup diproses", out_w)
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+            self.cli.call_gateway = old_call_gw
 
 
 if __name__ == "__main__":
