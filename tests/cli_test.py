@@ -95,7 +95,7 @@ class AmvCliTests(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("3.1.0", proc.stdout)
+        self.assertIn("3.2.0", proc.stdout)
 
     def test_dangerous_command_guard(self):
         self.assertIsNotNone(self.cli._is_dangerous_command("rm -rf /"))

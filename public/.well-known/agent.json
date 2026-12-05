@@ -2,7 +2,7 @@
     "name": "AMVGateway",
     "description": "Open-source Rust Unified AI Gateway & Model Router supporting 42+ AI providers with Model Combo Chains, Consumer Subscription OAuth (Codex, Claude Pro, GitHub Copilot, OpenRouter PKCE), RTK Token Saver, OpenAI Responses & Anthropic Messages APIs, RBAC, unlimited/custom daily quotas, and real-time USD cost tracking.",
     "url": "https://ai.amvsd.id/",
-    "version": "3.1.0",
+    "version": "3.2.0",
     "provider": {
         "organization": "PT AMV Studio Development",
         "url": "https://amvsd.id/"

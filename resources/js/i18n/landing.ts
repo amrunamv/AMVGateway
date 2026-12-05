@@ -233,7 +233,7 @@ export const TRANSLATIONS: Record<
             ],
         },
         cliAgent: {
-            badge: 'AMV Coding Agent CLI v3.1.0',
+            badge: 'AMV Coding Agent CLI v3.2.0',
             title: 'Terminal Coding Agent Lengkap untuk Workflow Harian Anda',
             subtitle:
                 'Jalankan `amv` (`--tui` Pure-ANSI atau REPL) dengan Mode Engine Hybrid/Standalone (`--hybrid` / `--standalone`), 32 Tools (0 duplikat), Parallel Swarm, Worktree, `/benchmark`, `/fix`, dan `/review`.',
@@ -302,7 +302,7 @@ export const TRANSLATIONS: Record<
                 desc: 'Jalankan di server atau laptop Anda sendiri dengan kendali penuh atas data dan API key.',
                 features: [
                     '42+ provider AI & Ollama lokal',
-                    'AMV CLI v3.1.0 (Hybrid & Standalone)',
+                    'AMV CLI v3.2.0 (Hybrid & Standalone)',
                     'Combo Chains & Auto-Fallback 429/5xx',
                     'Deploy via install.sh / Docker / Cargo',
                 ],
@@ -466,7 +466,7 @@ export const TRANSLATIONS: Record<
             ],
         },
         cliAgent: {
-            badge: 'AMV Coding Agent CLI v3.1.0',
+            badge: 'AMV Coding Agent CLI v3.2.0',
             title: 'Full Terminal Coding Agent for Daily Engineering Workflows',
             subtitle:
                 'Run `amv` (Pure-ANSI `--tui` or REPL) with Hybrid/Standalone Engine (`--hybrid` / `--standalone`), 32 zero-duplicate tools, Parallel Swarm, Worktree, `/benchmark`, `/fix`, and `/review`.',
@@ -535,7 +535,7 @@ export const TRANSLATIONS: Record<
                 desc: 'Run on your own VPS or workstation with full ownership of your data and API keys.',
                 features: [
                     '42+ AI providers & local Ollama',
-                    'AMV CLI v3.1.0 (Hybrid & Standalone)',
+                    'AMV CLI v3.2.0 (Hybrid & Standalone)',
                     'Combo Chains & 429/5xx Auto-Fallback',
                     'Deploy via install.sh / Docker / Cargo',
                 ],
@@ -767,7 +767,7 @@ export const TRANSLATIONS: Record<
                 desc: '部署在您自己的 VPS 或本地设备，完全掌控数据与 API 密钥。',
                 features: [
                     '42+ AI 提供商与本地 Ollama',
-                    'AMV CLI v3.1.0（混合与独立引擎）',
+                    'AMV CLI v3.2.0（混合与独立引擎）',
                     '组合链与 429/5xx 自动故障转移',
                     '通过 install.sh / Docker / Cargo 部署',
                 ],

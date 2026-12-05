@@ -42,7 +42,7 @@ if os.name == "nt":
 
 CONFIG_PATH = os.path.expanduser("~/.config/amv/config.json")
 GLOBAL_SKILLS_DIR = os.path.expanduser("~/.config/amv/skills")
-CLI_VERSION = "3.1.0"
+CLI_VERSION = "3.2.0"
 CLI_CHANGELOG = [
     ("2.6.0", "2026-12-04", [
         "MCP Client (.amv/mcp.json & /mcp) untuk koneksi server MCP eksternal (stdio JSON-RPC)",
@@ -64,7 +64,7 @@ CLI_CHANGELOG = [
         "Mode AGENT / PLAN / CHAT, Auto-Approve toggle (/auto), dan Active Session dashboard",
     ]),
 ]
-SKIP_DIRS = {".git", "node_modules", "target", "__pycache__", ".venv", "dist", "build"}
+SKIP_DIRS = {".git", "node_modules", "target", "__pycache__", ".venv", "dist", "build", ".dart_tool", ".gradle", ".next", ".nuxt", ".cargo"}
 
 RESET = "\033[0m"
 BOLD = "\033[1m"
@@ -2392,7 +2392,7 @@ def check_policy_guard(name: str, args: dict, root: str) -> str | None:
 
 
 def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
-    global ACTIVE_DIR
+    global ACTIVE_DIR, _SUBAGENT_DEPTH, _STREAMED_TO_STDOUT
     mutating = name in ("write_file", "edit_file", "multi_edit", "delete_file", "run_command")
     if mode == "plan" and mutating:
         return f"Ditolak: mode saat ini adalah PLAN (read-only). Tidak boleh menjalankan {name}.", auto_approve
@@ -2440,6 +2440,8 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
 
     try:
         if name == "change_directory":
+            if _SUBAGENT_DEPTH > 0:
+                return "Ditolak: sub-agent tidak diizinkan mengubah ACTIVE_DIR global.", auto_approve
             raw_target = os.path.expanduser(str(args.get("path", "")))
             cand = os.path.abspath(raw_target if os.path.isabs(raw_target) else os.path.join(ACTIVE_DIR, raw_target))
             if not os.path.isdir(cand):
@@ -2715,6 +2717,11 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                         if not (_glob_match(rel_ws, glob_pat) or _glob_match(rel_base, glob_pat)):
                             continue
                     try:
+                        if os.path.getsize(fp) > 2 * 1024 * 1024:
+                            continue
+                        with open(fp, "rb") as bf:
+                            if b"\x00" in bf.read(1024):
+                                continue
                         with open(fp, "r", encoding="utf-8", errors="ignore") as fh:
                             file_lines = fh.readlines()
                         for idx, line in enumerate(file_lines):
@@ -2888,7 +2895,6 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             return diag, auto_approve
 
         if name == "delegate_task":
-            global _SUBAGENT_DEPTH, _STREAMED_TO_STDOUT
             if _SUBAGENT_DEPTH >= 2:
                 return "Ditolak: batas kedalaman sub-agent (maksimal 2) tercapai.", auto_approve
             sub_prompt = str(args.get("prompt") or "").strip()
@@ -3565,6 +3571,8 @@ def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
                 elapsed_ms = int((time.time() - started) * 1000)
                 data = json.loads(raw)
                 msg = data["choices"][0]["message"]
+                if data["choices"][0].get("finish_reason"):
+                    msg["finish_reason"] = data["choices"][0]["finish_reason"]
                 used_provider = "local-ollama" if is_local else resp.headers.get("x-amv-provider", provider or "auto")
                 cache_status = "BYPASS" if is_local else resp.headers.get("x-amv-cache", "MISS")
                 used_model = data.get("model", use_model)
@@ -3614,6 +3622,7 @@ def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=N
     chunks = []
     tc_acc: dict[int, dict] = {}
     used_model = model
+    finish_reason = None
     tokens = 0
     in_code_block = False
     line_buf = ""
@@ -3636,7 +3645,10 @@ def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=N
                     used_model = ev.get("model") or used_model
                     if isinstance(ev.get("usage"), dict):
                         tokens = ev["usage"].get("total_tokens", tokens)
-                    delta = (ev.get("choices") or [{}])[0].get("delta") or {}
+                    choice0 = (ev.get("choices") or [{}])[0]
+                    if choice0.get("finish_reason"):
+                        finish_reason = choice0["finish_reason"]
+                    delta = choice0.get("delta") or {}
                     content_part = delta.get("content")
                     if content_part:
                         thinking.stop()
@@ -3688,6 +3700,8 @@ def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=N
         elapsed_ms = int((time.time() - started) * 1000)
         tool_calls = [tc_acc[k] for k in sorted(tc_acc)] if tc_acc else None
         msg = {"role": "assistant", "content": "".join(chunks) or None}
+        if finish_reason:
+            msg["finish_reason"] = finish_reason
         if tool_calls:
             msg["tool_calls"] = tool_calls
         return msg, used_provider, used_model, "MISS", elapsed_ms, tokens
@@ -4347,7 +4361,12 @@ def run_agent_turn(
                         "Hentikan pengulangan ini, baca ulang file terkait atau ubah pendekatan Anda."
                     )
                 elif "__json_error__" in args:
-                    result_str = f"Error: Argumen JSON untuk tool '{tname}' tidak valid ({args['__json_error__']}). Kirim JSON objek yang valid."
+                    len_hint = (
+                        " Respons terpotong karena batas max_tokens (finish_reason=length). Pecah konten menjadi bagian lebih kecil atau gunakan edit_file per blok."
+                        if msg.get("finish_reason") == "length"
+                        else ""
+                    )
+                    result_str = f"Error: Argumen JSON untuk tool '{tname}' tidak valid ({args['__json_error__']}).{len_hint} Kirim JSON objek yang valid."
                 else:
                     result_str, auto_approve = execute_tool(tname, args, mode, auto_approve)
                 _record_tool_trace(step_idx, tname, args, result_str, int((time.time() - t0) * 1000))

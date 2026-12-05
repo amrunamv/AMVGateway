@@ -28,7 +28,7 @@
 4. **Response Caching & Native Rust SSE Streaming**: Identical non-streaming prompts return `x-amv-cache: HIT`; streaming uses Tokio + Axum EventStream.
 5. **RBAC, Unlimited Quotas, Cost Tracking & Plugins**: Per-key model/provider allowlists, unlimited (`0`) or custom daily token quotas, USD micro-cost logging, and guardrail plugins (`system-guard`, `pii-redactor`, `rtk-token-saver`, `response-cache`, `webhook-alert`).
 
-## AMV Coding Agent CLI (`v3.1.0`)
+## AMV Coding Agent CLI (`v3.2.0`)
 - Install (Unix): `curl -fsSL https://ai.amvsd.id/install-cli.sh | sh`
 - Install (Windows): `irm https://ai.amvsd.id/install-cli.ps1 | iex`
 - Pure-ANSI TUI with live token streaming, modes (`/mode agent | plan | chat`), `/auto on | off`, `/plan`, `/undo turn`, `/checkpoint`, `/restore`
