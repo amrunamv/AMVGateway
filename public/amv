@@ -2644,7 +2644,17 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 target = target.replace("\r\n", "\n")
             occurrences = old_text.count(target)
             if occurrences == 0:
-                return f"Gagal edit_file: target tidak ditemukan di {args['path']}.", auto_approve
+                first_non_empty = next((ln.strip() for ln in target.splitlines() if ln.strip()), "")
+                hint_str = ""
+                if first_non_empty and len(first_non_empty) >= 4:
+                    cand_lines = [
+                        f"L{idx + 1}"
+                        for idx, fline in enumerate(old_text.splitlines())
+                        if first_non_empty in fline
+                    ][:5]
+                    if cand_lines:
+                        hint_str = f" Petunjuk: baris mirip ditemukan di {', '.join(cand_lines)}. Baca ulang area tersebut dengan read_file."
+                return f"Gagal edit_file: target tidak ditemukan di {args['path']}.{hint_str}", auto_approve
             if occurrences > 1 and not args.get("replace_all"):
                 return (
                     f"Gagal edit_file: target ditemukan {occurrences} kali di {args['path']}. "
@@ -3122,15 +3132,24 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 job = start_background_job(cmd, ACTIVE_DIR)
                 print(f"  {CYAN}• background job {job['id']} (pid={job['pid']}): {cmd}{RESET}")
                 return f"Background job dimulai: id={job['id']} pid={job['pid']} log={job['log_path']}", auto_approve
+            cmd_timeout = max(10, min(300, int(args.get("timeout_seconds") or 120)))
             print(f"  {CYAN}⚡ run_command ({os.path.basename(ACTIVE_DIR)}): {cmd}{RESET}")
-            proc = subprocess.run(
-                cmd,
-                shell=True,
-                cwd=ACTIVE_DIR,
-                capture_output=True,
-                text=True,
-                timeout=90,
-            )
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    shell=True,
+                    cwd=ACTIVE_DIR,
+                    capture_output=True,
+                    text=True,
+                    timeout=cmd_timeout,
+                )
+            except subprocess.TimeoutExpired as te:
+                partial = ((te.stdout or b"").decode("utf-8", errors="replace") if isinstance(te.stdout, bytes) else (te.stdout or "")) + \
+                          ((te.stderr or b"").decode("utf-8", errors="replace") if isinstance(te.stderr, bytes) else (te.stderr or ""))
+                return (
+                    f"exit=124 (Timeout setelah {cmd_timeout}s). Untuk proses lama, gunakan background=true lalu pantau via manage_jobs.\n"
+                    + compress_tool_output_rtk(partial.strip())
+                ), auto_approve
             combined = compress_tool_output_rtk((proc.stdout + proc.stderr).strip())
             ok_post, msg_post = run_hooks("post_tool", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": ""})
             if msg_post:
@@ -3929,18 +3948,43 @@ def _lookup_subagent_definition(type_name: str, root: str) -> dict | None:
     return _load_all_subagents(root).get(type_name)
 
 
-def auto_compact_history(history: list, max_chars: int = 48000) -> bool:
+def auto_compact_history(history: list, max_chars: int = 96000) -> bool:
     total = sum(len(json.dumps(m, ensure_ascii=False)) for m in history)
-    if total <= max_chars or len(history) <= 10:
+    if total <= max_chars or len(history) <= 12:
         return False
-    head = history[:2]
-    tail = history[-6:]
-    middle_count = len(history) - 8
+
+    # Keep initial user context (up to first 2 messages, without splitting a tool_calls pair).
+    head_end = min(2, len(history))
+    while head_end < len(history) and history[head_end].get("role") == "tool":
+        head_end += 1
+
+    # Find a safe cut point for the tail so we never orphan a role="tool" message.
+    tail_start = max(head_end + 1, len(history) - 6)
+    while tail_start > head_end and history[tail_start].get("role") == "tool":
+        tail_start -= 1
+    if tail_start <= head_end:
+        return False
+
+    middle = history[head_end:tail_start]
+    if len(middle) < 2:
+        return False
+
+    touched_tools = []
+    for m in middle:
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            for tc in m["tool_calls"]:
+                fn = (tc.get("function") or {}).get("name")
+                if fn and fn not in touched_tools:
+                    touched_tools.append(fn)
+    tools_note = f" Tool yang sempat dipanggil: {', '.join(touched_tools[:12])}." if touched_tools else ""
     summary_msg = {
         "role": "system",
-        "content": f"[Auto-Compact] {middle_count} pesan lama diringkas otomatis untuk menghemat context window.",
+        "content": (
+            f"[Auto-Compact] {len(middle)} pesan lama diringkas untuk menjaga context window.{tools_note} "
+            "Gunakan read_file/grep_search jika perlu melihat ulang detail file lama."
+        ),
     }
-    history[:] = head + [summary_msg] + tail
+    history[:] = history[:head_end] + [summary_msg] + history[tail_start:]
     return True
 
 
@@ -3981,7 +4025,7 @@ def run_agent_turn(
         try:
             repo_map_txt = build_repo_map(ACTIVE_DIR)
             if repo_map_txt:
-                ctx_summary += f"\n{repo_map_txt[:1500]}"
+                ctx_summary += f"\n{repo_map_txt[:3500]}"
         except Exception:
             pass
     if ctx["rules_excerpt"]:
@@ -4126,6 +4170,7 @@ def run_agent_turn(
         if cancel_event is not None and cancel_event.is_set():
             _finalize_trace("cancelled")
             return "Eksekusi dibatalkan oleh pengguna (ESC).", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
+        auto_compact_history(history)
         if timeout_sec and timeout_sec > 0 and (time.time() - turn_started_at) >= timeout_sec:
             _finalize_trace("timeout")
             return f"Batas waktu eksekusi ({timeout_sec:.0f}s) tercapai.", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
@@ -4153,6 +4198,7 @@ def run_agent_turn(
         if cancel_event is not None and cancel_event.is_set():
             _finalize_trace("cancelled")
             return "Eksekusi dibatalkan oleh pengguna (ESC).", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
+        auto_compact_history(history)
 
         tool_calls = msg.get("tool_calls") or []
         if not tool_calls:
