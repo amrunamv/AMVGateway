@@ -139,6 +139,8 @@ _ACTIVE_TURN_CTX: dict = {}
 PLAN_STEPS: list[dict] = []
 SUBAGENT_REGISTRY: dict[str, dict] = {}
 SUBAGENT_RUNS: list[dict] = []
+SUBAGENT_SESSIONS: dict[str, dict] = {}
+SWARM_BOARD: dict = {"title": "", "workers": {}, "messages": []}
 SCHEDULED_TASKS: dict[str, dict] = {}
 EXTRA_ALLOWED_DIRS: list[str] = []
 ENGINE_MODE = (os.environ.get("AMV_ENGINE") or _cfg.get("engine_mode") or "hybrid").strip().lower()
@@ -1243,7 +1245,7 @@ READ_TOOLS = [
         "type": "function",
         "function": {
             "name": "delegate_task",
-            "description": "Delegate an isolated sub-task or research query to a sub-agent with a clean context.",
+            "description": "Delegate an isolated sub-task or research query to a sub-agent. Returns a persistent conversation_id that can be continued via send_message.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1251,8 +1253,26 @@ READ_TOOLS = [
                     "mode": {"type": "string", "enum": ["plan", "agent"], "description": "Sub-agent mode (default 'plan')"},
                     "type_name": {"type": "string", "description": "Optional defined subagent name (from define_subagent or subagents_definitions.json)"},
                     "role": {"type": "string", "description": "Optional role label"},
+                    "conversation_id": {"type": "string", "description": "Optional existing subagent conversation_id to resume"},
+                    "background": {"type": "boolean", "description": "Run asynchronously in background and return conversation_id immediately"},
                 },
                 "required": ["prompt"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_message",
+            "description": "Send a follow-up message to an existing subagent (by conversation_id) or swarm worker (by name).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "recipient": {"type": "string", "description": "Subagent conversation_id or swarm worker name"},
+                    "message": {"type": "string", "description": "Message content to deliver"},
+                    "wait": {"type": "boolean", "description": "Wait for reply synchronously (default true)"},
+                },
+                "required": ["recipient", "message"],
             },
         },
     },
@@ -1419,13 +1439,51 @@ WRITE_TOOLS = [
         "type": "function",
         "function": {
             "name": "manage_subagents",
-            "description": "List defined subagents and subagent execution history.",
+            "description": "List defined subagents, inspect active/background subagent conversation status, kill a subagent, or clear history.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["list", "clear"]},
+                    "action": {"type": "string", "enum": ["list", "status", "kill", "clear"]},
+                    "conversation_id": {"type": "string", "description": "Target subagent conversation_id for status/kill"},
                 },
                 "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "swarm",
+            "description": "Coordinate a multi-agent swarm on a shared message board: add named workers, post updates, check status, set title, or kill workers.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["status", "add", "post", "kill", "title"]},
+                    "name": {"type": "string", "description": "Worker roster name (for add/kill)"},
+                    "brief": {"type": "string", "description": "Assignment brief for the worker (for add)"},
+                    "message": {"type": "string", "description": "Message to post on the board (for post)"},
+                    "title": {"type": "string", "description": "Swarm title (for title)"},
+                    "model": {"type": "string", "description": "Optional model override"},
+                    "mode": {"type": "string", "enum": ["plan", "agent"], "description": "Worker mode (default 'agent')"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "generate_image",
+            "description": "Generate an image via the active gateway (/images/generations) and save it to output_path inside the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "prompt": {"type": "string", "description": "Detailed visual prompt for image generation"},
+                    "output_path": {"type": "string", "description": "Relative output path (e.g. public/images/hero.png)"},
+                    "size": {"type": "string", "description": "Image size (default 1024x1024)"},
+                    "model": {"type": "string", "description": "Image model (default dall-e-3)"},
+                },
+                "required": ["prompt", "output_path"],
             },
         },
     },
@@ -2913,24 +2971,108 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             prev_streamed = _STREAMED_TO_STDOUT
             sub_model = str(args.get("model") or _ACTIVE_TURN_CTX.get("model") or _cfg.get("model") or "auto")
             sub_prov = str(args.get("provider") or _ACTIVE_TURN_CTX.get("provider") or _cfg.get("provider") or "")
-            try:
+            cid = str(args.get("conversation_id") or "").strip() or f"sub-{uuid.uuid4().hex[:8]}"
+            sess = SUBAGENT_SESSIONS.get(cid)
+            if sess is None:
+                sess = {
+                    "id": cid,
+                    "role": role_lbl,
+                    "mode": sub_mode,
+                    "model": sub_model,
+                    "provider": sub_prov,
+                    "history": [],
+                    "status": "idle",
+                    "result": "",
+                    "cancel_event": threading.Event(),
+                }
+                SUBAGENT_SESSIONS[cid] = sess
+            sess["history"].append({"role": "user", "content": sub_prompt})
+            is_bg = bool(args.get("background", False))
+            parent_cancel = _ACTIVE_TURN_CTX.get("cancel_event")
+
+            def _exec_subagent():
                 import contextlib
-                with contextlib.redirect_stdout(io.StringIO()):
-                    sub_content, *_ = run_agent_turn(
-                        [{"role": "user", "content": sub_prompt}],
-                        sub_model,
-                        sub_prov,
-                        "",
-                        sub_mode,
-                        auto_approve,
-                        max_turns=25,
-                        cancel_event=_ACTIVE_TURN_CTX.get("cancel_event"),
-                    )
-                SUBAGENT_RUNS.append({"role": role_lbl, "mode": sub_mode, "prompt": str(args.get("prompt") or "")[:80]})
-                return sub_content[:6000], auto_approve
+                sess["status"] = "running"
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        out_txt, *_ = run_agent_turn(
+                            sess["history"],
+                            sess["model"],
+                            sess["provider"],
+                            "",
+                            sess["mode"],
+                            auto_approve,
+                            max_turns=25,
+                            cancel_event=sess["cancel_event"] if is_bg else parent_cancel,
+                        )
+                    sess["result"] = out_txt[:6000]
+                    sess["status"] = "done"
+                    return sess["result"]
+                except Exception as exc_s:
+                    sess["result"] = f"Error subagent: {exc_s}"
+                    sess["status"] = "error"
+                    return sess["result"]
+
+            _SUBAGENT_DEPTH += 1
+            prev_streamed = _STREAMED_TO_STDOUT
+            try:
+                SUBAGENT_RUNS.append({"id": cid, "role": role_lbl, "mode": sub_mode, "prompt": str(args.get("prompt") or "")[:80]})
+                if is_bg:
+                    th = threading.Thread(target=_exec_subagent, daemon=True)
+                    sess["thread"] = th
+                    th.start()
+                    return f"[Subagent started in background | conversation_id={cid} | role={role_lbl} | mode={sub_mode}]", auto_approve
+                sub_content = _exec_subagent()
+                return f"[conversation_id={cid}]\n{sub_content}", auto_approve
             finally:
                 _STREAMED_TO_STDOUT = prev_streamed
                 _SUBAGENT_DEPTH -= 1
+
+        if name == "send_message":
+            recipient = str(args.get("recipient") or "").strip()
+            msg_txt = str(args.get("message") or "").strip()
+            wait_reply = bool(args.get("wait", True))
+            if not recipient or not msg_txt:
+                return "Error: recipient dan message wajib diisi.", auto_approve
+            target_sess = SUBAGENT_SESSIONS.get(recipient) or SWARM_BOARD["workers"].get(recipient)
+            if target_sess is None:
+                return f"Recipient tidak ditemukan: {recipient}", auto_approve
+            if target_sess.get("status") == "killed":
+                return f"Recipient '{recipient}' sudah di-kill.", auto_approve
+            target_sess["history"].append({"role": "user", "content": msg_txt})
+            if recipient in SWARM_BOARD["workers"]:
+                SWARM_BOARD["messages"].append({"from": "coordinator", "to": recipient, "text": msg_txt})
+
+            def _run_reply():
+                import contextlib
+                target_sess["status"] = "running"
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        out_r, *_ = run_agent_turn(
+                            target_sess["history"],
+                            target_sess.get("model") or "auto",
+                            target_sess.get("provider") or "",
+                            "",
+                            target_sess.get("mode") or "plan",
+                            auto_approve,
+                            max_turns=25,
+                            cancel_event=target_sess.get("cancel_event"),
+                        )
+                    target_sess["result"] = out_r[:6000]
+                    target_sess["status"] = "done"
+                    if recipient in SWARM_BOARD["workers"]:
+                        SWARM_BOARD["messages"].append({"from": recipient, "to": "coordinator", "text": out_r[:500]})
+                    return target_sess["result"]
+                except Exception as exc_r:
+                    target_sess["result"] = f"Error: {exc_r}"
+                    target_sess["status"] = "error"
+                    return target_sess["result"]
+
+            if not wait_reply:
+                threading.Thread(target=_run_reply, daemon=True).start()
+                return f"Pesan dikirim ke {recipient} (berjalan asinkron).", auto_approve
+            reply_txt = _run_reply()
+            return f"[{recipient} reply]\n{reply_txt}", auto_approve
 
         if name == "define_subagent":
             sname = str(args.get("name") or "").strip()
@@ -2954,16 +3096,155 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
 
         if name == "manage_subagents":
             act = str(args.get("action") or "list").lower()
+            cid_q = str(args.get("conversation_id") or "").strip()
             if act == "clear":
                 SUBAGENT_RUNS.clear()
-                return "Riwayat run subagent dibersihkan.", auto_approve
+                SUBAGENT_SESSIONS.clear()
+                return "Riwayat dan sesi subagent dibersihkan.", auto_approve
+            if act == "kill" and cid_q:
+                s = SUBAGENT_SESSIONS.get(cid_q)
+                if not s:
+                    return f"Subagent tidak ditemukan: {cid_q}", auto_approve
+                if s.get("cancel_event"):
+                    s["cancel_event"].set()
+                s["status"] = "killed"
+                return f"Subagent {cid_q} dihentikan.", auto_approve
+            if act == "status" and cid_q:
+                s = SUBAGENT_SESSIONS.get(cid_q)
+                if not s:
+                    return f"Subagent tidak ditemukan: {cid_q}", auto_approve
+                return (
+                    f"ID: {s['id']} | Role: {s['role']} | Mode: {s['mode']} | Status: {s['status']} | Turns: {len(s['history'])}\n"
+                    f"Result:\n{s.get('result', '')[:3000]}"
+                ), auto_approve
             defs = _load_all_subagents(ACTIVE_DIR)
             lines_s = [f"Terdaftar ({len(defs)}): " + (", ".join(sorted(defs.keys())) or "-")]
+            if SUBAGENT_SESSIONS:
+                lines_s.append("Sesi Subagent:")
+                for sid, s in SUBAGENT_SESSIONS.items():
+                    lines_s.append(f"  • {sid} [{s['status']}] role={s['role']} mode={s['mode']}")
             if SUBAGENT_RUNS:
                 lines_s.append("Riwayat Run:")
                 for r in SUBAGENT_RUNS[-10:]:
-                    lines_s.append(f"  • {r['role']} [{r['mode']}]: {r['prompt']}")
+                    lines_s.append(f"  • {r.get('id', '-')} {r['role']} [{r['mode']}]: {r['prompt']}")
             return "\n".join(lines_s), auto_approve
+
+        if name == "swarm":
+            act = str(args.get("action") or "status").lower()
+            if act == "title":
+                SWARM_BOARD["title"] = str(args.get("title") or "").strip()
+                return f"Swarm title diset: {SWARM_BOARD['title']}", auto_approve
+            if act == "kill":
+                wname = str(args.get("name") or "").strip()
+                w = SWARM_BOARD["workers"].get(wname)
+                if not w:
+                    return f"Worker tidak ditemukan: {wname}", auto_approve
+                if w.get("cancel_event"):
+                    w["cancel_event"].set()
+                w["status"] = "killed"
+                return f"Worker '{wname}' dihentikan.", auto_approve
+            if act == "post":
+                msg_b = str(args.get("message") or "").strip()
+                if not msg_b:
+                    return "Error: message kosong.", auto_approve
+                SWARM_BOARD["messages"].append({"from": "coordinator", "to": "all", "text": msg_b})
+                return f"Pesan diposting ke Swarm Board ({len(SWARM_BOARD['messages'])} total).", auto_approve
+            if act == "add":
+                wname = str(args.get("name") or f"worker-{len(SWARM_BOARD['workers']) + 1}").strip()
+                brief = str(args.get("brief") or "").strip()
+                if not brief:
+                    return "Error: brief worker wajib diisi.", auto_approve
+                wmode = str(args.get("mode") or "agent").lower()
+                if mode == "plan" or wmode not in ("plan", "agent"):
+                    wmode = "plan"
+                wmodel = str(args.get("model") or _ACTIVE_TURN_CTX.get("model") or _cfg.get("model") or "auto")
+                wprov = str(_ACTIVE_TURN_CTX.get("provider") or _cfg.get("provider") or "")
+                worker = {
+                    "name": wname,
+                    "role": wname,
+                    "mode": wmode,
+                    "model": wmodel,
+                    "provider": wprov,
+                    "history": [{"role": "user", "content": brief}],
+                    "status": "working",
+                    "result": "",
+                    "cancel_event": threading.Event(),
+                }
+                SWARM_BOARD["workers"][wname] = worker
+                SWARM_BOARD["messages"].append({"from": "coordinator", "to": wname, "text": brief})
+
+                def _run_worker():
+                    import contextlib
+                    try:
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            out_w, *_ = run_agent_turn(
+                                worker["history"], wmodel, wprov, "", wmode, auto_approve,
+                                max_turns=25, cancel_event=worker["cancel_event"],
+                            )
+                        worker["result"] = out_w[:6000]
+                        worker["status"] = "waiting"
+                        SWARM_BOARD["messages"].append({"from": wname, "to": "coordinator", "text": out_w[:400]})
+                    except Exception as exc_w:
+                        worker["result"] = f"Error: {exc_w}"
+                        worker["status"] = "error"
+
+                threading.Thread(target=_run_worker, daemon=True).start()
+                return f"Worker '{wname}' ditambahkan ke Swarm Board (status: working).", auto_approve
+            # status
+            title_s = SWARM_BOARD["title"] or "(untitled)"
+            out_lines = [f"Swarm: {title_s} | Workers: {len(SWARM_BOARD['workers'])}"]
+            for wn, w in SWARM_BOARD["workers"].items():
+                out_lines.append(f"  • {wn} [{w['status']}] model={w['model']} preview={w.get('result', '')[:100]}")
+            if SWARM_BOARD["messages"]:
+                out_lines.append("Board Messages (terakhir 5):")
+                for bm in SWARM_BOARD["messages"][-5:]:
+                    out_lines.append(f"  [{bm['from']} -> {bm['to']}] {bm['text'][:120]}")
+            return "\n".join(out_lines), auto_approve
+
+        if name == "generate_image":
+            prompt_img = str(args.get("prompt") or "").strip()
+            out_rel = str(args.get("output_path") or "").strip()
+            if not prompt_img or not out_rel:
+                return "Error: prompt dan output_path wajib diisi.", auto_approve
+            fp_img = safe_workspace_path(out_rel)
+            target_url, key, is_local = resolve_engine_target()
+            if not is_local and not key:
+                key = ensure_api_key()
+            img_payload = {
+                "model": str(args.get("model") or "dall-e-3"),
+                "prompt": prompt_img,
+                "size": str(args.get("size") or "1024x1024"),
+                "response_format": "b64_json",
+            }
+            req_img = urllib.request.Request(
+                f"{target_url}/images/generations",
+                data=json.dumps(img_payload).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {key}",
+                    "User-Agent": f"AMVGateway-CLI/{CLI_VERSION}",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req_img, timeout=120) as resp_img:
+                data_img = json.loads(resp_img.read().decode("utf-8"))
+            item0 = (data_img.get("data") or [{}])[0]
+            raw_bytes = b""
+            if item0.get("b64_json"):
+                import base64
+                raw_bytes = base64.b64decode(item0["b64_json"])
+            elif item0.get("url"):
+                with urllib.request.urlopen(item0["url"], timeout=60) as dl:
+                    raw_bytes = dl.read()
+            if not raw_bytes:
+                return "Error: Gateway tidak mengembalikan data gambar (b64_json/url kosong).", auto_approve
+            parent_img = os.path.dirname(fp_img)
+            if parent_img:
+                os.makedirs(parent_img, exist_ok=True)
+            with open(fp_img, "wb") as fh_img:
+                fh_img.write(raw_bytes)
+            print(f"  {GREEN}✦ generate_image({out_rel}, {len(raw_bytes):,} bytes){RESET}")
+            return f"Gambar berhasil dibuat dan disimpan ke {out_rel} ({len(raw_bytes):,} bytes).", auto_approve
 
         if name == "schedule_task":
             act = str(args.get("action") or "list").lower()

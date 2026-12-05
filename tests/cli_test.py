@@ -1086,6 +1086,90 @@ class AmvCliTests(unittest.TestCase):
             self.cli._cfg.clear()
             self.cli._cfg.update(old_cfg)
 
+    def test_persistent_subagent_send_message_swarm_and_generate_image(self):
+        import base64
+        import http.server
+        import threading
+        import time
+
+        old_dir = self.cli.ACTIVE_DIR
+        old_call_gw = self.cli.call_gateway
+        old_base = self.cli.BASE_URL
+        old_key = self.cli.API_KEY
+        old_engine = self.cli.ENGINE_MODE
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                self.cli.ACTIVE_DIR = tmp
+                self.cli.SUBAGENT_SESSIONS.clear()
+                self.cli.SWARM_BOARD["title"] = ""
+                self.cli.SWARM_BOARD["workers"].clear()
+                self.cli.SWARM_BOARD["messages"].clear()
+
+                def mock_gw(messages, model, provider, skill, tools=None):
+                    last_u = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
+                    return ({"role": "assistant", "content": f"Echo:{last_u[:40]}"}, "mock", "m1", "MISS", 5, 10)
+
+                self.cli.call_gateway = mock_gw
+
+                # 1. delegate_task returns conversation_id and send_message continues it
+                res1, _ = self.cli.execute_tool("delegate_task", {"prompt": "cek auth", "mode": "plan"}, "agent", True)
+                self.assertIn("conversation_id=sub-", res1)
+                cid = res1.split("conversation_id=")[1].split("]")[0]
+                res2, _ = self.cli.execute_tool("send_message", {"recipient": cid, "message": "lanjutkan"}, "agent", True)
+                self.assertIn("Echo:lanjutkan", res2)
+                st_out, _ = self.cli.execute_tool("manage_subagents", {"action": "status", "conversation_id": cid}, "agent", True)
+                self.assertIn("Turns: 4", st_out)
+                kill_out, _ = self.cli.execute_tool("manage_subagents", {"action": "kill", "conversation_id": cid}, "agent", True)
+                self.assertIn("dihentikan", kill_out)
+
+                # 2. swarm board title, add, post, status, kill
+                self.cli.execute_tool("swarm", {"action": "title", "title": "Audit Swarm"}, "agent", True)
+                self.cli.execute_tool("swarm", {"action": "add", "name": "worker-a", "brief": "cek test", "mode": "plan"}, "agent", True)
+                self.cli.execute_tool("swarm", {"action": "post", "message": "mulai audit"}, "agent", True)
+                time.sleep(0.15)
+                sw_st, _ = self.cli.execute_tool("swarm", {"action": "status"}, "agent", True)
+                self.assertIn("Swarm: Audit Swarm", sw_st)
+                self.assertIn("worker-a", sw_st)
+                self.cli.execute_tool("swarm", {"action": "kill", "name": "worker-a"}, "agent", True)
+
+                # 3. generate_image via local mock /images/generations
+                png_1x1 = base64.b64encode(b"\x89PNG\r\n\x1a\nMOCKPNG").decode()
+
+                class ImgHandler(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, *a):
+                        pass
+
+                    def do_POST(self):
+                        raw = json.dumps({"data": [{"b64_json": png_1x1}]}).encode()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(raw)))
+                        self.end_headers()
+                        self.wfile.write(raw)
+
+                srv = http.server.HTTPServer(("127.0.0.1", 0), ImgHandler)
+                threading.Thread(target=srv.serve_forever, daemon=True).start()
+                try:
+                    self.cli.BASE_URL = f"http://127.0.0.1:{srv.server_address[1]}/v1"
+                    self.cli.API_KEY = "amv_test_img"
+                    self.cli.ENGINE_MODE = "gateway"
+                    img_res, _ = self.cli.execute_tool(
+                        "generate_image",
+                        {"prompt": "robot logo", "output_path": "out/logo.png"},
+                        "agent",
+                        True,
+                    )
+                    self.assertIn("out/logo.png", img_res)
+                    self.assertTrue(os.path.isfile(os.path.join(tmp, "out/logo.png")))
+                finally:
+                    srv.shutdown()
+        finally:
+            self.cli.ACTIVE_DIR = old_dir
+            self.cli.call_gateway = old_call_gw
+            self.cli.BASE_URL = old_base
+            self.cli.API_KEY = old_key
+            self.cli.ENGINE_MODE = old_engine
+
 
 if __name__ == "__main__":
     unittest.main()
