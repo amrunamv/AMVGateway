@@ -702,7 +702,12 @@ def _slugify_skill(raw: str) -> str:
 
 def list_installed_skills(root: str) -> list:
     found = {}
-    for scope, base_dir in (("global", GLOBAL_SKILLS_DIR), ("workspace", workspace_skills_dir_for(root))):
+    agents_skills = os.path.join(root, ".agents", "skills")
+    for scope, base_dir in (
+        ("global", GLOBAL_SKILLS_DIR),
+        ("project", agents_skills),
+        ("workspace", workspace_skills_dir_for(root)),
+    ):
         if not os.path.isdir(base_dir):
             continue
         for name in sorted(os.listdir(base_dir)):
@@ -3972,6 +3977,28 @@ def run_agent_turn(
     skill_md = load_skill_content(skill, ACTIVE_DIR)
     if skill_md:
         ctx_summary += f"\nActive Skill Instructions ({skill}):\n{skill_md}"
+    elif mode in ("agent", "plan"):
+        try:
+            avail_skills = list_installed_skills(ACTIVE_DIR)
+            if avail_skills:
+                skill_lines = [
+                    f"- {s['name']} ({s['path']}): {s['description'][:120]}" if s.get("description") else f"- {s['name']} ({s['path']})"
+                    for s in avail_skills[:12]
+                ]
+                ctx_summary += "\nAvailable Skills (read SKILL.md via read_file when relevant):\n" + "\n".join(skill_lines)
+        except Exception:
+            pass
+    if mode == "agent":
+        try:
+            subagents = _load_all_subagents(ACTIVE_DIR)
+            if subagents:
+                sub_lines = [
+                    f"- {sname}: {str(sdef.get('description') or '')[:100]}"
+                    for sname, sdef in list(subagents.items())[:12]
+                ]
+                ctx_summary += "\nRegistered Subagents (invoke via delegate_task with type_name):\n" + "\n".join(sub_lines)
+        except Exception:
+            pass
     gateway_skill = "" if skill_md else skill
 
     mcp_tools = discover_mcp_tools(ACTIVE_DIR)
