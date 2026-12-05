@@ -4039,7 +4039,13 @@ def print_session_box(
     print(f"  {INDIGO}│{RESET}  {DIM}Session ID :{RESET} {BOLD}{session_id}{RESET}   {GREEN}● Connected{RESET}   {DIM}Mode:{RESET} {PINK}{BOLD}{mode.upper()}{RESET}   {DIM}Auto:{RESET} {auto_label}")
     print(f"  {INDIGO}│{RESET}  {DIM}Workspace  :{RESET} {CYAN}{cwd_disp}{RESET}")
     print(f"  {INDIGO}│{RESET}  {DIM}Stack/Git  :{RESET} {BOLD}{stack_info}{RESET}  {DIM}│{RESET}  {YELLOW}{git_info}{RESET}")
-    print(f"  {INDIGO}│{RESET}  {DIM}Model      :{RESET} {BOLD}{model}{RESET}  {DIM}│  Provider:{RESET} {BOLD}{prov_label}{RESET}  {DIM}│  Skill:{RESET} {BOLD}{skill_label}{RESET}")
+    disp_model = model
+    if model == "auto":
+        if mode in ("agent", "plan") and (os.environ.get("AMV_AGENT_MODEL") or _cfg.get("agent_model")):
+            disp_model = f"auto -> {os.environ.get('AMV_AGENT_MODEL') or _cfg.get('agent_model')}"
+        elif mode == "chat" and (os.environ.get("AMV_CHAT_MODEL") or _cfg.get("chat_model")):
+            disp_model = f"auto -> {os.environ.get('AMV_CHAT_MODEL') or _cfg.get('chat_model')}"
+    print(f"  {INDIGO}│{RESET}  {DIM}Model      :{RESET} {BOLD}{disp_model}{RESET}  {DIM}│  Provider:{RESET} {BOLD}{prov_label}{RESET}  {DIM}│  Skill:{RESET} {BOLD}{skill_label}{RESET}")
     print(f"  {INDIGO}│{RESET}  {DIM}API Key    :{RESET} {CYAN}{masked_key}{RESET}  {DIM}│  Context:{RESET} {msg_count} msg  {DIM}│  Tokens:{RESET} {total_tokens}")
     print(f"  {INDIGO}│{RESET}  {DIM}Commands   : /cd <dir>  /tree  /projects  /undo  /mode  /auto  /help{RESET}")
     print(f"  {INDIGO}╰──────────────────────────────────────────────────────────────────╯{RESET}\n")
@@ -5321,6 +5327,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
     cursor = 0
     scroll_offset = 0
     slash_sel = 0
+    active_used_model = ""
     status_msg = "Siap · ketik pesan atau /help"
     ws_ctx = detect_workspace_context(ACTIVE_DIR)
     lines_cache: dict = {"key": None, "lines": []}
@@ -5507,7 +5514,8 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
         out = ["\033[H"]
         mode_col = CYAN if mode == "agent" else (YELLOW if mode == "plan" else PINK)
         auto_lbl = f"{GREEN}AUTO:ON{RESET}" if auto_approve else f"{YELLOW}AUTO:OFF{RESET}"
-        hdr = f" {INDIGO}{BOLD}◆ AMV TUI v{CLI_VERSION}{RESET}  {DIM}│{RESET}  {os.path.basename(ACTIVE_DIR)}  {DIM}│{RESET}  {CYAN}{model}{RESET}  {DIM}│{RESET}  {mode_col}{BOLD}{mode.upper()}{RESET}  {DIM}│{RESET}  {auto_lbl}"
+        hdr_model = f"{model}->{active_used_model}" if (active_used_model and active_used_model != model) else model
+        hdr = f" {INDIGO}{BOLD}◆ AMV TUI v{CLI_VERSION}{RESET}  {DIM}│{RESET}  {os.path.basename(ACTIVE_DIR)}  {DIM}│{RESET}  {CYAN}{hdr_model}{RESET}  {DIM}│{RESET}  {mode_col}{BOLD}{mode.upper()}{RESET}  {DIM}│{RESET}  {auto_lbl}"
         out.append(_tui_clip_ansi(hdr, w) + "\033[K\n")
         out.append(f"{DIM}{'─' * w}{RESET}\033[K\n")
 
@@ -6218,6 +6226,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     status_msg = _format_friendly_error(turn_res["err"])[:80]
                 else:
                     content, used_prov, used_model, cache, ms, tok, auto_approve = turn_res["ok"]
+                    active_used_model = used_model
                     session_tokens += tok
                     scroll_offset = 0
                     status_msg = f"Selesai · {used_prov} · {used_model} · {ms}ms · {tok} tok"
@@ -8106,6 +8115,8 @@ def main() -> int:
                 history, model, provider, skill, mode, auto_approve
             )
             session_tokens += tokens
+            if model != "auto" and used_model and used_model != model:
+                print(f"  {YELLOW}ℹ Auto-fallback gateway: '{model}' dialihkan ke {used_prov} · {used_model}{RESET}")
             if not _STREAMED_TO_STDOUT:
                 print(f"\n{PINK}{BOLD}amv ›{RESET} {content}\n")
             print(f"{DIM}  [{mode} · {dir_name} · {used_prov} · {used_model} · {ms} ms · {tokens} tok · cache:{cache}]{RESET}\n")
