@@ -2407,7 +2407,8 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
     if mutating and (perm_decision == "ask" or (not auto_approve and perm_decision != "allow")):
         preview = args.get("path") or args.get("command") or ""
         if _TUI_PROMPT_CB is not None:
-            ans = _TUI_PROMPT_CB(f"Izinkan {name}({str(preview)[:40]})? [y/n/a]").strip().lower()
+            extra_info = f" (+{len(str(args.get('content', '')).splitlines())} baris)" if name == "write_file" else ""
+            ans = _TUI_PROMPT_CB(f"Izinkan {name}({str(preview)[:36]}){extra_info}? [y/n/a]").strip().lower()
         else:
             print(f"\n  {YELLOW}{BOLD}Konfirmasi {name}{RESET} {DIM}di {ACTIVE_DIR}{RESET}: {CYAN}{preview}{RESET}")
             if name == "write_file":
@@ -2840,11 +2841,17 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                     _TUI_STREAM_CB("plan", str(len(PLAN_STEPS)))
                 except Exception:
                     pass
-            print(f"\n  {BOLD}Plan Progress:{RESET}")
-            for st in steps:
+            done_cnt = sum(1 for st in PLAN_STEPS if str(st.get("status") or "") == "done")
+            print(f"\n  {BOLD}{done_cnt}/{len(PLAN_STEPS)} steps{RESET}")
+            for idx_st, st in enumerate(PLAN_STEPS):
                 s_val = str(st.get("status") or "pending")
-                mark = f"{GREEN}[x]{RESET}" if s_val == "done" else (f"{CYAN}[~]{RESET}" if s_val == "in_progress" else (f"{RED}[!]{RESET}" if s_val == "failed" else f"{DIM}[ ]{RESET}"))
-                print(f"    {mark} {st.get('title', '')}")
+                mark = (
+                    f"{GREEN}✓{RESET}"
+                    if s_val == "done"
+                    else (f"{CYAN}●{RESET}" if s_val == "in_progress" else (f"{RED}!{RESET}" if s_val == "failed" else f"{DIM}○{RESET}"))
+                )
+                prefix = f"  {DIM}⎿  {RESET}" if idx_st == 0 else "     "
+                print(f"{prefix}{mark} {st.get('title', '')}")
             print()
             return f"Plan diperbarui ({len(steps)} langkah).", auto_approve
 
@@ -5251,6 +5258,52 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         history.append({"role": "assistant", "content": f"✓ Beralih ke worktree terisolasi: `{ACTIVE_DIR}`"})
                     else:
                         history.append({"role": "assistant", "content": msg_w})
+                    history_ver += 1
+                    scroll_offset = 0
+                    continue
+                if text == "/skill" or text.startswith("/skill "):
+                    sk_arg = text[6:].strip()
+                    if not sk_arg:
+                        avail_sk = list_installed_skills(ACTIVE_DIR)
+                        sk_list = ", ".join(s["name"] for s in avail_sk) if avail_sk else "(belum ada)"
+                        history.append({"role": "assistant", "content": f"Skill aktif: {skill or 'none'} | Tersedia: {sk_list}"})
+                    else:
+                        skill = "" if sk_arg == "none" else sk_arg
+                        _cfg["skill"] = skill
+                        save_config(_cfg)
+                        history.append({"role": "assistant", "content": f"✓ Skill diubah ke: {skill or 'none'}"})
+                    history_ver += 1
+                    scroll_offset = 0
+                    continue
+                if text == "/undo":
+                    out_u, auto_approve = execute_tool("undo_edit", {}, mode, auto_approve)
+                    history.append({"role": "assistant", "content": out_u})
+                    history_ver += 1
+                    scroll_offset = 0
+                    continue
+                if text == "/checkpoint" or text.startswith("/checkpoint "):
+                    cp_msg = text[11:].strip() or f"amv-checkpoint-{session_id}"
+                    ok_cp, msg_cp = create_git_checkpoint(ACTIVE_DIR, cp_msg)
+                    history.append({"role": "assistant", "content": msg_cp})
+                    history_ver += 1
+                    scroll_offset = 0
+                    continue
+                if text == "/compact":
+                    did_c = auto_compact_history(history, force=True) if "force" in auto_compact_history.__code__.co_varnames else auto_compact_history(history)
+                    history.append({"role": "assistant", "content": "✓ Riwayat percakapan diringkas." if did_c else "Riwayat masih ringkas."})
+                    history_ver += 1
+                    scroll_offset = 0
+                    continue
+                if text == "/session":
+                    history.append({"role": "assistant", "content": f"Session: {session_id} | Workspace: {ACTIVE_DIR} | Mode: {mode} | Model: {model} | Token: {session_tokens:,}"})
+                    history_ver += 1
+                    scroll_offset = 0
+                    continue
+                if text.startswith("/cd "):
+                    cd_arg = text[4:].strip()
+                    out_cd, auto_approve = execute_tool("change_directory", {"path": cd_arg}, mode, auto_approve)
+                    ws_ctx = detect_workspace_context(ACTIVE_DIR)
+                    history.append({"role": "assistant", "content": out_cd})
                     history_ver += 1
                     scroll_offset = 0
                     continue
