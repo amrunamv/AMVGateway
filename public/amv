@@ -3544,7 +3544,7 @@ def call_gateway(messages, model: str, provider: str, skill: str, tools=None):
     raise last_err or RuntimeError("Gagal menghubungi AMVGateway.")
 
 
-def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=None):
+def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=None, cancel_event=None):
     target_url, key, is_local = resolve_engine_target()
     if not is_local and not key:
         key = ensure_api_key()
@@ -3563,6 +3563,8 @@ def call_gateway_stream(messages, model: str, provider: str, skill: str, tools=N
         with urllib.request.urlopen(req, timeout=120) as resp:
             used_provider = resp.headers.get("x-amv-provider", provider or "auto")
             for raw_line in resp:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
                 line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line.startswith("data:"):
                     continue
@@ -3701,7 +3703,7 @@ class ThinkingIndicator:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=0.3)
-        if sys.stdout.isatty():
+        if sys.stdout.isatty() or _TUI_STREAM_CB is not None:
             sys.stdout.write("\r\033[K")
             sys.stdout.flush()
 
@@ -3937,6 +3939,7 @@ def run_agent_turn(
     max_tokens: int | None = None,
     trace_out: dict | None = None,
     event_cb=None,
+    cancel_event=None,
 ):
     global CURRENT_TURN_ID, _STREAMED_TO_STDOUT, _LAST_USER_PROMPT
     CURRENT_TURN_ID += 1
@@ -4081,16 +4084,19 @@ def run_agent_turn(
             pass
 
     for step_idx in range(1, turn_limit + 1):
+        if cancel_event is not None and cancel_event.is_set():
+            _finalize_trace("cancelled")
+            return "Eksekusi dibatalkan oleh pengguna (ESC).", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
         if timeout_sec and timeout_sec > 0 and (time.time() - turn_started_at) >= timeout_sec:
             _finalize_trace("timeout")
             return f"Batas waktu eksekusi ({timeout_sec:.0f}s) tercapai.", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
         steps_executed = step_idx
         _emit_event("step_start", step=step_idx, max_turns=turn_limit)
         call_messages = ([{"role": "system", "content": sys_msg}] if sys_msg else []) + history
-        if sys.stdout.isatty():
+        if sys.stdout.isatty() or _TUI_STREAM_CB is not None:
             try:
                 msg, used_prov, used_model, cache, ms, tok = call_gateway_stream(
-                    call_messages, model, provider, gateway_skill, tools
+                    call_messages, model, provider, gateway_skill, tools, cancel_event=cancel_event
                 )
             except Exception:
                 msg, used_prov, used_model, cache, ms, tok = run_with_spinner(
@@ -4104,6 +4110,10 @@ def run_agent_turn(
             )
         total_ms += ms
         total_tokens += tok
+
+        if cancel_event is not None and cancel_event.is_set():
+            _finalize_trace("cancelled")
+            return "Eksekusi dibatalkan oleh pengguna (ESC).", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
 
         tool_calls = msg.get("tool_calls") or []
         if not tool_calls:
@@ -4213,6 +4223,9 @@ def run_agent_turn(
                 })
         else:
             for tc, tname, args in parsed_calls:
+                if cancel_event is not None and cancel_event.is_set():
+                    _finalize_trace("cancelled")
+                    return "Eksekusi dibatalkan oleh pengguna (ESC).", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
                 t0 = time.time()
                 if "__json_error__" in args:
                     result_str = f"Error: Argumen JSON untuk tool '{tname}' tidak valid ({args['__json_error__']}). Kirim JSON objek yang valid."
@@ -5200,6 +5213,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 history_ver += 1
                 render_screen()
                 done_ev = threading.Event()
+                cancel_ev = threading.Event()
                 turn_res: dict = {}
                 prompt_lock = threading.Lock()
                 prompt_req: dict = {"text": None, "event": None, "answer": ""}
@@ -5239,7 +5253,9 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     try:
                         sink = io.StringIO()
                         with contextlib.redirect_stdout(sink):
-                            turn_res["ok"] = run_agent_turn(history, model, provider, skill, mode, auto_approve)
+                            turn_res["ok"] = run_agent_turn(
+                                history, model, provider, skill, mode, auto_approve, cancel_event=cancel_ev
+                            )
                     except Exception as exc:
                         turn_res["err"] = exc
                     finally:
@@ -5285,12 +5301,15 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         tool_lbl = live_tool_state["label"]
                         has_stream = bool(live_stream_chunks)
                     q_badge = f" · {CYAN}antre:{len(queued_inputs)}{RESET}" if queued_inputs else ""
-                    if has_stream:
-                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} Streaming ({model}) {el:.1f}s{q_badge}"
+                    esc_hint = f" · {DIM}ESC batal{RESET}"
+                    if cancel_ev.is_set():
+                        s_txt_live = f"{YELLOW}{frames[fi % len(frames)]} Membatalkan eksekusi...{RESET}"
+                    elif has_stream:
+                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} Streaming ({model}) {el:.1f}s{q_badge}{esc_hint}"
                     elif tool_lbl:
-                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} {CYAN}▸ {tool_lbl}{RESET} {el:.1f}s{q_badge}"
+                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} {CYAN}▸ {tool_lbl}{RESET} {el:.1f}s{q_badge}{esc_hint}"
                     else:
-                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} Thinking ({model}) {el:.1f}s{q_badge}"
+                        s_txt_live = f"{INDIGO}{frames[fi % len(frames)]}{RESET} Thinking ({model}) {el:.1f}s{q_badge}{esc_hint}"
                     if is_dirty or (fi % 2 == 0):
                         history_ver += 1
                         render_screen(s_txt_live)
@@ -5335,6 +5354,9 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                                 elif wk == "PGDN":
                                     scroll_offset = max(0, scroll_offset - 5)
                                     render_screen(s_txt_live)
+                                elif wk == "ESC":
+                                    cancel_ev.set()
+                                    render_status_line(f"{YELLOW}Membatalkan eksekusi...{RESET}")
                                 elif len(wk) == 1 and wk.isprintable():
                                     input_buf.insert(cursor, wk)
                                     cursor += 1

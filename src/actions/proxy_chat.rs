@@ -570,6 +570,7 @@ pub async fn proxy_chat_with_format(
                         let mut completion_tokens: i64 = 0;
                         let mut total_tokens: i64 = 0;
                         let mut sent_header_ev = false;
+                        let mut anthropic_tool_map: HashMap<i64, usize> = HashMap::new();
 
                         while let Some(event) = events.try_next().await? {
                             let data = event.data();
@@ -577,7 +578,7 @@ pub async fn proxy_chat_with_format(
                                 break;
                             }
                             let openai_chunk_str = if is_anthropic {
-                                match translate_anthropic_sse(data, &model_name) {
+                                match translate_anthropic_sse(data, &model_name, &mut anthropic_tool_map) {
                                     Some((out_chunk, p_tok, c_tok)) => {
                                         if p_tok > 0 {
                                             prompt_tokens = p_tok;
@@ -1141,15 +1142,62 @@ fn build_anthropic_payload(model: &str, input: &ChatCompletionInput, stream: boo
             if let Some(s) = content_val.as_str() {
                 system_parts.push(s.to_string());
             }
-        } else {
-            let role = if m.role == "assistant" { "assistant" } else { "user" };
-            messages.push(json!({ "role": role, "content": content_val }));
+            continue;
         }
+
+        if m.role == "tool" {
+            let tool_use_id = m.tool_call_id.clone().unwrap_or_default();
+            let text_content = match &content_val {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            let block = json!({
+                "type": "tool_result",
+                "tool_use_id": tool_use_id,
+                "content": text_content,
+            });
+            // Merge consecutive tool_result blocks into one user message for Anthropic's alternating-role rule.
+            if let Some(last) = messages.last_mut()
+                && last["role"] == "user"
+                && let Some(arr) = last["content"].as_array_mut()
+            {
+                arr.push(block);
+            } else {
+                messages.push(json!({ "role": "user", "content": [block] }));
+            }
+            continue;
+        }
+
+        if m.role == "assistant"
+            && let Some(tcs) = m.tool_calls.as_ref().filter(|v| !v.is_empty())
+        {
+            let mut blocks: Vec<Value> = Vec::new();
+            if let Some(s) = content_val.as_str().filter(|s| !s.is_empty()) {
+                blocks.push(json!({ "type": "text", "text": s }));
+            }
+            for tc in tcs {
+                let id = tc["id"].as_str().unwrap_or("toolu_amv");
+                let name = tc["function"]["name"].as_str().unwrap_or("");
+                let raw_args = tc["function"]["arguments"].as_str().unwrap_or("{}");
+                let parsed_input = serde_json::from_str::<Value>(raw_args).unwrap_or_else(|_| json!({}));
+                blocks.push(json!({
+                    "type": "tool_use",
+                    "id": id,
+                    "name": name,
+                    "input": parsed_input,
+                }));
+            }
+            messages.push(json!({ "role": "assistant", "content": blocks }));
+            continue;
+        }
+
+        let role = if m.role == "assistant" { "assistant" } else { "user" };
+        messages.push(json!({ "role": role, "content": content_val }));
     }
 
     let mut payload = json!({
         "model": model,
-        "max_tokens": input.max_tokens.unwrap_or(1024),
+        "max_tokens": input.max_tokens.unwrap_or(4096),
         "messages": messages,
         "stream": stream,
     });
@@ -1159,12 +1207,55 @@ fn build_anthropic_payload(model: &str, input: &ChatCompletionInput, stream: boo
     if let Some(temp) = input.temperature {
         payload["temperature"] = json!(temp);
     }
+    if let Some(ref tools) = input.tools
+        && !tools.is_empty()
+    {
+        let mapped_tools: Vec<Value> = tools
+            .iter()
+            .filter_map(|t| {
+                let fn_obj = if t.get("type").and_then(|v| v.as_str()) == Some("function") {
+                    t.get("function")?
+                } else {
+                    t
+                };
+                let name = fn_obj.get("name")?.as_str()?;
+                Some(json!({
+                    "name": name,
+                    "description": fn_obj.get("description").cloned().unwrap_or_else(|| json!("")),
+                    "input_schema": fn_obj
+                        .get("parameters")
+                        .or_else(|| fn_obj.get("input_schema"))
+                        .cloned()
+                        .unwrap_or_else(|| json!({"type": "object", "properties": {}})),
+                }))
+            })
+            .collect();
+        if !mapped_tools.is_empty() {
+            payload["tools"] = json!(mapped_tools);
+        }
+    }
+    if let Some(ref tc) = input.tool_choice {
+        match tc {
+            Value::String(s) if s == "auto" => {
+                payload["tool_choice"] = json!({ "type": "auto" });
+            }
+            Value::String(s) if s == "required" => {
+                payload["tool_choice"] = json!({ "type": "any" });
+            }
+            Value::Object(obj) => {
+                if let Some(name) = obj.get("function").and_then(|f| f.get("name")).and_then(|n| n.as_str()) {
+                    payload["tool_choice"] = json!({ "type": "tool", "name": name });
+                }
+            }
+            _ => {}
+        }
+    }
     payload
 }
 
 fn translate_anthropic_response(raw: &Value, model: &str) -> Value {
-    let text = raw["content"]
-        .as_array()
+    let blocks = raw["content"].as_array();
+    let text = blocks
         .map(|arr| {
             arr.iter()
                 .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
@@ -1173,8 +1264,43 @@ fn translate_anthropic_response(raw: &Value, model: &str) -> Value {
         })
         .unwrap_or_default();
 
+    let tool_calls: Vec<Value> = blocks
+        .map(|arr| {
+            arr.iter()
+                .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use"))
+                .map(|b| {
+                    let id = b["id"].as_str().unwrap_or("call_amv");
+                    let name = b["name"].as_str().unwrap_or("");
+                    let args = serde_json::to_string(&b["input"]).unwrap_or_else(|_| "{}".to_string());
+                    json!({
+                        "id": id,
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "arguments": args,
+                        }
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let finish_reason = match raw["stop_reason"].as_str() {
+        Some("tool_use") => "tool_calls",
+        Some("max_tokens") => "length",
+        _ => "stop",
+    };
+
     let prompt_tokens = raw["usage"]["input_tokens"].as_i64().unwrap_or(0);
     let completion_tokens = raw["usage"]["output_tokens"].as_i64().unwrap_or(0);
+
+    let mut message = json!({
+        "role": "assistant",
+        "content": if text.is_empty() && !tool_calls.is_empty() { Value::Null } else { json!(text) },
+    });
+    if !tool_calls.is_empty() {
+        message["tool_calls"] = json!(tool_calls);
+    }
 
     json!({
         "id": raw["id"].as_str().unwrap_or("chatcmpl-anthropic"),
@@ -1182,11 +1308,8 @@ fn translate_anthropic_response(raw: &Value, model: &str) -> Value {
         "model": raw["model"].as_str().unwrap_or(model),
         "choices": [{
             "index": 0,
-            "message": {
-                "role": "assistant",
-                "content": text,
-            },
-            "finish_reason": raw["stop_reason"].as_str().unwrap_or("stop"),
+            "message": message,
+            "finish_reason": finish_reason,
         }],
         "usage": {
             "prompt_tokens": prompt_tokens,
@@ -1196,7 +1319,11 @@ fn translate_anthropic_response(raw: &Value, model: &str) -> Value {
     })
 }
 
-fn translate_anthropic_sse(data: &str, model: &str) -> Option<(Option<String>, i64, i64)> {
+fn translate_anthropic_sse(
+    data: &str,
+    model: &str,
+    tool_map: &mut HashMap<i64, usize>,
+) -> Option<(Option<String>, i64, i64)> {
     let v = serde_json::from_str::<Value>(data).ok()?;
     let ev_type = v["type"].as_str().unwrap_or("");
     match ev_type {
@@ -1204,7 +1331,60 @@ fn translate_anthropic_sse(data: &str, model: &str) -> Option<(Option<String>, i
             let p_tok = v["message"]["usage"]["input_tokens"].as_i64().unwrap_or(0);
             Some((None, p_tok, 0))
         }
+        "content_block_start" => {
+            let cb = &v["content_block"];
+            if cb["type"].as_str() == Some("tool_use") {
+                let block_idx = v["index"].as_i64().unwrap_or(0);
+                let tc_idx = tool_map.len();
+                tool_map.insert(block_idx, tc_idx);
+                let id = cb["id"].as_str().unwrap_or("call_amv");
+                let name = cb["name"].as_str().unwrap_or("");
+                let chunk = json!({
+                    "id": "chatcmpl-anthropic",
+                    "object": "chat.completion.chunk",
+                    "model": model,
+                    "choices": [{
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [{
+                                "index": tc_idx,
+                                "id": id,
+                                "type": "function",
+                                "function": { "name": name, "arguments": "" }
+                            }]
+                        },
+                        "finish_reason": Value::Null,
+                    }]
+                })
+                .to_string();
+                return Some((Some(chunk), 0, 0));
+            }
+            None
+        }
         "content_block_delta" => {
+            let delta_type = v["delta"]["type"].as_str().unwrap_or("");
+            if delta_type == "input_json_delta" {
+                let block_idx = v["index"].as_i64().unwrap_or(0);
+                let tc_idx = *tool_map.get(&block_idx).unwrap_or(&0);
+                let partial = v["delta"]["partial_json"].as_str().unwrap_or("");
+                let chunk = json!({
+                    "id": "chatcmpl-anthropic",
+                    "object": "chat.completion.chunk",
+                    "model": model,
+                    "choices": [{
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [{
+                                "index": tc_idx,
+                                "function": { "arguments": partial }
+                            }]
+                        },
+                        "finish_reason": Value::Null,
+                    }]
+                })
+                .to_string();
+                return Some((Some(chunk), 0, 0));
+            }
             let text = v["delta"]["text"].as_str()?;
             let chunk = json!({
                 "id": "chatcmpl-anthropic",
