@@ -2835,6 +2835,11 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
         if name == "update_plan":
             steps = args.get("steps") or []
             PLAN_STEPS[:] = [dict(st) for st in steps if isinstance(st, dict)]
+            if _TUI_STREAM_CB is not None:
+                try:
+                    _TUI_STREAM_CB("plan", str(len(PLAN_STEPS)))
+                except Exception:
+                    pass
             print(f"\n  {BOLD}Plan Progress:{RESET}")
             for st in steps:
                 s_val = str(st.get("status") or "pending")
@@ -4474,6 +4479,8 @@ def _tui_read_key() -> str:
             return "CTRL_X"
         if ch == "\x0c":
             return "CTRL_L"
+        if ch == "\x0f":
+            return "CTRL_O"
         return ch
     fd = sys.stdin.fileno()
     b = os.read(fd, 1)
@@ -4533,6 +4540,8 @@ def _tui_read_key() -> str:
         return "CTRL_X"
     if b == b"\x0c":
         return "CTRL_L"
+    if b == b"\x0f":
+        return "CTRL_O"
     if b in (b"\x03", b"\x04"):
         return "ESC"
     # Decode UTF-8 multi-byte character if needed
@@ -4587,12 +4596,13 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
     ws_ctx = detect_workspace_context(ACTIVE_DIR)
     lines_cache: dict = {"key": None, "lines": []}
     history_ver = 0
+    expand_tools = False
     live_lock = threading.Lock()
     live_stream_chunks: list[str] = []
     live_tool_state = {"active": False, "label": "", "dirty": False, "frame": 0, "elapsed": 0.0, "steps": []}
 
     def get_cached_lines(width: int) -> list[str]:
-        ck = (history_ver, width)
+        ck = (history_ver, width, expand_tools)
         if lines_cache["key"] == ck:
             return lines_cache["lines"]
         lines = build_lines(width)
@@ -4635,8 +4645,15 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                     lines.append(f"  {seg}")
             elif role == "tool":
                 tname = msg.get("name", "tool")
-                first_ln = (txt.splitlines()[0][: max(20, w - len(tname) - 8)]) if txt else ""
-                lines.append(f"  {DIM}▸ [{tname}] {first_ln}{RESET}")
+                all_tool_lns = txt.splitlines() if txt else []
+                first_ln = (all_tool_lns[0][: max(16, w - len(tname) - 24)]) if all_tool_lns else ""
+                hint_o = "ctrl+o to collapse" if expand_tools else "ctrl+o to expand"
+                lines.append(f"  {CYAN}{tname}{RESET}({DIM}{first_ln}{RESET}) {DIM}({hint_o}){RESET}")
+                if expand_tools and all_tool_lns:
+                    for sub_ln in all_tool_lns[:12]:
+                        lines.append(f"    {DIM}│ {sub_ln[:max(20, w - 6)]}{RESET}")
+                    if len(all_tool_lns) > 12:
+                        lines.append(f"    {DIM}│ ... ({len(all_tool_lns) - 12} baris lagi){RESET}")
                 continue
             else:
                 continue
@@ -4668,18 +4685,29 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
             lines.append("")
         elif is_active_turn:
             sp = ThinkingIndicator.FRAMES[cur_frame % len(ThinkingIndicator.FRAMES)]
-            bar_w = 12
-            pos = cur_frame % (bar_w * 2 - 2)
-            if pos >= bar_w:
-                pos = (bar_w * 2 - 2) - pos
-            bar = "".join("●" if i == pos else "─" for i in range(bar_w))
-            lines.append(f"{PINK}{BOLD}◆ amv{RESET}  {INDIGO}{sp}{RESET} {CYAN}[{bar}]{RESET} {DIM}{cur_elapsed:.1f}s{RESET}")
             for prev_step in cur_steps[:-1]:
                 lines.append(f"  {GREEN}✓{RESET} {DIM}{prev_step[:max(20, w - 6)]}{RESET}")
             if cur_tool:
-                lines.append(f"  {INDIGO}▸{RESET} {CYAN}Menjalankan: {cur_tool[:max(20, w - 16)]}{RESET}")
+                lines.append(f"  {CYAN}{cur_tool[:max(20, w - 22)]}{RESET} {DIM}(ctrl+o to {'collapse' if expand_tools else 'expand'}){RESET}")
+            if PLAN_STEPS:
+                done_cnt = sum(1 for st in PLAN_STEPS if str(st.get("status") or "") == "done")
+                lines.append(f"{INDIGO}{sp}{RESET}  {BOLD}{done_cnt}/{len(PLAN_STEPS)} steps{RESET} · {DIM}Working... ({cur_elapsed:.1f}s){RESET}")
+                for idx_st, st in enumerate(PLAN_STEPS):
+                    sv = str(st.get("status") or "pending")
+                    st_title = str(st.get("title") or "")[:max(20, w - 10)]
+                    if sv == "done":
+                        mk = f"{GREEN}✓{RESET}"
+                    elif sv == "in_progress":
+                        mk = f"{CYAN}●{RESET}"
+                    elif sv == "failed":
+                        mk = f"{RED}!{RESET}"
+                    else:
+                        mk = f"{DIM}○{RESET}"
+                    prefix = f"  {DIM}⎿  {RESET}" if idx_st == 0 else "     "
+                    lines.append(f"{prefix}{mk} {st_title}")
             else:
-                lines.append(f"  {DIM}Memproses respons dari {model}...{RESET}")
+                if not cur_tool:
+                    lines.append(f"{INDIGO}{sp}{RESET}  {DIM}Working... ({cur_elapsed:.1f}s) · {model}{RESET}")
             lines.append("")
         if not lines:
             lines.extend([
@@ -4717,6 +4745,7 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
             f"{BOLD}{INDIGO}SHORTCUTS{RESET}",
             f" {DIM}Alt+M{RESET}   Ganti mode",
             f" {DIM}Ctrl+X{RESET}  Toggle auto",
+            f" {DIM}Ctrl+O{RESET}  Expand tool",
             f" {DIM}Ctrl+L{RESET}  Bersihkan",
             f" {DIM}PgUp/Dn{RESET} Scroll",
             f" {DIM}Esc{RESET}     Keluar TUI",
@@ -4936,6 +4965,12 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                 _cfg["auto_approve"] = auto_approve
                 save_config(_cfg)
                 status_msg = f"Auto-Approve: {'ON' if auto_approve else 'OFF'}"
+                need_full_render = True
+                continue
+            if key == "CTRL_O":
+                expand_tools = not expand_tools
+                history_ver += 1
+                status_msg = f"Tool detail: {'Expanded' if expand_tools else 'Collapsed'}"
                 need_full_render = True
                 continue
             if key == "CTRL_L":
@@ -5263,6 +5298,8 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                         if ev_kind == "token":
                             live_stream_chunks.append(ev_val)
                             live_tool_state["dirty"] = True
+                        elif ev_kind == "plan":
+                            live_tool_state["dirty"] = True
                         elif ev_kind == "tool":
                             live_stream_chunks.clear()
                             live_tool_state["label"] = ev_val
@@ -5380,6 +5417,10 @@ def run_tui_mode(history: list, session_id: str, model: str, provider: str, skil
                                     render_screen(s_txt_live)
                                 elif wk == "PGDN":
                                     scroll_offset = max(0, scroll_offset - 5)
+                                    render_screen(s_txt_live)
+                                elif wk == "CTRL_O":
+                                    expand_tools = not expand_tools
+                                    history_ver += 1
                                     render_screen(s_txt_live)
                                 elif wk == "ESC":
                                     cancel_ev.set()
