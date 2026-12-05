@@ -1554,7 +1554,7 @@ WRITE_TOOLS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["status", "add", "post", "kill", "title"]},
+                    "action": {"type": "string", "enum": ["status", "add", "post", "diff", "merge", "kill", "title"]},
                     "name": {"type": "string", "description": "Worker roster name (for add/kill)"},
                     "brief": {"type": "string", "description": "Assignment brief for the worker (for add)"},
                     "message": {"type": "string", "description": "Message to post on the board (for post)"},
@@ -2549,15 +2549,16 @@ def check_policy_guard(name: str, args: dict, root: str) -> str | None:
 
 def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
     global ACTIVE_DIR, _SUBAGENT_DEPTH, _STREAMED_TO_STDOUT
+    cur_ws = get_active_dir()
     mutating = name in ("write_file", "edit_file", "multi_edit", "delete_file", "run_command")
     if mode == "plan" and mutating:
         return f"Ditolak: mode saat ini adalah PLAN (read-only). Tidak boleh menjalankan {name}.", auto_approve
 
-    policy_err = check_policy_guard(name, args, ACTIVE_DIR)
+    policy_err = check_policy_guard(name, args, cur_ws)
     if policy_err:
         return policy_err, auto_approve
 
-    perm_decision = check_permission_rule(name, args, ACTIVE_DIR)
+    perm_decision = check_permission_rule(name, args, cur_ws)
     if perm_decision == "deny":
         preview = args.get("path") or args.get("command") or name
         return f"Ditolak oleh aturan permissions (.amv/permissions.json): {preview}", auto_approve
@@ -2639,7 +2640,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                         with open(fp, "r", encoding="utf-8", errors="ignore") as fh:
                             for idx, line in enumerate(fh, 1):
                                 if pattern in line:
-                                    rel = os.path.relpath(fp, ACTIVE_DIR)
+                                    rel = os.path.relpath(fp, cur_ws)
                                     matches.append(f"{rel}:{idx}: {line.rstrip()[:140]}")
                                     if len(matches) >= 80:
                                         break
@@ -2656,7 +2657,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             st = subprocess.run(
                 "git status -sb && echo '---DIFF---' && git diff --stat",
                 shell=True,
-                cwd=ACTIVE_DIR,
+                cwd=cur_ws,
                 capture_output=True,
                 text=True,
                 timeout=10,
@@ -2821,7 +2822,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 print(f"  {DIM}{msg_post}{RESET}")
             if not ok_edit or not ok_post:
                 return f"Berhasil menulis {args['path']}, tetapi hook gagal: {msg_edit or msg_post}", auto_approve
-            fast_diag = run_diagnostics(args["path"], ACTIVE_DIR, fast_only=True)
+            fast_diag = run_diagnostics(args["path"], cur_ws, fast_only=True)
             if fast_diag:
                 return f"Berhasil menulis {args['path']}, tetapi {fast_diag}", auto_approve
             return f"Berhasil menulis {args['path']}.", auto_approve
@@ -2873,7 +2874,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 print(f"  {DIM}{msg_post}{RESET}")
             if not ok_edit or not ok_post:
                 return f"Berhasil mengedit {args['path']}, tetapi hook gagal: {msg_edit or msg_post}", auto_approve
-            fast_diag = run_diagnostics(args["path"], ACTIVE_DIR, fast_only=True)
+            fast_diag = run_diagnostics(args["path"], cur_ws, fast_only=True)
             if fast_diag:
                 return f"Berhasil mengedit {args['path']}, tetapi {fast_diag}\n(Perbaiki error di atas atau panggil undo_edit untuk mengembalikan file.)", auto_approve
             return f"Berhasil mengedit {args['path']}.", auto_approve
@@ -2888,7 +2889,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                     fh.write(snap.get("content", ""))
             elif os.path.isfile(fp):
                 os.remove(fp)
-            rel_p = os.path.relpath(fp, ACTIVE_DIR)
+            rel_p = os.path.relpath(fp, cur_ws)
             print(f"  {YELLOW}↺ undo_edit({rel_p}){RESET}")
             return f"Berhasil mengembalikan {rel_p} ke kondisi sebelum edit terakhir.", auto_approve
 
@@ -2904,7 +2905,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 for f in sorted(files):
                     fp = os.path.join(cur, f)
                     if glob_pat:
-                        rel_ws = os.path.relpath(fp, ACTIVE_DIR)
+                        rel_ws = os.path.relpath(fp, cur_ws)
                         rel_base = os.path.relpath(fp, base)
                         if not (_glob_match(rel_ws, glob_pat) or _glob_match(rel_base, glob_pat)):
                             continue
@@ -2918,7 +2919,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                             file_lines = fh.readlines()
                         for idx, line in enumerate(file_lines):
                             if rx.search(line):
-                                rel = os.path.relpath(fp, ACTIVE_DIR)
+                                rel = os.path.relpath(fp, cur_ws)
                                 start_c = max(0, idx - ctx_lines)
                                 end_c = min(len(file_lines), idx + ctx_lines + 1)
                                 for c_idx in range(start_c, end_c):
@@ -2943,7 +2944,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                 dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules", "target", ".next", "dist", "build", "__pycache__", ".dart_tool"))
                 for fn in sorted(files):
                     full_p = os.path.join(cur_root, fn)
-                    rel = os.path.relpath(full_p, ACTIVE_DIR)
+                    rel = os.path.relpath(full_p, cur_ws)
                     rel_base = os.path.relpath(full_p, base)
                     if _glob_match(rel, pattern) or _glob_match(rel_base, pattern):
                         found.append(rel)
@@ -3023,7 +3024,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             ok_post, msg_post = run_hooks("post_tool", ACTIVE_DIR, {"AMV_TOOL": name, "AMV_PATH": fp})
             if msg_post:
                 print(f"  {DIM}{msg_post}{RESET}")
-            fast_diag = run_diagnostics(args["path"], ACTIVE_DIR, fast_only=True)
+            fast_diag = run_diagnostics(args["path"], cur_ws, fast_only=True)
             if fast_diag:
                 return f"Berhasil menerapkan {len(edits)} edit pada {args['path']}, tetapi {fast_diag}", auto_approve
             return f"Berhasil menerapkan {len(edits)} edit pada {args['path']}.", auto_approve
@@ -3051,12 +3052,12 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             ch_q = int(args.get("character", 1))
             act_q = str(args.get("action") or "hover").lower()
             print(f"  {DIM}• lsp_query({act_q} {args['path']}:{ln_q}){RESET}")
-            return LSP_MANAGER.query_symbol(fp_q, ln_q, ch_q, act_q, ACTIVE_DIR), auto_approve
+            return LSP_MANAGER.query_symbol(fp_q, ln_q, ch_q, act_q, cur_ws), auto_approve
 
         if name == "trace_symbol":
             sym_q = str(args.get("symbol") or "").strip()
             print(f"  {DIM}• trace_symbol({sym_q}){RESET}")
-            return trace_symbol_graph(sym_q, ACTIVE_DIR), auto_approve
+            return trace_symbol_graph(sym_q, cur_ws), auto_approve
 
         if name == "update_plan":
             steps = args.get("steps") or []
@@ -3082,7 +3083,7 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
 
         if name == "get_diagnostics":
             rel_d = str(args.get("path") or ".")
-            diag = run_diagnostics(rel_d, ACTIVE_DIR, fast_only=False)
+            diag = run_diagnostics(rel_d, cur_ws, fast_only=False)
             print(f"  {DIM}• get_diagnostics({rel_d}){RESET}")
             return diag, auto_approve
 
@@ -3286,6 +3287,27 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             if act == "title":
                 SWARM_BOARD["title"] = str(args.get("title") or "").strip()
                 return f"Swarm title diset: {SWARM_BOARD['title']}", auto_approve
+            if act == "diff":
+                wname = str(args.get("name") or "").strip()
+                w = SWARM_BOARD["workers"].get(wname)
+                if not w or not w.get("workspace"):
+                    return f"Worker '{wname}' tidak memiliki worktree terisolasi.", auto_approve
+                p_df = subprocess.run(["git", "diff"], cwd=w["workspace"], capture_output=True, text=True)
+                p_st = subprocess.run(["git", "status", "--short"], cwd=w["workspace"], capture_output=True, text=True)
+                out_df = (p_st.stdout + "\n" + p_df.stdout).strip()
+                return out_df[:6000] or "(tidak ada perubahan di worktree worker)", auto_approve
+            if act == "merge":
+                wname = str(args.get("name") or "").strip()
+                w = SWARM_BOARD["workers"].get(wname)
+                if not w or not w.get("worktree_name"):
+                    return f"Worker '{wname}' tidak memiliki branch worktree untuk di-merge.", auto_approve
+                br = f"amv/{w['worktree_name']}"
+                subprocess.run(["git", "add", "-A"], cwd=w["workspace"], capture_output=True)
+                subprocess.run(["git", "commit", "-m", f"swarm({wname}): worker changes"], cwd=w["workspace"], capture_output=True)
+                p_mg = subprocess.run(["git", "merge", "--no-ff", br, "-m", f"Merge {br}"], cwd=ACTIVE_DIR, capture_output=True, text=True)
+                if p_mg.returncode != 0:
+                    return f"Merge gagal: {(p_mg.stderr or p_mg.stdout).strip()}", auto_approve
+                return f"Berhasil merge branch {br} ke {ACTIVE_DIR}.", auto_approve
             if act == "kill":
                 wname = str(args.get("name") or "").strip()
                 w = SWARM_BOARD["workers"].get(wname)
@@ -3589,6 +3611,27 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
         if name == "manage_jobs":
             act = str(args.get("action") or "list").lower()
             jid = str(args.get("job_id") or "").strip()
+            if act == "diff":
+                wname = str(args.get("name") or "").strip()
+                w = SWARM_BOARD["workers"].get(wname)
+                if not w or not w.get("workspace"):
+                    return f"Worker '{wname}' tidak memiliki worktree terisolasi.", auto_approve
+                p_df = subprocess.run(["git", "diff"], cwd=w["workspace"], capture_output=True, text=True)
+                p_st = subprocess.run(["git", "status", "--short"], cwd=w["workspace"], capture_output=True, text=True)
+                out_df = (p_st.stdout + "\n" + p_df.stdout).strip()
+                return out_df[:6000] or "(tidak ada perubahan di worktree worker)", auto_approve
+            if act == "merge":
+                wname = str(args.get("name") or "").strip()
+                w = SWARM_BOARD["workers"].get(wname)
+                if not w or not w.get("worktree_name"):
+                    return f"Worker '{wname}' tidak memiliki branch worktree untuk di-merge.", auto_approve
+                br = f"amv/{w['worktree_name']}"
+                subprocess.run(["git", "add", "-A"], cwd=w["workspace"], capture_output=True)
+                subprocess.run(["git", "commit", "-m", f"swarm({wname}): worker changes"], cwd=w["workspace"], capture_output=True)
+                p_mg = subprocess.run(["git", "merge", "--no-ff", br, "-m", f"Merge {br}"], cwd=ACTIVE_DIR, capture_output=True, text=True)
+                if p_mg.returncode != 0:
+                    return f"Merge gagal: {(p_mg.stderr or p_mg.stdout).strip()}", auto_approve
+                return f"Berhasil merge branch {br} ke {ACTIVE_DIR}.", auto_approve
             if act == "kill":
                 if mode == "plan":
                     return "Ditolak: mode PLAN tidak boleh menghentikan background job.", auto_approve
