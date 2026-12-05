@@ -135,6 +135,7 @@ _TUI_STREAM_CB = None
 _TUI_PROMPT_CB = None
 _STREAMED_TO_STDOUT = False
 _LAST_USER_PROMPT = ""
+_ACTIVE_TURN_CTX: dict = {}
 PLAN_STEPS: list[dict] = []
 SUBAGENT_REGISTRY: dict[str, dict] = {}
 SUBAGENT_RUNS: list[dict] = []
@@ -1550,6 +1551,7 @@ WRITE_TOOLS = [
                 "properties": {
                     "command": {"type": "string", "description": "Shell command to run"},
                     "background": {"type": "boolean", "description": "Run in background and return job_id immediately"},
+                    "timeout_seconds": {"type": "integer", "description": "Optional timeout in seconds (10-300, default 120)"},
                 },
                 "required": ["command"],
             },
@@ -2788,9 +2790,23 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             for ed in edits:
                 tgt = ed.get("target", "")
                 rep = ed.get("replacement", "")
+                if updated.count(tgt) == 0 and "\r\n" in updated:
+                    updated = updated.replace("\r\n", "\n")
+                    tgt = tgt.replace("\r\n", "\n")
+                    rep = rep.replace("\r\n", "\n")
                 cnt = updated.count(tgt)
                 if cnt == 0:
-                    return f"Gagal multi_edit: target tidak ditemukan di {raw_path}: {tgt[:60]}", auto_approve
+                    first_non_empty = next((ln.strip() for ln in tgt.splitlines() if ln.strip()), "")
+                    hint_str = ""
+                    if first_non_empty and len(first_non_empty) >= 4:
+                        cand_lines = [
+                            f"L{idx + 1}"
+                            for idx, fline in enumerate(updated.splitlines())
+                            if first_non_empty in fline
+                        ][:5]
+                        if cand_lines:
+                            hint_str = f" (baris mirip: {', '.join(cand_lines)})"
+                    return f"Gagal multi_edit: target tidak ditemukan di {raw_path}{hint_str}: {tgt[:60]}", auto_approve
                 if cnt > 1:
                     return f"Gagal multi_edit: target muncul {cnt} kali di {raw_path}.", auto_approve
                 updated = updated.replace(tgt, rep, 1)
@@ -2889,16 +2905,20 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
             print(f"  {INDIGO}▸ delegate_task ({role_lbl} · {sub_mode}): {sub_prompt[:70]}{RESET}")
             _SUBAGENT_DEPTH += 1
             prev_streamed = _STREAMED_TO_STDOUT
+            sub_model = str(args.get("model") or _ACTIVE_TURN_CTX.get("model") or _cfg.get("model") or "auto")
+            sub_prov = str(args.get("provider") or _ACTIVE_TURN_CTX.get("provider") or _cfg.get("provider") or "")
             try:
                 import contextlib
                 with contextlib.redirect_stdout(io.StringIO()):
                     sub_content, *_ = run_agent_turn(
                         [{"role": "user", "content": sub_prompt}],
-                        _cfg.get("model") or "auto",
-                        _cfg.get("provider") or "",
+                        sub_model,
+                        sub_prov,
                         "",
                         sub_mode,
                         auto_approve,
+                        max_turns=25,
+                        cancel_event=_ACTIVE_TURN_CTX.get("cancel_event"),
                     )
                 SUBAGENT_RUNS.append({"role": role_lbl, "mode": sub_mode, "prompt": str(args.get("prompt") or "")[:80]})
                 return sub_content[:6000], auto_approve
@@ -3057,14 +3077,18 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                         m = "plan"
                     if not p:
                         return "(prompt kosong)"
+                    sub_model = str(_ACTIVE_TURN_CTX.get("model") or _cfg.get("model") or "auto")
+                    sub_prov = str(_ACTIVE_TURN_CTX.get("provider") or _cfg.get("provider") or "")
                     with contextlib.redirect_stdout(io.StringIO()):
                         out_c, *_ = run_agent_turn(
                             [{"role": "user", "content": p}],
-                            _cfg.get("model") or "auto",
-                            _cfg.get("provider") or "",
+                            sub_model,
+                            sub_prov,
                             "",
                             m,
                             auto_approve,
+                            max_turns=25,
+                            cancel_event=_ACTIVE_TURN_CTX.get("cancel_event"),
                         )
                     return out_c[:3000]
 
@@ -4101,6 +4125,9 @@ def run_agent_turn(
     steps_executed = 0
     last_cmd_failed: str | None = None
     recovery_nudges = 0
+    recent_call_sigs: list[str] = []
+    if _SUBAGENT_DEPTH == 0:
+        _ACTIVE_TURN_CTX.update({"model": model, "provider": provider, "cancel_event": cancel_event})
 
     def _emit_event(event_type: str, **payload) -> None:
         if event_cb is not None:
@@ -4312,7 +4339,14 @@ def run_agent_turn(
                     _finalize_trace("cancelled")
                     return "Eksekusi dibatalkan oleh pengguna (ESC).", used_prov, used_model, cache, total_ms, total_tokens, auto_approve
                 t0 = time.time()
-                if "__json_error__" in args:
+                sig = f"{tname}:{json.dumps(args, sort_keys=True, ensure_ascii=False)[:240]}"
+                recent_call_sigs.append(sig)
+                if len(recent_call_sigs) >= 3 and recent_call_sigs[-1] == recent_call_sigs[-2] == recent_call_sigs[-3]:
+                    result_str = (
+                        f"Peringatan Loop: Anda memanggil '{tname}' dengan argumen identik 3 kali berturut-turut. "
+                        "Hentikan pengulangan ini, baca ulang file terkait atau ubah pendekatan Anda."
+                    )
+                elif "__json_error__" in args:
                     result_str = f"Error: Argumen JSON untuk tool '{tname}' tidak valid ({args['__json_error__']}). Kirim JSON objek yang valid."
                 else:
                     result_str, auto_approve = execute_tool(tname, args, mode, auto_approve)
