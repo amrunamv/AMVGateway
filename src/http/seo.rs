@@ -69,13 +69,13 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
             "id_ID",
             "zh_CN",
             "AMVGateway — Open-Source Rust AI Gateway, Model Router & Coding Agent CLI",
-            "Open-source Rust Unified AI Gateway & Model Router for 42+ AI providers (OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, Mistral, Grok, Together, Fireworks, Cerebras, Z.AI, Ollama). Supports Consumer OAuth (Codex/Claude/Copilot), Combo Chains, RTK Token Saver, 429/5xx auto-fallback, RBAC, and AMV CLI v3.3.0.",
+            "Open-source Rust Unified AI Gateway & Model Router for 42+ AI providers (OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, Mistral, Grok, Together, Fireworks, Cerebras, Z.AI, Ollama). Supports Consumer OAuth (Codex/Claude/Copilot), Combo Chains, RTK Token Saver, 429/5xx auto-fallback, RBAC, and AMV CLI v3.4.0.",
             "AMVGateway, AMV CLI, Coding Agent CLI, Rust AI Gateway, OpenAI Compatible Router, Anthropic Messages API, OpenAI Responses API, Model Combo Chains, Unified AI Gateway, LLM Auto Fallback, SSE Streaming, Response Caching, Token Quota, Cost Tracking, OpenRouter PKCE OAuth, Codebase Memory, Self Hosted AI Router, Gemini, Claude, DeepSeek, Groq, Mistral, xAI Grok, Ollama, PT AMV Studio Development, ai.amvsd.id",
             "AMVGateway — Open-Source Rust AI Gateway & Model Router (42+ Providers)",
             "Route 42+ AI providers (OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, Mistral, Grok, Together, Fireworks, Cerebras, Ollama) through one endpoint with Combo Chains, 429/5xx auto-fallback, RBAC, and cost tracking.",
             "AMVGateway — Open-Source Rust AI Gateway & Model Router (42+ Providers)",
-            "Rust-based Unified AI Gateway for 42+ AI providers with Combo Chains, priority auto-fallback (429/5xx), OpenAI Responses & Anthropic Messages API, caching, and AMV CLI v3.3.0.",
-            "Open-source Rust Unified OpenAI-compatible AI Gateway & Model Router for 42+ AI providers with Combo Chains, priority auto-fallback, OpenAI Responses & Anthropic Messages API, multi-key rotation, RBAC, cost tracking, and AMV Coding Agent CLI v3.3.0.",
+            "Rust-based Unified AI Gateway for 42+ AI providers with Combo Chains, priority auto-fallback (429/5xx), OpenAI Responses & Anthropic Messages API, caching, and AMV CLI v3.4.0.",
+            "Open-source Rust Unified OpenAI-compatible AI Gateway & Model Router for 42+ AI providers with Combo Chains, priority auto-fallback, OpenAI Responses & Anthropic Messages API, multi-key rotation, RBAC, cost tracking, and AMV Coding Agent CLI v3.4.0.",
             "How to Use AMVGateway & AMV CLI in 3 Steps",
             "Quick steps to install AMV Coding Agent CLI and route 42+ AI providers through a single AMVGateway endpoint.",
             json!([
@@ -95,7 +95,7 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
                     "@type": "HowToStep",
                     "position": 3,
                     "name": "Run AMV CLI or OpenAI/Anthropic SDKs",
-                    "text": "Install AMV CLI v3.3.0 via curl -fsSL https://ai.amvsd.id/install-cli.sh | sh and run amv --tui, or point your SDK base_url to https://ai.amvsd.id/api/v1."
+                    "text": "Install AMV CLI v3.4.0 via curl -fsSL https://ai.amvsd.id/install-cli.sh | sh and run amv --tui, or point your SDK base_url to https://ai.amvsd.id/api/v1."
                 }
             ]),
             json!([
@@ -157,7 +157,7 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
                     { "title": "SSE Streaming & Response Caching:", "desc": "Real-time token streaming while saving token costs on repeated non-streaming requests." },
                     { "title": "Quota Control & Extensibility:", "desc": "Enforce daily token quotas, RBAC, plugins, and SKILL.md workflows." }
                 ],
-                "cli_title": "AMV Coding Agent CLI v3.3.0",
+                "cli_title": "AMV Coding Agent CLI v3.4.0",
                 "cli_desc": "Terminal coding agent with Hybrid/Standalone Engine (--hybrid, --standalone, /engine), 32 zero-duplicate tools, AGENT/PLAN/CHAT modes, Codebase Memory, LSP diagnostics, /benchmark, /fix, /review, and /swarm.",
                 "providers_title": "42+ Supported AI Providers",
                 "quickstart_title": "Quick Start",
@@ -181,13 +181,13 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
             "id_ID",
             "en_US",
             "AMVGateway — 开源 Rust AI 网关、模型路由与编程代理 CLI",
-            "基于 Rust 构建的开源统一 AI 网关与模型路由器，支持 42+ AI 提供商（OpenAI、Gemini、Claude、DeepSeek、Groq、OpenRouter、Mistral、Grok、Together、Fireworks、Cerebras、Z.AI、Ollama）。支持消费者 OAuth（Codex/Claude/Copilot）、Combo Chains 组合链、RTK Token 压缩、429/5xx 自动故障转移、RBAC 及 AMV CLI v3.3.0。",
+            "基于 Rust 构建的开源统一 AI 网关与模型路由器，支持 42+ AI 提供商（OpenAI、Gemini、Claude、DeepSeek、Groq、OpenRouter、Mistral、Grok、Together、Fireworks、Cerebras、Z.AI、Ollama）。支持消费者 OAuth（Codex/Claude/Copilot）、Combo Chains 组合链、RTK Token 压缩、429/5xx 自动故障转移、RBAC 及 AMV CLI v3.4.0。",
             "AMVGateway, AMV CLI, 编程代理 CLI, Rust AI 网关, OpenAI 兼容路由, Anthropic Messages API, OpenAI Responses API, 模型组合链, 统一 AI 网关, LLM 自动故障转移, SSE 流式传输, 响应缓存, Token 配额, 成本追踪, OpenRouter PKCE OAuth, 代码库记忆, 自托管 AI 路由, Gemini, Claude, DeepSeek, Groq, Ollama, PT AMV Studio Development, ai.amvsd.id",
             "AMVGateway — 开源 Rust AI 网关与模型路由器（42+ 提供商）",
             "通过单一端点路由 42+ AI 提供商（OpenAI、Gemini、Claude、DeepSeek、Groq、OpenRouter、Mistral、Grok、Together、Fireworks、Cerebras、Ollama），支持组合链、429/5xx 自动故障转移、RBAC 与实时成本追踪。",
             "AMVGateway — 开源 Rust AI 网关与模型路由器（42+ 提供商）",
-            "基于 Rust 的统一 AI 网关，支持 42+ AI 提供商、组合链、优先级自动故障转移（429/5xx）、OpenAI Responses 与 Anthropic Messages API、缓存及 AMV CLI v3.3.0。",
-            "基于 Rust 的开源统一 OpenAI 兼容 AI 网关与模型路由器，支持 42+ AI 提供商、组合链、优先级自动故障转移、OpenAI Responses 与 Anthropic Messages API、多密钥轮换、RBAC、成本追踪及 AMV 编程代理 CLI v3.3.0。",
+            "基于 Rust 的统一 AI 网关，支持 42+ AI 提供商、组合链、优先级自动故障转移（429/5xx）、OpenAI Responses 与 Anthropic Messages API、缓存及 AMV CLI v3.4.0。",
+            "基于 Rust 的开源统一 OpenAI 兼容 AI 网关与模型路由器，支持 42+ AI 提供商、组合链、优先级自动故障转移、OpenAI Responses 与 Anthropic Messages API、多密钥轮换、RBAC、成本追踪及 AMV 编程代理 CLI v3.4.0。",
             "3 步快速使用 AMVGateway 与 AMV CLI",
             "快速安装 AMV 编程代理 CLI 并通过单一 AMVGateway 端点路由 42+ AI 提供商。",
             json!([
@@ -207,7 +207,7 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
                     "@type": "HowToStep",
                     "position": 3,
                     "name": "运行 AMV CLI 或 OpenAI/Anthropic SDK",
-                    "text": "执行 curl -fsSL https://ai.amvsd.id/install-cli.sh | sh 安装 AMV CLI v3.3.0 并运行 amv --tui，或将 SDK 的 base_url 指向 https://ai.amvsd.id/api/v1。"
+                    "text": "执行 curl -fsSL https://ai.amvsd.id/install-cli.sh | sh 安装 AMV CLI v3.4.0 并运行 amv --tui，或将 SDK 的 base_url 指向 https://ai.amvsd.id/api/v1。"
                 }
             ]),
             json!([
@@ -269,7 +269,7 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
                     { "title": "SSE 流式传输与响应缓存：", "desc": "支持实时流式响应，同时通过重复请求缓存节省 Token 成本。" },
                     { "title": "配额控制与可扩展性：", "desc": "支持每日 Token 配额、RBAC 权限控制、插件体系及 SKILL.md 工作流。" }
                 ],
-                "cli_title": "AMV 编程代理 CLI v3.3.0",
+                "cli_title": "AMV 编程代理 CLI v3.4.0",
                 "cli_desc": "终端编程代理，支持混合/独立引擎（--hybrid、--standalone、/engine）、32 个零重复工具、AGENT/PLAN/CHAT 模式、代码库记忆、LSP 诊断、/benchmark、/fix、/review 和 /swarm。",
                 "providers_title": "支持 42+ AI 提供商",
                 "quickstart_title": "快速开始",
@@ -293,13 +293,13 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
             "en_US",
             "zh_CN",
             "AMVGateway — Open-Source Rust AI Gateway, Model Router & Coding Agent CLI",
-            "Unified AI Gateway & Model Router open-source berbasis Rust untuk 42+ provider AI (OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, Mistral, Grok, Together, Fireworks, Cerebras, Z.AI, Ollama). Mendukung Consumer OAuth (Codex/Claude/Copilot), Combo Chains, RTK Token Saver, auto-fallback 429/5xx, RBAC, dan AMV CLI v3.3.0.",
+            "Unified AI Gateway & Model Router open-source berbasis Rust untuk 42+ provider AI (OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, Mistral, Grok, Together, Fireworks, Cerebras, Z.AI, Ollama). Mendukung Consumer OAuth (Codex/Claude/Copilot), Combo Chains, RTK Token Saver, auto-fallback 429/5xx, RBAC, dan AMV CLI v3.4.0.",
             "AMVGateway, AMV CLI, Coding Agent CLI, AI Gateway Indonesia, OpenAI Compatible Router, Anthropic Messages API, OpenAI Responses API, Model Combo Chains, Unified AI Gateway Rust, LLM Auto Fallback, SSE Streaming, Response Caching, Token Quota, Cost Tracking, OpenRouter PKCE OAuth, Codebase Memory, Self Hosted AI Router, Gemini, Claude, DeepSeek, Groq, Mistral, xAI Grok, Together AI, Fireworks AI, Cerebras, Ollama, PT AMV Studio Development, Amrun Khakim, ai.amvsd.id",
             "AMVGateway — Open-Source Rust AI Gateway & Model Router (42+ Providers)",
             "Rutekan 42+ provider AI (OpenAI, Gemini, Claude, DeepSeek, Groq, OpenRouter, Mistral, Grok, Together, Fireworks, Cerebras, Ollama) dalam satu endpoint dengan Combo Chains, auto-fallback 429/5xx, RBAC, dan cost tracking.",
             "AMVGateway — Open-Source Rust AI Gateway & Model Router (42+ Providers)",
-            "Unified AI Gateway berbasis Rust untuk 42+ provider AI dengan Combo Chains, priority auto-fallback (429/5xx), OpenAI Responses & Anthropic Messages API, caching, dan AMV CLI v3.3.0.",
-            "Unified OpenAI-compatible AI Gateway & Model Router berbasis Rust untuk 42+ provider AI dengan Combo Chains, priority auto-fallback, OpenAI Responses & Anthropic Messages API, multi-key rotation, RBAC, cost tracking, dan AMV Coding Agent CLI v3.3.0.",
+            "Unified AI Gateway berbasis Rust untuk 42+ provider AI dengan Combo Chains, priority auto-fallback (429/5xx), OpenAI Responses & Anthropic Messages API, caching, dan AMV CLI v3.4.0.",
+            "Unified OpenAI-compatible AI Gateway & Model Router berbasis Rust untuk 42+ provider AI dengan Combo Chains, priority auto-fallback, OpenAI Responses & Anthropic Messages API, multi-key rotation, RBAC, cost tracking, dan AMV Coding Agent CLI v3.4.0.",
             "Cara Menggunakan AMVGateway & AMV CLI dalam 3 Langkah",
             "Langkah cepat menginstal AMV Coding Agent CLI dan merutekan 42+ provider AI melalui satu endpoint AMVGateway.",
             json!([
@@ -319,7 +319,7 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
                     "@type": "HowToStep",
                     "position": 3,
                     "name": "Jalankan AMV CLI atau SDK OpenAI/Anthropic",
-                    "text": "Install AMV CLI v3.3.0 dengan curl -fsSL https://ai.amvsd.id/install-cli.sh | sh lalu jalankan amv --tui, atau arahkan base_url SDK Anda ke https://ai.amvsd.id/api/v1."
+                    "text": "Install AMV CLI v3.4.0 dengan curl -fsSL https://ai.amvsd.id/install-cli.sh | sh lalu jalankan amv --tui, atau arahkan base_url SDK Anda ke https://ai.amvsd.id/api/v1."
                 }
             ]),
             json!([
@@ -381,7 +381,7 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
                     { "title": "SSE Streaming & Response Caching:", "desc": "Mendukung respons real-time sekaligus menghemat biaya token melalui caching respons berulang." },
                     { "title": "Kontrol Kuota & Ekstensibilitas:", "desc": "Batasi penggunaan token harian dan perluas kapabilitas gateway melalui sistem plugin serta SKILL.md." }
                 ],
-                "cli_title": "AMV Coding Agent CLI v3.3.0",
+                "cli_title": "AMV Coding Agent CLI v3.4.0",
                 "cli_desc": "Terminal coding agent lengkap dengan Hybrid/Standalone Engine (--hybrid, --standalone, /engine), 32 tool tanpa duplikasi, mode AGENT/PLAN/CHAT, Codebase Memory, LSP, /benchmark, /fix, /review, dan /swarm.",
                 "providers_title": "42+ Provider AI yang Didukung",
                 "quickstart_title": "Quick Start",
@@ -440,7 +440,7 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
                 "@type": "SoftwareApplication",
                 "@id": "https://ai.amvsd.id/#software",
                 "name": "AMVGateway",
-                "softwareVersion": "3.3.0",
+                "softwareVersion": "3.4.0",
                 "applicationCategory": "DeveloperApplication",
                 "operatingSystem": "Linux, macOS, Windows",
                 "programmingLanguage": "Rust",
@@ -457,7 +457,7 @@ pub fn build_seo_payload(path: &str, query: Option<&str>) -> (&'static str, serd
                     "Model Combo Chains & Priority Auto-Fallback (402/429/5xx)",
                     "OpenAI Chat Completions, Responses API, Embeddings & Anthropic Messages API",
                     "Per-Key RBAC, Unlimited/Custom Daily Token Quota, RPM Limiter & Real-Time USD Cost Tracking",
-                    "AMV Coding Agent CLI v3.3.0 with Hybrid/Standalone Engine, 32 Zero-Duplicate Tools, Pure-ANSI TUI, LSP & Knowledge Graph"
+                    "AMV Coding Agent CLI v3.4.0 with Hybrid/Standalone Engine, 32 Zero-Duplicate Tools, Pure-ANSI TUI, LSP & Knowledge Graph"
                 ],
                 "license": "https://opensource.org/licenses/MIT",
                 "author": { "@id": "https://amvsd.id/#organization" },

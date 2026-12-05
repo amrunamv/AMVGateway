@@ -95,7 +95,7 @@ class AmvCliTests(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("3.3.0", proc.stdout)
+        self.assertIn("3.4.0", proc.stdout)
 
     def test_dangerous_command_guard(self):
         self.assertIsNotNone(self.cli._is_dangerous_command("rm -rf /"))
@@ -1181,12 +1181,23 @@ class AmvCliTests(unittest.TestCase):
                 self.cli.SWARM_BOARD["messages"].clear()
                 self.cli._drain_wakeups()
 
-                # 1. Media file read returns metadata instead of generic binary error
+                # 1. Media file read & native multimodal @pdf / @mp3 attachment
                 mp4_path = os.path.join(tmp, "clip.mp4")
                 with open(mp4_path, "wb") as fh:
                     fh.write(b"\x00\x00\x00\x18ftypmp42")
                 media_res, _ = self.cli.execute_tool("read_file", {"path": "clip.mp4"}, "agent", True)
                 self.assertIn("File media .mp4", media_res)
+
+                pdf_path = os.path.join(tmp, "spec.pdf")
+                with open(pdf_path, "wb") as fh:
+                    fh.write(b"%PDF-1.4\n1 0 obj\n<<>>\nendobj")
+                mp3_path = os.path.join(tmp, "voice.mp3")
+                with open(mp3_path, "wb") as fh:
+                    fh.write(b"ID3\x03\x00\x00\x00")
+                mm_parts = self.cli.expand_at_mentions("cek @spec.pdf dan @voice.mp3", tmp)
+                self.assertIsInstance(mm_parts, list)
+                self.assertEqual(mm_parts[1]["type"], "file")
+                self.assertEqual(mm_parts[2]["type"], "input_audio")
 
                 # 2. Orchestration persistence save & reload
                 self.cli.SUBAGENT_SESSIONS["sub-persist1"] = {

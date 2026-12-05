@@ -42,7 +42,7 @@ if os.name == "nt":
 
 CONFIG_PATH = os.path.expanduser("~/.config/amv/config.json")
 GLOBAL_SKILLS_DIR = os.path.expanduser("~/.config/amv/skills")
-CLI_VERSION = "3.3.0"
+CLI_VERSION = "3.4.0"
 CLI_CHANGELOG = [
     ("2.6.0", "2026-12-04", [
         "MCP Client (.amv/mcp.json & /mcp) untuk koneksi server MCP eksternal (stdio JSON-RPC)",
@@ -509,6 +509,7 @@ def expand_at_mentions(text: str, root: str):
     image_parts = []
     seen = set()
     image_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+    audio_exts = {".mp3", ".wav"}
     for rel in tokens:
         rel_clean = rel.rstrip(".,;:!?)")
         if not rel_clean or rel_clean in seen:
@@ -528,6 +529,32 @@ def expand_at_mentions(text: str, root: str):
                     mime = mimetypes.guess_type(fp)[0] or f"image/{ext.lstrip('.')}"
                     image_parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
                     print(f"  {DIM}• attached image: {rel_clean} ({len(raw_bytes) // 1024} KB){RESET}")
+                except Exception:
+                    pass
+                continue
+            if ext == ".pdf":
+                try:
+                    with open(fp, "rb") as fh:
+                        raw_bytes = fh.read(10 * 1024 * 1024)
+                    b64 = base64.b64encode(raw_bytes).decode("ascii")
+                    image_parts.append({
+                        "type": "file",
+                        "file": {"filename": os.path.basename(fp), "file_data": f"data:application/pdf;base64,{b64}"},
+                    })
+                    print(f"  {DIM}• attached PDF: {rel_clean} ({len(raw_bytes) // 1024} KB){RESET}")
+                except Exception:
+                    pass
+                continue
+            if ext in audio_exts:
+                try:
+                    with open(fp, "rb") as fh:
+                        raw_bytes = fh.read(10 * 1024 * 1024)
+                    b64 = base64.b64encode(raw_bytes).decode("ascii")
+                    image_parts.append({
+                        "type": "input_audio",
+                        "input_audio": {"data": b64, "format": ext.lstrip(".")},
+                    })
+                    print(f"  {DIM}• attached audio: {rel_clean} ({len(raw_bytes) // 1024} KB){RESET}")
                 except Exception:
                     pass
                 continue
@@ -1562,6 +1589,25 @@ WRITE_TOOLS = [
                     "model": {"type": "string", "description": "Optional model override"},
                     "mode": {"type": "string", "enum": ["plan", "agent"], "description": "Worker mode (default 'agent')"},
                     "workspace": {"type": "string", "enum": ["inherit", "share", "branch"], "description": "Workspace isolation: inherit (default) or share/branch git worktree"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "android_action",
+            "description": "Interact with connected Android devices/emulators via adb (list devices, screenshot, UI dump, tap, install APK).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["devices", "screenshot", "ui_dump", "tap", "install"]},
+                    "device_id": {"type": "string", "description": "Optional adb serial"},
+                    "out_path": {"type": "string", "description": "Output path for screenshot"},
+                    "x": {"type": "integer"},
+                    "y": {"type": "integer"},
+                    "apk_path": {"type": "string"},
                 },
                 "required": ["action"],
             },
@@ -3398,6 +3444,39 @@ def execute_tool(name: str, args: dict, mode: str, auto_approve: bool):
                     out_lines.append(f"  [{bm['from']} -> {bm['to']}] {bm['text'][:120]}")
             return "\n".join(out_lines), auto_approve
 
+        if name == "android_action":
+            act = str(args.get("action") or "devices").lower()
+            adb_bin = shutil.which("adb")
+            if not adb_bin:
+                return "adb tidak ditemukan di PATH.", auto_approve
+            dev_id = str(args.get("device_id") or "").strip()
+            base_cmd = [adb_bin] + (["-s", dev_id] if dev_id else [])
+            if act == "devices":
+                p = subprocess.run([adb_bin, "devices", "-l"], capture_output=True, text=True, timeout=10)
+                return (p.stdout or p.stderr).strip() or "(tidak ada device)", auto_approve
+            if act == "screenshot":
+                out_rel = str(args.get("out_path") or ".amv/artifacts/android_screen.png")
+                out_abs = safe_workspace_path(out_rel)
+                os.makedirs(os.path.dirname(out_abs), exist_ok=True)
+                p = subprocess.run(base_cmd + ["exec-out", "screencap", "-p"], capture_output=True, timeout=15)
+                if p.returncode == 0 and p.stdout:
+                    with open(out_abs, "wb") as fh:
+                        fh.write(p.stdout)
+                    return f"Screenshot Android disimpan ke {out_rel}", auto_approve
+                return f"Gagal screenshot adb: {p.stderr.decode('utf-8', errors='ignore')}", auto_approve
+            if act == "ui_dump":
+                p = subprocess.run(base_cmd + ["shell", "uiautomator dump /sdcard/amv_ui.xml && cat /sdcard/amv_ui.xml"], capture_output=True, text=True, timeout=15)
+                return (p.stdout or p.stderr).strip()[:6000], auto_approve
+            if act == "tap":
+                x, y = int(args.get("x") or 0), int(args.get("y") or 0)
+                p = subprocess.run(base_cmd + ["shell", "input", "tap", str(x), str(y)], capture_output=True, text=True, timeout=10)
+                return f"Tap ({x}, {y}) exit={p.returncode}", auto_approve
+            if act == "install":
+                apk_abs = safe_workspace_path(str(args.get("apk_path") or ""))
+                p = subprocess.run(base_cmd + ["install", "-r", apk_abs], capture_output=True, text=True, timeout=60)
+                return (p.stdout + p.stderr).strip()[:2000], auto_approve
+            return f"Aksi android_action tidak dikenal: {act}", auto_approve
+
         if name == "generate_image":
             prompt_img = str(args.get("prompt") or "").strip()
             out_rel = str(args.get("output_path") or "").strip()
@@ -4044,6 +4123,7 @@ def _build_gateway_request(target_url: str, key: str, is_local: bool, messages, 
             payload["skill"] = skill
     if tools:
         payload["tools"] = tools
+        payload.setdefault("max_tokens", 8192)
     return urllib.request.Request(
         f"{target_url}/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -4659,10 +4739,10 @@ def _run_agent_turn_impl(
     total_ms = 0
     used_prov = provider or "auto"
     if model == "auto":
-        if mode in ("agent", "plan") and _cfg.get("agent_model"):
-            model = str(_cfg["agent_model"])
-        elif mode == "chat" and _cfg.get("chat_model"):
-            model = str(_cfg["chat_model"])
+        if mode in ("agent", "plan") and (os.environ.get("AMV_AGENT_MODEL") or _cfg.get("agent_model")):
+            model = str(os.environ.get("AMV_AGENT_MODEL") or _cfg.get("agent_model"))
+        elif mode == "chat" and (os.environ.get("AMV_CHAT_MODEL") or _cfg.get("chat_model")):
+            model = str(os.environ.get("AMV_CHAT_MODEL") or _cfg.get("chat_model"))
     used_model = model
     cache = "MISS"
     turn_limit = max(1, int(max_turns)) if max_turns is not None else 40

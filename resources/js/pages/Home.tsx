@@ -309,10 +309,10 @@ export default function Home() {
                     name="description"
                     content={
                         lang === 'zh'
-                            ? '基于 Rust 构建的开源统一 AI 网关与模型路由器，支持 42+ AI 提供商、Combo Chains、RTK Token 压缩、429/5xx 自动故障转移及 AMV CLI v3.3.0。'
+                            ? '基于 Rust 构建的开源统一 AI 网关与模型路由器，支持 42+ AI 提供商、Combo Chains、RTK Token 压缩、429/5xx 自动故障转移及 AMV CLI v3.4.0。'
                             : lang === 'en'
-                              ? 'Open-source Rust Unified AI Gateway & Model Router for 42+ AI providers with Combo Chains, RTK Token Saver, 429/5xx auto-fallback, RBAC, and AMV CLI v3.3.0.'
-                              : 'Unified AI Gateway & Model Router open-source berbasis Rust untuk 42+ provider AI dengan Combo Chains, RTK Token Saver, auto-fallback 429/5xx, RBAC, dan AMV CLI v3.3.0.'
+                              ? 'Open-source Rust Unified AI Gateway & Model Router for 42+ AI providers with Combo Chains, RTK Token Saver, 429/5xx auto-fallback, RBAC, and AMV CLI v3.4.0.'
+                              : 'Unified AI Gateway & Model Router open-source berbasis Rust untuk 42+ provider AI dengan Combo Chains, RTK Token Saver, auto-fallback 429/5xx, RBAC, dan AMV CLI v3.4.0.'
                     }
                 />
             </Head>
